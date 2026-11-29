@@ -33,6 +33,11 @@ pub struct DataType<'db> {
 
     #[tracked]
     pub scope_id: ScopeId<'db>,
+
+    /// `{transient}` before its name: a value of it belongs to the instance
+    /// of the component that runs the program, wherever it is declared.
+    #[tracked]
+    pub transient: bool,
 }
 
 impl<'db> HirNodeInfo<'db> for DataType<'db> {

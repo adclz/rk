@@ -17,4 +17,5 @@ pub mod layout;
 pub mod library;
 pub mod oop;
 pub mod resolver;
+pub mod transient;
 pub mod ty;

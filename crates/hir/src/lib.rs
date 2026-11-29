@@ -345,6 +345,10 @@ bitflags! {
         const NON_RETAIN = 1 << 2;
         const R_EDGE = 1 << 3;
         const F_EDGE = 1 << 4;
+        /// `{transient}` before the declaration: the value belongs to the
+        /// instance of the component that runs the program, which a new one
+        /// starts over. Never retained.
+        const TRANSIENT = 1 << 5;
     }
 }
 

@@ -55,6 +55,7 @@ impl<'db> SemanticIndexBuilder<'db> {
             init,
             data_type.into(),
             scope_id,
+            data_type.transient.is_some(),
         ));
 
         self.register_node(data_type.into(), HirNode::PouDecl(result));

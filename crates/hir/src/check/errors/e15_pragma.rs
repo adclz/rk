@@ -309,6 +309,31 @@ impl ExportForbiddenKind {
     }
 }
 
+/// Where a variable marked `{transient}` is that no instance keeps it
+/// (E1518).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, salsa::Update)]
+pub enum TransientPlace {
+    /// A FUNCTION's variable, in the call's frame.
+    Function,
+    /// A METHOD's variable, in the call's frame.
+    Method,
+    /// A VAR_TEMP, in the call's frame.
+    Temp,
+    /// A VAR_IN_OUT, bound to its caller's variable at each call.
+    InOut,
+}
+
+impl TransientPlace {
+    fn text(self) -> &'static str {
+        match self {
+            Self::Function => "in a FUNCTION's frame",
+            Self::Method => "in a METHOD's frame",
+            Self::Temp => "as a VAR_TEMP",
+            Self::InOut => "as a VAR_IN_OUT",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, salsa::Update)]
 pub enum PragmaError<'db> {
     /// `{extern}` on something other than a FUNCTION.
@@ -368,6 +393,13 @@ pub enum PragmaError<'db> {
     AsyncImportInFrame {
         var: VariableDecl<'db>,
         frame: &'static str,
+    },
+    /// A variable marked `{transient}` that no instance keeps between scans,
+    /// `place` saying where it is: in a FUNCTION's or a METHOD's frame, a
+    /// VAR_TEMP, or a VAR_IN_OUT, which is its caller's variable.
+    TransientInFrame {
+        var: VariableDecl<'db>,
+        place: TransientPlace,
     },
     /// An `{extern}`'s module the component model takes no import from: a
     /// plain WIT name, `modbus`, or an interface, `acme:modbus/rtu@1.0.0`,
@@ -566,6 +598,7 @@ impl<'db> ErrorCode for PragmaError<'db> {
             Self::DoneOutput { .. } => "E1514",
             Self::TestDone { .. } => "E1517",
             Self::AsyncImportInFrame { .. } => "E1515",
+            Self::TransientInFrame { .. } => "E1518",
             Self::StreamBuiltin { .. }
             | Self::StreamWriteVariables { .. }
             | Self::StreamReadVariables { .. }
@@ -1061,6 +1094,43 @@ impl<'db> ToIdeDiagnostic<'db> for PragmaError<'db> {
                 diag.with_help(
                     "declare it in a PROGRAM, a FUNCTION_BLOCK or a VAR_GLOBAL".to_string(),
                 );
+                diag
+            }
+            Self::TransientInFrame { var, place } => {
+                let mut diag = diag()
+                    .message(format!(
+                        "'{}' cannot be transient {}",
+                        var.name_with_case(db).text(db),
+                        place.text()
+                    ))
+                    .severity(DiagnosticSeverity::ERROR)
+                    .desc(self)
+                    .range(crate::denormalize(db, file, &var.get_name_span(db)).unwrap_or_default())
+                    .call();
+                match place {
+                    TransientPlace::InOut => {
+                        diag.with_note(
+                            "a VAR_IN_OUT is bound to its caller's variable at each call"
+                                .to_string(),
+                        );
+                        diag.with_help("mark the variable it is bound to".to_string());
+                    }
+                    _ => {
+                        diag.with_note(
+                            "a transient value is one the program keeps between scans, until \
+                             a new instance of the component starts it over"
+                                .to_string(),
+                        );
+                        diag.with_help(match place {
+                            TransientPlace::Temp => {
+                                "declare it in VAR, or leave `{transient}` out".to_string()
+                            }
+                            _ => "declare it in a PROGRAM, a FUNCTION_BLOCK or a VAR_GLOBAL, or \
+                                  leave `{transient}` out"
+                                .to_string(),
+                        });
+                    }
+                }
                 diag
             }
             Self::TestOutsideFunction { anchor, pou_kind } => {
