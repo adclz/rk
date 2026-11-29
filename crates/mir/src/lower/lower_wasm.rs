@@ -10,6 +10,7 @@ use hir::hir_def::{
     expressions::statement::Stmt, extern_decl::WasmDecl, interned::identifier::Ident,
     pous::pou::Pou, scope::ScopeKind, semantic_index::get_scope,
 };
+use hir::hir_ty::infer::Infer;
 
 use super::lower_expr::ExprLowerCtx;
 use super::lower_func::lower_var_type;
@@ -72,6 +73,48 @@ pub(crate) fn lower_wasm_pragma<'db>(
     };
     if hir::check::wasm_instructions::ARRAY.contains(&decl.instruction.as_str()) {
         return lower_array_intrinsic(ctx, decl, &operand).map(Some);
+    }
+    // A handle given up: the cells of its TYPE are known once the layout
+    // is final ([`crate::MirModule::handle_cells`]), where codegen reads
+    // them.
+    if decl.instruction == hir::check::wasm_instructions::FORGET {
+        let [param] = decl.params.as_slice() else {
+            return Err(LowerTypeError::UnsupportedType(
+                "rk.forget takes one handle".to_string(),
+            ));
+        };
+        let var = operand_var(param.ident(db))?;
+        let ty = hir::hir_ty::transient::handle_type_name(db, var.spec(db).infer(db)).ok_or_else(
+            || {
+                LowerTypeError::UnsupportedType(format!(
+                    "'{}' is no handle of a TYPE marked {{transient}}",
+                    param.ident(db).text(db)
+                ))
+            },
+        )?;
+        let (name, declared) = operand(param.ident(db))?;
+        let Some(elementary) = super::lower_module::scalar_base(&declared) else {
+            return Err(LowerTypeError::UnsupportedType(
+                "rk.forget takes a scalar handle".to_string(),
+            ));
+        };
+        // Read where the variable is: a VAR_EXTERNAL at its global's
+        // address once the layout is final, a VAR_IN_OUT through its
+        // pointer, any other variable where its FUNCTION keeps it.
+        use hir::hir_def::pous::variable::StorageClass;
+        let place = match var.storage_class(db) {
+            StorageClass::Global => MirPlace::Global {
+                name: Some(super::lower_module::global_key(db, var)),
+                address: 0,
+                ty: MirType::Void,
+            },
+            _ => MirPlace::Local(name),
+        };
+        return Ok(Some(MirStmt::Forget {
+            handle: MirExpr::Load(place, MirType::Elementary(elementary)),
+            ty: ty.into(),
+            elementary,
+        }));
     }
     let elem_of = |ty: &MirType| match ty {
         MirType::Elementary(e) => Some(*e),

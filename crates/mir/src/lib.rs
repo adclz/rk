@@ -122,6 +122,12 @@ pub struct MirModule {
     /// `move-map` section in every build.
     pub move_map: debug_format::MoveMap,
 
+    /// The cells of each TYPE marked `{transient}` among the variables kept
+    /// between scans, by the TYPE's name: where `rk.forget` looks for a
+    /// handle the program gave up ([`stmt::MirStmt::Forget`]). Sorted by
+    /// name; a TYPE no such variable holds has no entry.
+    pub handle_cells: Vec<HandleCells>,
+
     /// Which located (`AT %…`) variable sits where inside the three bands,
     /// emitted as the `located-map` section. Empty when the workspace
     /// declares none, and the section is then not emitted at all.
@@ -146,6 +152,30 @@ pub struct MirModule {
     /// variable, a parameter, a field or an element: the longest string a
     /// host can write into a STRING a call passes.
     pub largest_string: u32,
+}
+
+/// The cells of one TYPE marked `{transient}` among the variables kept
+/// between scans ([`MirModule::handle_cells`]): each of its values that a
+/// global, a program, an instance or a STRUCT in them holds, an array's
+/// elements included.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandleCells {
+    /// The TYPE, by its path from the root and its name
+    /// ([`hir::hir_ty::transient::handle_type_name`]).
+    pub ty: compact_str::CompactString,
+    /// The elementary type its values are stored as: how a cell is read.
+    pub elementary: types::MirElementary,
+    /// Where they are, in runs: `count` cells `stride` bytes apart from
+    /// `addr`, in the order of their addresses.
+    pub runs: Vec<CellRun>,
+}
+
+/// `count` cells, `stride` bytes apart, from `addr` ([`HandleCells`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CellRun {
+    pub addr: u32,
+    pub count: u32,
+    pub stride: u32,
 }
 
 /// Instance type layout for a FUNCTION_BLOCK or CLASS.

@@ -140,6 +140,11 @@ pub struct MirStructField {
     /// belongs to the instance of the component that made it, and a new one
     /// starts it over ([`crate::MirModule::move_map`]).
     pub transient: bool,
+    /// The TYPE marked `{transient}` the member's values are handles of, an
+    /// array's elements' too, by its name: where `rk.forget` looks
+    /// ([`crate::MirModule::handle_cells`]). `None` for any other member, one
+    /// declared `{transient}` itself among them.
+    pub handle: Option<compact_str::CompactString>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

@@ -843,6 +843,7 @@ fn lower_module_from_pous<'db>(
         debug_symbols: crate::debug_symbols::DebugSymbols::new(),
         retain_map: debug_format::RetainMap::new(Vec::new(), None),
         move_map: debug_format::MoveMap::default(),
+        handle_cells: Vec::new(),
         located_map: debug_format::LocatedMap::new(Vec::new(), Vec::new()),
         source_files: Vec::new(),
         stack_size: None,
@@ -1208,6 +1209,15 @@ fn lower_module_from_pous<'db>(
     // What a new instance of the component takes over from the one it
     // replaces, and the calls a move would cut.
     module.move_map = move_map(
+        db,
+        config,
+        all_programs,
+        &global_table,
+        &module,
+        &program_infos,
+    );
+    // Where `rk.forget` looks for a handle the program gave up.
+    module.handle_cells = handle_cells(
         db,
         config,
         all_programs,
@@ -1854,6 +1864,150 @@ impl MoveWalk<'_> {
             MirType::Array(a) => self.whole(&a.element_type),
             _ => true,
         }
+    }
+}
+
+/// The cells of each TYPE marked `{transient}` among the variables kept
+/// between scans ([`MirModule::handle_cells`]): each VAR_GLOBAL, each
+/// PROGRAM's located VAR, each program instance and each test block's,
+/// walked down to every member that holds a handle, what a move starts over
+/// included: a handle given up is stale wherever it is kept.
+fn handle_cells<'db>(
+    db: &'db dyn WorkspaceDataBase,
+    config: &[hir::hir_def::config::ConfigDecl<'db>],
+    all_programs: &[(&hir::hir_def::program::ProgramDecl<'db>, Option<String>)],
+    global_table: &GlobalTable<'db>,
+    module: &MirModule,
+    program_infos: &FxHashMap<
+        hir::hir_def::interned::identifier::Ident,
+        crate::schedule::ProgramInfo<'db>,
+    >,
+) -> Vec<crate::HandleCells> {
+    let mut found = Cells::new();
+    let statics = config
+        .iter()
+        .flat_map(|c| c.variables(db).iter().copied())
+        .chain(program_located(db, all_programs));
+    for v in statics {
+        if v.qualifier(db).contains(hir::Qualifier::CONSTANT) {
+            continue;
+        }
+        let Some((addr, ty)) = global_table.get(&global_key(db, v)) else {
+            continue;
+        };
+        let handle = hir::hir_ty::transient::handle_type_name(db, v.spec(db).infer(db))
+            .map(compact_str::CompactString::from);
+        cells_in(db, ty, *addr, handle.as_ref(), &mut found);
+    }
+    for inst in module
+        .schedule
+        .iter()
+        .flat_map(|s| s.tasks.iter())
+        .flat_map(|t| t.programs.iter())
+    {
+        if let Some(info) = program_infos.get(&inst.prog_name(db)) {
+            let ty = MirType::Struct(info.struct_type.clone());
+            cells_in(db, &ty, inst.instance_addr, None, &mut found);
+        }
+    }
+    // A test block's instance, which its test keeps from one call to the
+    // next.
+    for local in module.functions.iter().flat_map(|f| f.locals.iter()) {
+        if local.var_storage == crate::function::MirVariableStorage::Static
+            && let crate::function::MirStorage::Memory { address, .. } = local.storage
+        {
+            cells_in(db, &local.ty, address, None, &mut found);
+        }
+    }
+    found
+        .into_iter()
+        .map(|(ty, (elementary, mut runs))| {
+            runs.sort_by_key(|run| run.addr);
+            crate::HandleCells {
+                ty,
+                elementary,
+                runs,
+            }
+        })
+        .collect()
+}
+
+/// The cells [`handle_cells`] gathers, by TYPE.
+type Cells = std::collections::BTreeMap<
+    compact_str::CompactString,
+    (crate::types::MirElementary, Vec<crate::CellRun>),
+>;
+
+/// The handles a value of `ty` at `at` holds: all of it, of `handle`'s TYPE,
+/// when it names one, an array's elements, an array of rows of them
+/// included; otherwise its parts', an instance's or a STRUCT's, in each
+/// element of an array of them. A part bound at each call, the compiler's
+/// own and a constant hold none the program gave up.
+fn cells_in(
+    db: &dyn WorkspaceDataBase,
+    ty: &MirType,
+    at: u32,
+    handle: Option<&compact_str::CompactString>,
+    found: &mut Cells,
+) {
+    match ty {
+        MirType::Array(a) => {
+            // The element's cells, from its start, then one run across the
+            // elements for each cell alone, or one run each for a run.
+            let mut inner = Cells::new();
+            cells_in(db, &a.element_type, 0, handle, &mut inner);
+            for (name, (elementary, runs)) in inner {
+                let entry = found.entry(name).or_insert((elementary, Vec::new()));
+                for run in runs {
+                    if run.count == 1 {
+                        entry.1.push(crate::CellRun {
+                            addr: at + run.addr,
+                            count: a.total_elements,
+                            stride: a.element_size,
+                        });
+                    } else {
+                        entry
+                            .1
+                            .extend((0..a.total_elements).map(|k| crate::CellRun {
+                                addr: at + k * a.element_size + run.addr,
+                                ..run
+                            }));
+                    }
+                }
+            }
+        }
+        MirType::Struct(s) if handle.is_none() => {
+            for f in &s.fields {
+                if f.is_hidden(db) || f.by_ref || f.constant {
+                    continue;
+                }
+                cells_in(db, &f.ty, at + f.offset, f.handle.as_ref(), found);
+            }
+        }
+        _ => {
+            if let (Some(name), Some(elementary)) = (handle, scalar_base(ty)) {
+                found
+                    .entry(name.clone())
+                    .or_insert((elementary, Vec::new()))
+                    .1
+                    .push(crate::CellRun {
+                        addr: at,
+                        count: 1,
+                        stride: ty.size_bytes(),
+                    });
+            }
+        }
+    }
+}
+
+/// The elementary type a scalar is stored as: its own, a subrange's base,
+/// an enum's storage.
+pub(crate) fn scalar_base(ty: &MirType) -> Option<crate::types::MirElementary> {
+    match ty {
+        MirType::Elementary(e) => Some(*e),
+        MirType::Subrange(s) => Some(s.base),
+        MirType::Enum(e) => Some(e.storage),
+        _ => None,
     }
 }
 
@@ -2620,6 +2774,7 @@ fn rewrite_globals_stmt(
         | MirStmt::MemStore { .. }
         | MirStmt::WasmIntrinsic { .. }
         | MirStmt::DebugTrap { .. } => {}
+        MirStmt::Forget { handle, .. } => rewrite_globals_expr(handle, globals, missing),
     }
 }
 
