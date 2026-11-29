@@ -122,6 +122,7 @@ L0001 and L0002 share the rule name `warn-pragma`; disabling it silences both.
 | L0130 | `loop-var-after-loop` | warning | a FOR control variable read after its loop, on some path, before anything writes it again, the first read of each path; IEC 61131-3 leaves its value there to the implementation, and rk's depends on how the loop ended |
 | L0131 | `time-equality` | warning | a TIME, TOD or DT compared with `=` or `<>` against a constant, which a time stepping by whole scans can pass without equalling; not two variables, nor a zero duration, nor a DATE |
 | L0132 | `address-in-body` | warning | an address named in a body, `%QX0.0 := %IX0.1`, instead of a variable declared `AT` it; not the configuration's connections of a program instance |
+| L0133 | `transient-copy` | warning | a variable marked `{transient}` copied whole into one that is not, by an assignment or a block's input or output, which keeps a handle a new instance of the component starts over; not a value computed from it, nor a FUNCTION's input, and a `TYPE` marked `{transient}` converts to no other type at all (E0301) |
 
 L0109 keys on the value the compiler computed, not on the text, so `7`, `INT#7` and a CONSTANT holding 7 are one label; enum variants and strings fall back to the written form.
 
