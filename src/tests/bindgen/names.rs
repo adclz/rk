@@ -103,7 +103,7 @@ fn a_keyword_takes_an_underscore_wherever_it_stands(mut with_db: RootDatabase) {
 
     			TYPE TIME_ : ULINT; END_TYPE
 
-    			TYPE TASK_ : UDINT; END_TYPE
+    			TYPE {transient} TASK_ : UDINT; END_TYPE
 
     			/* Lets go of `handle`, a handle of `task` the host gave. */
     			{extern 'acme:example/exit@0.3.0' '[resource-drop]task'}

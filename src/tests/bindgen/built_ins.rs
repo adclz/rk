@@ -190,37 +190,47 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				CLOSE : BOOL;
     			END_VAR
     			VAR_OUTPUT
-    				/* The stream's reading end, to hand to the function that reads it. */
-    				readable : UDINT;
+    				/* The stream's reading end, to hand to the function that reads it. A new
+    				   instance of the component makes a new one, to hand over again. */
+    				{transient} readable : UDINT;
     				/* TRUE while the reader has not taken all of `IN`. */
     				BUSY : BOOL;
     				/* TRUE in the call where the reader has taken all of `IN`, at once for an
     				   empty text. */
     				DONE : BOOL;
-    				/* TRUE once a write finds the reader gone, or a request comes after
-    				   `CLOSE`: the stream does not open again. */
+    				/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
+    				   or a new instance of the component cut the write under way. The stream
+    				   does not open again after `CLOSE`, nor in the same instance of the
+    				   component once the reader went. */
     				ERROR : BOOL;
     			END_VAR
     			VAR
-    				writable : UDINT;
+    				{transient} writable : UDINT;
     				requested : BOOL;
     				closing : BOOL;
     				shut : BOOL;
     				closed : BOOL;
+    				{transient} gone : BOOL;
     				rest : STRING[4096];
     				write : BYTES_STREAM_WRITE;
     			END_VAR
     			VAR_TEMP
     				again : BOOL;
     			END_VAR
-    				IF writable = 0 AND NOT closed THEN
+    				// A new instance of the component cut the write under way: the
+    				// stream went with the old one, and the request ends with ERROR.
+    				IF BUSY AND writable = 0 THEN
+    					BUSY := FALSE;
+    					ERROR := TRUE;
+    				END_IF;
+    				IF writable = 0 AND NOT closed AND NOT gone THEN
     					BYTES_STREAM_NEW(readable => readable, writable => writable);
     				END_IF;
     				DONE := FALSE;
     				// An edge while BUSY is ignored.
     				IF REQ AND NOT requested AND NOT BUSY THEN
-    					ERROR := closed;
-    					IF NOT closed THEN
+    					ERROR := closed OR gone;
+    					IF NOT (closed OR gone) THEN
     						// A write of no bytes asks the reader whether it is ready,
     						// which it may answer late: an empty text is done here.
     						IF BYTES_STREAM_TEXT_LEN(IN) = 0 THEN
@@ -244,7 +254,7 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     								// The reader left: the writing end goes too.
     								BYTES_STREAM_DROP_WRITABLE(stream := writable);
     								writable := 0;
-    								closed := TRUE;
+    								gone := TRUE;
     								BUSY := FALSE;
     								ERROR := TRUE;
     							ELSIF write.written < BYTES_STREAM_TEXT_LEN(rest) THEN
@@ -321,23 +331,27 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				IN : ARRAY[*] OF BYTE;
     			END_VAR
     			VAR_OUTPUT
-    				/* The stream's reading end, to hand to the function that reads it. */
-    				readable : UDINT;
+    				/* The stream's reading end, to hand to the function that reads it. A new
+    				   instance of the component makes a new one, to hand over again. */
+    				{transient} readable : UDINT;
     				/* TRUE while the reader has not taken all `COUNT` bytes. */
     				BUSY : BOOL;
     				/* TRUE in the call where the reader has taken all `COUNT` bytes, at once
     				   for none. */
     				DONE : BOOL;
-    				/* TRUE once a write finds the reader gone, or a request comes after
-    				   `CLOSE`: the stream does not open again. */
+    				/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
+    				   or a new instance of the component cut the write under way. The stream
+    				   does not open again after `CLOSE`, nor in the same instance of the
+    				   component once the reader went. */
     				ERROR : BOOL;
     			END_VAR
     			VAR
-    				writable : UDINT;
+    				{transient} writable : UDINT;
     				requested : BOOL;
     				closing : BOOL;
     				shut : BOOL;
     				closed : BOOL;
+    				{transient} gone : BOOL;
     				total : UDINT;
     				sent : UDINT;
     				base : LINT;
@@ -347,14 +361,20 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				again : BOOL;
     				offset : LINT;
     			END_VAR
-    				IF writable = 0 AND NOT closed THEN
+    				// A new instance of the component cut the write under way: the
+    				// stream went with the old one, and the request ends with ERROR.
+    				IF BUSY AND writable = 0 THEN
+    					BUSY := FALSE;
+    					ERROR := TRUE;
+    				END_IF;
+    				IF writable = 0 AND NOT closed AND NOT gone THEN
     					BYTES_STREAM_NEW(readable => readable, writable => writable);
     				END_IF;
     				DONE := FALSE;
     				// An edge while BUSY is ignored.
     				IF REQ AND NOT requested AND NOT BUSY THEN
-    					ERROR := closed;
-    					IF NOT closed THEN
+    					ERROR := closed OR gone;
+    					IF NOT (closed OR gone) THEN
     						// A write of no bytes asks the reader whether it is ready,
     						// which it may answer late: none is done here.
     						IF COUNT = 0 THEN
@@ -384,7 +404,7 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     								// The reader left: the writing end goes too.
     								BYTES_STREAM_DROP_WRITABLE(stream := writable);
     								writable := 0;
-    								closed := TRUE;
+    								gone := TRUE;
     								BUSY := FALSE;
     								ERROR := TRUE;
     							ELSIF write.written < total - sent THEN
@@ -491,8 +511,9 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				   empty text. */
     				DONE : BOOL;
     				/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
-    				   or the `result<_, error-code>` from `send` is an error, whose
-    				   `error-code` is in `ERRORID`. */
+    				   a new instance of the component cut the request under way, or the
+    				   `result<_, error-code>` from `send` is an error, whose `error-code` is
+    				   in `ERRORID`. */
     				ERROR : BOOL;
     				/* The `error-code` of the `result<_, error-code>` from `send`, when it is
     				   an error, which turns `ERROR` TRUE. */
@@ -501,18 +522,33 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				ENDED : BOOL;
     			END_VAR
     			VAR
-    				open : BOOL;
+    				{transient} open : BOOL;
+    				requested : BOOL;
+    				closed : BOOL;
     				stream : BYTES_STREAM_WRITER;
-    				future : UDINT;
-    				answer : RESULT_FUTURE_GET;
+    				{transient} future : UDINT;
+    				{transient} answer : RESULT_FUTURE_GET;
     			END_VAR
-    				// The stream, made at the first request and handed to the function.
-    				IF REQ AND NOT open THEN
+    				// A new instance of the component cut the request under way: the
+    				// stream went with the old one, and the request ends with ERROR.
+    				IF BUSY AND NOT open THEN
+    					BUSY := FALSE;
+    					ERROR := TRUE;
+    				END_IF;
+    				// The stream, made at the first request and handed to the function,
+    				// and again at the first request a new instance of the component
+    				// sees, unless CLOSE ended it.
+    				IF REQ AND NOT requested AND NOT open AND NOT closed THEN
     					stream(REQ := FALSE, IN := IN, CLOSE := FALSE);
     					future := Acme.Example.Pipe.SEND(data := stream.readable);
+    					ENDED := FALSE;
     					open := TRUE;
     				END_IF;
-    				IF open THEN
+    				requested := REQ;
+    				IF open OR closed THEN
+    					IF CLOSE THEN
+    						closed := TRUE;
+    					END_IF;
     					stream(REQ := REQ, IN := IN, CLOSE := CLOSE);
     					BUSY := stream.BUSY;
     					DONE := stream.DONE;
@@ -550,8 +586,9 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				   for none. */
     				DONE : BOOL;
     				/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
-    				   or the `result<_, error-code>` from `send` is an error, whose
-    				   `error-code` is in `ERRORID`. */
+    				   a new instance of the component cut the request under way, or the
+    				   `result<_, error-code>` from `send` is an error, whose `error-code` is
+    				   in `ERRORID`. */
     				ERROR : BOOL;
     				/* The `error-code` of the `result<_, error-code>` from `send`, when it is
     				   an error, which turns `ERROR` TRUE. */
@@ -560,18 +597,33 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				ENDED : BOOL;
     			END_VAR
     			VAR
-    				open : BOOL;
+    				{transient} open : BOOL;
+    				requested : BOOL;
+    				closed : BOOL;
     				stream : BYTES_STREAM_ARRAY_WRITER;
-    				future : UDINT;
-    				answer : RESULT_FUTURE_GET;
+    				{transient} future : UDINT;
+    				{transient} answer : RESULT_FUTURE_GET;
     			END_VAR
-    				// The stream, made at the first request and handed to the function.
-    				IF REQ AND NOT open THEN
+    				// A new instance of the component cut the request under way: the
+    				// stream went with the old one, and the request ends with ERROR.
+    				IF BUSY AND NOT open THEN
+    					BUSY := FALSE;
+    					ERROR := TRUE;
+    				END_IF;
+    				// The stream, made at the first request and handed to the function,
+    				// and again at the first request a new instance of the component
+    				// sees, unless CLOSE ended it.
+    				IF REQ AND NOT requested AND NOT open AND NOT closed THEN
     					stream(REQ := FALSE, COUNT := COUNT, CLOSE := FALSE, IN := IN);
     					future := Acme.Example.Pipe.SEND(data := stream.readable);
+    					ENDED := FALSE;
     					open := TRUE;
     				END_IF;
-    				IF open THEN
+    				requested := REQ;
+    				IF open OR closed THEN
+    					IF CLOSE THEN
+    						closed := TRUE;
+    					END_IF;
     					stream(REQ := REQ, COUNT := COUNT, CLOSE := CLOSE, IN := IN);
     					BUSY := stream.BUSY;
     					DONE := stream.DONE;
@@ -604,8 +656,9 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				/* What the last read gave: empty once the stream has ended, nothing more
     				   coming. */
     				OUT : STRING[4096];
-    				/* TRUE once the `result<_, error-code>` from `receive` is an error, whose
-    				   `error-code` is in `ERRORID`. */
+    				/* TRUE once a new instance of the component cut the read under way, or the
+    				   `result<_, error-code>` from `receive` is an error, whose `error-code`
+    				   is in `ERRORID`. */
     				ERROR : BOOL;
     				/* The `error-code` of the `result<_, error-code>` from `receive`, when it
     				   is an error, which turns `ERROR` TRUE. */
@@ -615,23 +668,34 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				ENDED : BOOL;
     			END_VAR
     			VAR
-    				open : BOOL;
+    				{transient} open : BOOL;
     				requested : BOOL;
     				closing : BOOL;
     				shut : BOOL;
-    				stream : UDINT;
-    				future : UDINT;
+    				closed : BOOL;
+    				{transient} stream : UDINT;
+    				{transient} future : UDINT;
     				read : BYTES_STREAM_READ;
-    				answer : RESULT_FUTURE_GET;
-    				came : BOOL;
+    				{transient} answer : RESULT_FUTURE_GET;
+    				{transient} came : BOOL;
     			END_VAR
     				DONE := FALSE;
-    				// The stream, given by the function at the first request.
-    				IF REQ AND NOT open THEN
+    				// A new instance of the component cut the read under way: the
+    				// stream went with the old one, and the request ends with ERROR.
+    				IF BUSY AND NOT open THEN
+    					BUSY := FALSE;
+    					ERROR := TRUE;
+    				END_IF;
+    				// The stream, given by the function at the first request, and again
+    				// at the first request a new instance of the component sees, unless
+    				// CLOSE ended it.
+    				IF REQ AND NOT requested AND NOT open AND NOT closed THEN
     					Acme.Example.Pipe.RECEIVE(item0 => stream, item1 => future);
+    					ENDED := FALSE;
+    					ERROR := FALSE;
     					open := TRUE;
     				END_IF;
-    				IF open THEN
+    				IF open OR closed THEN
     					// An edge while BUSY is ignored.
     					IF REQ AND NOT requested AND NOT BUSY THEN
     						IF stream <> 0 THEN
@@ -642,7 +706,6 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     							DONE := TRUE;
     						END_IF;
     					END_IF;
-    					requested := REQ;
     					IF BUSY THEN
     						// Starts the read, or checks the one running.
     						read(stream := stream);
@@ -668,16 +731,20 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     							stream := 0;
     						END_IF;
     						shut := FALSE;
+    						closed := TRUE;
     					END_IF;
-    					// The answer, read once it comes, and kept.
-    					answer(future := future);
-    					IF answer.DONE THEN
-    						ERRORID := answer.error;
-    						came := TRUE;
+    					IF open THEN
+    						// The answer, read once it comes, and kept.
+    						answer(future := future);
+    						IF answer.DONE THEN
+    							ERRORID := answer.error;
+    							came := TRUE;
+    						END_IF;
+    						ENDED := stream = 0 AND came;
+    						ERROR := answer.failed;
     					END_IF;
-    					ENDED := stream = 0 AND came;
-    					ERROR := answer.failed;
     				END_IF;
+    				requested := REQ;
     			END_FUNCTION_BLOCK
 
     			/* Reads what `receive` gives through a stream of bytes into an array, a
@@ -701,8 +768,9 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				/* How many bytes the last read gave: 0 once the stream has ended, nothing
     				   more coming. */
     				COUNT : UDINT;
-    				/* TRUE once the `result<_, error-code>` from `receive` is an error, whose
-    				   `error-code` is in `ERRORID`. */
+    				/* TRUE once a new instance of the component cut the read under way, or the
+    				   `result<_, error-code>` from `receive` is an error, whose `error-code`
+    				   is in `ERRORID`. */
     				ERROR : BOOL;
     				/* The `error-code` of the `result<_, error-code>` from `receive`, when it
     				   is an error, which turns `ERROR` TRUE. */
@@ -712,23 +780,34 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				ENDED : BOOL;
     			END_VAR
     			VAR
-    				open : BOOL;
+    				{transient} open : BOOL;
     				requested : BOOL;
     				closing : BOOL;
     				shut : BOOL;
-    				stream : UDINT;
-    				future : UDINT;
+    				closed : BOOL;
+    				{transient} stream : UDINT;
+    				{transient} future : UDINT;
     				read : BYTES_STREAM_READ_ARRAY;
-    				answer : RESULT_FUTURE_GET;
-    				came : BOOL;
+    				{transient} answer : RESULT_FUTURE_GET;
+    				{transient} came : BOOL;
     			END_VAR
     				DONE := FALSE;
-    				// The stream, given by the function at the first request.
-    				IF REQ AND NOT open THEN
+    				// A new instance of the component cut the read under way: the
+    				// stream went with the old one, and the request ends with ERROR.
+    				IF BUSY AND NOT open THEN
+    					BUSY := FALSE;
+    					ERROR := TRUE;
+    				END_IF;
+    				// The stream, given by the function at the first request, and again
+    				// at the first request a new instance of the component sees, unless
+    				// CLOSE ended it.
+    				IF REQ AND NOT requested AND NOT open AND NOT closed THEN
     					Acme.Example.Pipe.RECEIVE(item0 => stream, item1 => future);
+    					ENDED := FALSE;
+    					ERROR := FALSE;
     					open := TRUE;
     				END_IF;
-    				IF open THEN
+    				IF open OR closed THEN
     					// An edge while BUSY is ignored.
     					IF REQ AND NOT requested AND NOT BUSY THEN
     						IF stream <> 0 THEN
@@ -739,7 +818,6 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     							DONE := TRUE;
     						END_IF;
     					END_IF;
-    					requested := REQ;
     					IF BUSY THEN
     						// Starts the read, or checks the one running.
     						read(stream := stream);
@@ -766,16 +844,20 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     							stream := 0;
     						END_IF;
     						shut := FALSE;
+    						closed := TRUE;
     					END_IF;
-    					// The answer, read once it comes, and kept.
-    					answer(future := future);
-    					IF answer.DONE THEN
-    						ERRORID := answer.error;
-    						came := TRUE;
+    					IF open THEN
+    						// The answer, read once it comes, and kept.
+    						answer(future := future);
+    						IF answer.DONE THEN
+    							ERRORID := answer.error;
+    							came := TRUE;
+    						END_IF;
+    						ENDED := stream = 0 AND came;
+    						ERROR := answer.failed;
     					END_IF;
-    					ENDED := stream = 0 AND came;
-    					ERROR := answer.failed;
     				END_IF;
+    				requested := REQ;
     			END_FUNCTION_BLOCK
     		END_NAMESPACE
     	END_NAMESPACE
@@ -887,37 +969,47 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				CLOSE : BOOL;
     			END_VAR
     			VAR_OUTPUT
-    				/* The stream's reading end, to hand to the function that reads it. */
-    				readable : UDINT;
+    				/* The stream's reading end, to hand to the function that reads it. A new
+    				   instance of the component makes a new one, to hand over again. */
+    				{transient} readable : UDINT;
     				/* TRUE while the reader has not taken all of `IN`. */
     				BUSY : BOOL;
     				/* TRUE in the call where the reader has taken all of `IN`, at once for an
     				   empty text. */
     				DONE : BOOL;
-    				/* TRUE once a write finds the reader gone, or a request comes after
-    				   `CLOSE`: the stream does not open again. */
+    				/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
+    				   or a new instance of the component cut the write under way. The stream
+    				   does not open again after `CLOSE`, nor in the same instance of the
+    				   component once the reader went. */
     				ERROR : BOOL;
     			END_VAR
     			VAR
-    				writable : UDINT;
+    				{transient} writable : UDINT;
     				requested : BOOL;
     				closing : BOOL;
     				shut : BOOL;
     				closed : BOOL;
+    				{transient} gone : BOOL;
     				rest : STRING[4096];
     				write : BYTES_STREAM_WRITE;
     			END_VAR
     			VAR_TEMP
     				again : BOOL;
     			END_VAR
-    				IF writable = 0 AND NOT closed THEN
+    				// A new instance of the component cut the write under way: the
+    				// stream went with the old one, and the request ends with ERROR.
+    				IF BUSY AND writable = 0 THEN
+    					BUSY := FALSE;
+    					ERROR := TRUE;
+    				END_IF;
+    				IF writable = 0 AND NOT closed AND NOT gone THEN
     					BYTES_STREAM_NEW(readable => readable, writable => writable);
     				END_IF;
     				DONE := FALSE;
     				// An edge while BUSY is ignored.
     				IF REQ AND NOT requested AND NOT BUSY THEN
-    					ERROR := closed;
-    					IF NOT closed THEN
+    					ERROR := closed OR gone;
+    					IF NOT (closed OR gone) THEN
     						// A write of no bytes asks the reader whether it is ready,
     						// which it may answer late: an empty text is done here.
     						IF BYTES_STREAM_TEXT_LEN(IN) = 0 THEN
@@ -941,7 +1033,7 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     								// The reader left: the writing end goes too.
     								BYTES_STREAM_DROP_WRITABLE(stream := writable);
     								writable := 0;
-    								closed := TRUE;
+    								gone := TRUE;
     								BUSY := FALSE;
     								ERROR := TRUE;
     							ELSIF write.written < BYTES_STREAM_TEXT_LEN(rest) THEN
@@ -1018,23 +1110,27 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				IN : ARRAY[*] OF BYTE;
     			END_VAR
     			VAR_OUTPUT
-    				/* The stream's reading end, to hand to the function that reads it. */
-    				readable : UDINT;
+    				/* The stream's reading end, to hand to the function that reads it. A new
+    				   instance of the component makes a new one, to hand over again. */
+    				{transient} readable : UDINT;
     				/* TRUE while the reader has not taken all `COUNT` bytes. */
     				BUSY : BOOL;
     				/* TRUE in the call where the reader has taken all `COUNT` bytes, at once
     				   for none. */
     				DONE : BOOL;
-    				/* TRUE once a write finds the reader gone, or a request comes after
-    				   `CLOSE`: the stream does not open again. */
+    				/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
+    				   or a new instance of the component cut the write under way. The stream
+    				   does not open again after `CLOSE`, nor in the same instance of the
+    				   component once the reader went. */
     				ERROR : BOOL;
     			END_VAR
     			VAR
-    				writable : UDINT;
+    				{transient} writable : UDINT;
     				requested : BOOL;
     				closing : BOOL;
     				shut : BOOL;
     				closed : BOOL;
+    				{transient} gone : BOOL;
     				total : UDINT;
     				sent : UDINT;
     				base : LINT;
@@ -1044,14 +1140,20 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				again : BOOL;
     				offset : LINT;
     			END_VAR
-    				IF writable = 0 AND NOT closed THEN
+    				// A new instance of the component cut the write under way: the
+    				// stream went with the old one, and the request ends with ERROR.
+    				IF BUSY AND writable = 0 THEN
+    					BUSY := FALSE;
+    					ERROR := TRUE;
+    				END_IF;
+    				IF writable = 0 AND NOT closed AND NOT gone THEN
     					BYTES_STREAM_NEW(readable => readable, writable => writable);
     				END_IF;
     				DONE := FALSE;
     				// An edge while BUSY is ignored.
     				IF REQ AND NOT requested AND NOT BUSY THEN
-    					ERROR := closed;
-    					IF NOT closed THEN
+    					ERROR := closed OR gone;
+    					IF NOT (closed OR gone) THEN
     						// A write of no bytes asks the reader whether it is ready,
     						// which it may answer late: none is done here.
     						IF COUNT = 0 THEN
@@ -1081,7 +1183,7 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     								// The reader left: the writing end goes too.
     								BYTES_STREAM_DROP_WRITABLE(stream := writable);
     								writable := 0;
-    								closed := TRUE;
+    								gone := TRUE;
     								BUSY := FALSE;
     								ERROR := TRUE;
     							ELSIF write.written < total - sent THEN
@@ -1180,8 +1282,9 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				   empty text. */
     				DONE : BOOL;
     				/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
-    				   or the `result<_, error-code>` from `relay` is an error, whose
-    				   `error-code` is in `ERRORID`. */
+    				   a new instance of the component cut the request under way, or the
+    				   `result<_, error-code>` from `relay` is an error, whose `error-code` is
+    				   in `ERRORID`. */
     				ERROR : BOOL;
     				/* The `error-code` of the `result<_, error-code>` from `relay`, when it is
     				   an error, which turns `ERROR` TRUE. */
@@ -1191,18 +1294,33 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				ENDED : BOOL;
     			END_VAR
     			VAR
-    				open : BOOL;
+    				{transient} open : BOOL;
+    				requested : BOOL;
+    				closed : BOOL;
     				stream : BYTES_STREAM_WRITER;
-    				future : UDINT;
-    				answer : RESULT_FUTURE_GET;
+    				{transient} future : UDINT;
+    				{transient} answer : RESULT_FUTURE_GET;
     			END_VAR
-    				// The stream, made at the first request and handed to the function.
-    				IF REQ AND NOT open THEN
+    				// A new instance of the component cut the request under way: the
+    				// stream went with the old one, and the request ends with ERROR.
+    				IF BUSY AND NOT open THEN
+    					BUSY := FALSE;
+    					ERROR := TRUE;
+    				END_IF;
+    				// The stream, made at the first request and handed to the function,
+    				// and again at the first request a new instance of the component
+    				// sees, unless CLOSE ended it.
+    				IF REQ AND NOT requested AND NOT open AND NOT closed THEN
     					stream(REQ := FALSE, IN := IN, CLOSE := FALSE);
     					future := Acme.Example.Other.RELAY(data := stream.readable);
+    					ENDED := FALSE;
     					open := TRUE;
     				END_IF;
-    				IF open THEN
+    				requested := REQ;
+    				IF open OR closed THEN
+    					IF CLOSE THEN
+    						closed := TRUE;
+    					END_IF;
     					stream(REQ := REQ, IN := IN, CLOSE := CLOSE);
     					BUSY := stream.BUSY;
     					DONE := stream.DONE;
@@ -1240,8 +1358,9 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				   for none. */
     				DONE : BOOL;
     				/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
-    				   or the `result<_, error-code>` from `relay` is an error, whose
-    				   `error-code` is in `ERRORID`. */
+    				   a new instance of the component cut the request under way, or the
+    				   `result<_, error-code>` from `relay` is an error, whose `error-code` is
+    				   in `ERRORID`. */
     				ERROR : BOOL;
     				/* The `error-code` of the `result<_, error-code>` from `relay`, when it is
     				   an error, which turns `ERROR` TRUE. */
@@ -1251,18 +1370,33 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				ENDED : BOOL;
     			END_VAR
     			VAR
-    				open : BOOL;
+    				{transient} open : BOOL;
+    				requested : BOOL;
+    				closed : BOOL;
     				stream : BYTES_STREAM_ARRAY_WRITER;
-    				future : UDINT;
-    				answer : RESULT_FUTURE_GET;
+    				{transient} future : UDINT;
+    				{transient} answer : RESULT_FUTURE_GET;
     			END_VAR
-    				// The stream, made at the first request and handed to the function.
-    				IF REQ AND NOT open THEN
+    				// A new instance of the component cut the request under way: the
+    				// stream went with the old one, and the request ends with ERROR.
+    				IF BUSY AND NOT open THEN
+    					BUSY := FALSE;
+    					ERROR := TRUE;
+    				END_IF;
+    				// The stream, made at the first request and handed to the function,
+    				// and again at the first request a new instance of the component
+    				// sees, unless CLOSE ended it.
+    				IF REQ AND NOT requested AND NOT open AND NOT closed THEN
     					stream(REQ := FALSE, COUNT := COUNT, CLOSE := FALSE, IN := IN);
     					future := Acme.Example.Other.RELAY(data := stream.readable);
+    					ENDED := FALSE;
     					open := TRUE;
     				END_IF;
-    				IF open THEN
+    				requested := REQ;
+    				IF open OR closed THEN
+    					IF CLOSE THEN
+    						closed := TRUE;
+    					END_IF;
     					stream(REQ := REQ, COUNT := COUNT, CLOSE := CLOSE, IN := IN);
     					BUSY := stream.BUSY;
     					DONE := stream.DONE;
@@ -1306,7 +1440,7 @@ fn the_place_counts_streams_and_futures_together(mut with_db: RootDatabase) {
     NAMESPACE INTERNAL Acme
     	NAMESPACE Example
     		NAMESPACE Copy
-    			TYPE CHANNEL : UDINT; END_TYPE
+    			TYPE {transient} CHANNEL : UDINT; END_TYPE
 
     			/* Lets go of `handle`, a handle of `channel` the host gave. */
     			{extern 'acme:example/copy@0.3.0' '[resource-drop]channel'}
@@ -1442,37 +1576,47 @@ fn the_place_counts_streams_and_futures_together(mut with_db: RootDatabase) {
     				CLOSE : BOOL;
     			END_VAR
     			VAR_OUTPUT
-    				/* The stream's reading end, to hand to the function that reads it. */
-    				readable : UDINT;
+    				/* The stream's reading end, to hand to the function that reads it. A new
+    				   instance of the component makes a new one, to hand over again. */
+    				{transient} readable : UDINT;
     				/* TRUE while the reader has not taken all of `IN`. */
     				BUSY : BOOL;
     				/* TRUE in the call where the reader has taken all of `IN`, at once for an
     				   empty text. */
     				DONE : BOOL;
-    				/* TRUE once a write finds the reader gone, or a request comes after
-    				   `CLOSE`: the stream does not open again. */
+    				/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
+    				   or a new instance of the component cut the write under way. The stream
+    				   does not open again after `CLOSE`, nor in the same instance of the
+    				   component once the reader went. */
     				ERROR : BOOL;
     			END_VAR
     			VAR
-    				writable : UDINT;
+    				{transient} writable : UDINT;
     				requested : BOOL;
     				closing : BOOL;
     				shut : BOOL;
     				closed : BOOL;
+    				{transient} gone : BOOL;
     				rest : STRING[4096];
     				write : BYTES_STREAM_WRITE;
     			END_VAR
     			VAR_TEMP
     				again : BOOL;
     			END_VAR
-    				IF writable = 0 AND NOT closed THEN
+    				// A new instance of the component cut the write under way: the
+    				// stream went with the old one, and the request ends with ERROR.
+    				IF BUSY AND writable = 0 THEN
+    					BUSY := FALSE;
+    					ERROR := TRUE;
+    				END_IF;
+    				IF writable = 0 AND NOT closed AND NOT gone THEN
     					BYTES_STREAM_NEW(readable => readable, writable => writable);
     				END_IF;
     				DONE := FALSE;
     				// An edge while BUSY is ignored.
     				IF REQ AND NOT requested AND NOT BUSY THEN
-    					ERROR := closed;
-    					IF NOT closed THEN
+    					ERROR := closed OR gone;
+    					IF NOT (closed OR gone) THEN
     						// A write of no bytes asks the reader whether it is ready,
     						// which it may answer late: an empty text is done here.
     						IF BYTES_STREAM_TEXT_LEN(IN) = 0 THEN
@@ -1496,7 +1640,7 @@ fn the_place_counts_streams_and_futures_together(mut with_db: RootDatabase) {
     								// The reader left: the writing end goes too.
     								BYTES_STREAM_DROP_WRITABLE(stream := writable);
     								writable := 0;
-    								closed := TRUE;
+    								gone := TRUE;
     								BUSY := FALSE;
     								ERROR := TRUE;
     							ELSIF write.written < BYTES_STREAM_TEXT_LEN(rest) THEN
@@ -1573,23 +1717,27 @@ fn the_place_counts_streams_and_futures_together(mut with_db: RootDatabase) {
     				IN : ARRAY[*] OF BYTE;
     			END_VAR
     			VAR_OUTPUT
-    				/* The stream's reading end, to hand to the function that reads it. */
-    				readable : UDINT;
+    				/* The stream's reading end, to hand to the function that reads it. A new
+    				   instance of the component makes a new one, to hand over again. */
+    				{transient} readable : UDINT;
     				/* TRUE while the reader has not taken all `COUNT` bytes. */
     				BUSY : BOOL;
     				/* TRUE in the call where the reader has taken all `COUNT` bytes, at once
     				   for none. */
     				DONE : BOOL;
-    				/* TRUE once a write finds the reader gone, or a request comes after
-    				   `CLOSE`: the stream does not open again. */
+    				/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
+    				   or a new instance of the component cut the write under way. The stream
+    				   does not open again after `CLOSE`, nor in the same instance of the
+    				   component once the reader went. */
     				ERROR : BOOL;
     			END_VAR
     			VAR
-    				writable : UDINT;
+    				{transient} writable : UDINT;
     				requested : BOOL;
     				closing : BOOL;
     				shut : BOOL;
     				closed : BOOL;
+    				{transient} gone : BOOL;
     				total : UDINT;
     				sent : UDINT;
     				base : LINT;
@@ -1599,14 +1747,20 @@ fn the_place_counts_streams_and_futures_together(mut with_db: RootDatabase) {
     				again : BOOL;
     				offset : LINT;
     			END_VAR
-    				IF writable = 0 AND NOT closed THEN
+    				// A new instance of the component cut the write under way: the
+    				// stream went with the old one, and the request ends with ERROR.
+    				IF BUSY AND writable = 0 THEN
+    					BUSY := FALSE;
+    					ERROR := TRUE;
+    				END_IF;
+    				IF writable = 0 AND NOT closed AND NOT gone THEN
     					BYTES_STREAM_NEW(readable => readable, writable => writable);
     				END_IF;
     				DONE := FALSE;
     				// An edge while BUSY is ignored.
     				IF REQ AND NOT requested AND NOT BUSY THEN
-    					ERROR := closed;
-    					IF NOT closed THEN
+    					ERROR := closed OR gone;
+    					IF NOT (closed OR gone) THEN
     						// A write of no bytes asks the reader whether it is ready,
     						// which it may answer late: none is done here.
     						IF COUNT = 0 THEN
@@ -1636,7 +1790,7 @@ fn the_place_counts_streams_and_futures_together(mut with_db: RootDatabase) {
     								// The reader left: the writing end goes too.
     								BYTES_STREAM_DROP_WRITABLE(stream := writable);
     								writable := 0;
-    								closed := TRUE;
+    								gone := TRUE;
     								BUSY := FALSE;
     								ERROR := TRUE;
     							ELSIF write.written < total - sent THEN
@@ -1702,7 +1856,7 @@ fn a_stream_of_handles_is_read_into_an_array(mut with_db: RootDatabase) {
     NAMESPACE INTERNAL Acme
     	NAMESPACE Example
     		NAMESPACE Feeds
-    			TYPE CONNECTION : UDINT; END_TYPE
+    			TYPE {transient} CONNECTION : UDINT; END_TYPE
 
     			/* Lets go of `handle`, a handle of `connection` the host gave. */
     			{extern 'acme:example/feeds@0.3.0' '[resource-drop]connection'}
@@ -2085,21 +2239,37 @@ fn a_function_that_takes_a_stream_has_a_writer(mut with_db: RootDatabase) {
     	/* TRUE in the call where the reader has taken all of `IN`, at once for an
     	   empty text. */
     	DONE : BOOL;
-    	/* TRUE once a write finds the reader gone, or a request comes after
-    	   `CLOSE`: the stream does not open again. */
+    	/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
+    	   or a new instance of the component cut the write under way. The stream
+    	   does not open again after `CLOSE`, nor in the same instance of the
+    	   component once the reader went. */
     	ERROR : BOOL;
     END_VAR
     VAR
-    	open : BOOL;
+    	{transient} open : BOOL;
+    	requested : BOOL;
+    	closed : BOOL;
     	stream : BYTES_STREAM_WRITER;
     END_VAR
-    	// The stream, made at the first request and handed to the function.
-    	IF REQ AND NOT open THEN
+    	// A new instance of the component cut the request under way: the
+    	// stream went with the old one, and the request ends with ERROR.
+    	IF BUSY AND NOT open THEN
+    		BUSY := FALSE;
+    		ERROR := TRUE;
+    	END_IF;
+    	// The stream, made at the first request and handed to the function,
+    	// and again at the first request a new instance of the component
+    	// sees, unless CLOSE ended it.
+    	IF REQ AND NOT requested AND NOT open AND NOT closed THEN
     		stream(REQ := FALSE, IN := IN, CLOSE := FALSE);
     		RESULT_FUTURE_DROP_READABLE(future := Acme.Example.Pipe.CHANNEL_SEND(data := stream.readable, self := self, req := req_));
     		open := TRUE;
     	END_IF;
-    	IF open THEN
+    	requested := REQ;
+    	IF open OR closed THEN
+    		IF CLOSE THEN
+    			closed := TRUE;
+    		END_IF;
     		stream(REQ := REQ, IN := IN, CLOSE := CLOSE);
     		BUSY := stream.BUSY;
     		DONE := stream.DONE;
@@ -2125,8 +2295,10 @@ fn a_function_that_takes_a_stream_has_a_writer(mut with_db: RootDatabase) {
     	/* TRUE in the call where the reader has taken all of `IN`, at once for an
     	   empty text. */
     	DONE : BOOL;
-    	/* TRUE once a write finds the reader gone, or a request comes after
-    	   `CLOSE`: the stream does not open again. */
+    	/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
+    	   or a new instance of the component cut the write under way. The stream
+    	   does not open again after `CLOSE`, nor in the same instance of the
+    	   component once the reader went. */
     	ERROR : BOOL;
     	/* TRUE once the `future<u32>` from `post` has its value. */
     	ENDED : BOOL;
@@ -2134,18 +2306,33 @@ fn a_function_that_takes_a_stream_has_a_writer(mut with_db: RootDatabase) {
     	value : UDINT;
     END_VAR
     VAR
-    	open : BOOL;
+    	{transient} open : BOOL;
+    	requested : BOOL;
+    	closed : BOOL;
     	stream : BYTES_STREAM_WRITER;
-    	future : UDINT;
-    	answer : U32_FUTURE_GET;
+    	{transient} future : UDINT;
+    	{transient} answer : U32_FUTURE_GET;
     END_VAR
-    	// The stream, made at the first request and handed to the function.
-    	IF REQ AND NOT open THEN
+    	// A new instance of the component cut the request under way: the
+    	// stream went with the old one, and the request ends with ERROR.
+    	IF BUSY AND NOT open THEN
+    		BUSY := FALSE;
+    		ERROR := TRUE;
+    	END_IF;
+    	// The stream, made at the first request and handed to the function,
+    	// and again at the first request a new instance of the component
+    	// sees, unless CLOSE ended it.
+    	IF REQ AND NOT requested AND NOT open AND NOT closed THEN
     		stream(REQ := FALSE, IN := IN, CLOSE := FALSE);
     		future := Acme.Example.Pipe.POST(data := stream.readable);
+    		ENDED := FALSE;
     		open := TRUE;
     	END_IF;
-    	IF open THEN
+    	requested := REQ;
+    	IF open OR closed THEN
+    		IF CLOSE THEN
+    			closed := TRUE;
+    		END_IF;
     		stream(REQ := REQ, IN := IN, CLOSE := CLOSE);
     		BUSY := stream.BUSY;
     		DONE := stream.DONE;
@@ -2177,21 +2364,37 @@ fn a_function_that_takes_a_stream_has_a_writer(mut with_db: RootDatabase) {
     	/* TRUE in the call where the reader has taken all of `IN`, at once for an
     	   empty text. */
     	DONE : BOOL;
-    	/* TRUE once a write finds the reader gone, or a request comes after
-    	   `CLOSE`: the stream does not open again. */
+    	/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
+    	   or a new instance of the component cut the write under way. The stream
+    	   does not open again after `CLOSE`, nor in the same instance of the
+    	   component once the reader went. */
     	ERROR : BOOL;
     END_VAR
     VAR
-    	open : BOOL;
+    	{transient} open : BOOL;
+    	requested : BOOL;
+    	closed : BOOL;
     	stream : BYTES_STREAM_WRITER;
     END_VAR
-    	// The stream, made at the first request and handed to the function.
-    	IF REQ AND NOT open THEN
+    	// A new instance of the component cut the request under way: the
+    	// stream went with the old one, and the request ends with ERROR.
+    	IF BUSY AND NOT open THEN
+    		BUSY := FALSE;
+    		ERROR := TRUE;
+    	END_IF;
+    	// The stream, made at the first request and handed to the function,
+    	// and again at the first request a new instance of the component
+    	// sees, unless CLOSE ended it.
+    	IF REQ AND NOT requested AND NOT open AND NOT closed THEN
     		stream(REQ := FALSE, IN := IN, CLOSE := FALSE);
     		Acme.Example.Pipe.SINK(data := stream.readable);
     		open := TRUE;
     	END_IF;
-    	IF open THEN
+    	requested := REQ;
+    	IF open OR closed THEN
+    		IF CLOSE THEN
+    			closed := TRUE;
+    		END_IF;
     		stream(REQ := REQ, IN := IN, CLOSE := CLOSE);
     		BUSY := stream.BUSY;
     		DONE := stream.DONE;
@@ -2217,21 +2420,37 @@ fn a_function_that_takes_a_stream_has_a_writer(mut with_db: RootDatabase) {
     	/* TRUE in the call where the reader has taken all of `IN`, at once for an
     	   empty text. */
     	DONE : BOOL;
-    	/* TRUE once a write finds the reader gone, or a request comes after
-    	   `CLOSE`: the stream does not open again. */
+    	/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
+    	   or a new instance of the component cut the write under way. The stream
+    	   does not open again after `CLOSE`, nor in the same instance of the
+    	   component once the reader went. */
     	ERROR : BOOL;
     END_VAR
     VAR
-    	open : BOOL;
+    	{transient} open : BOOL;
+    	requested : BOOL;
+    	closed : BOOL;
     	stream : BYTES_STREAM_WRITER;
     END_VAR
-    	// The stream, made at the first request and handed to the function.
-    	IF REQ AND NOT open THEN
+    	// A new instance of the component cut the request under way: the
+    	// stream went with the old one, and the request ends with ERROR.
+    	IF BUSY AND NOT open THEN
+    		BUSY := FALSE;
+    		ERROR := TRUE;
+    	END_IF;
+    	// The stream, made at the first request and handed to the function,
+    	// and again at the first request a new instance of the component
+    	// sees, unless CLOSE ended it.
+    	IF REQ AND NOT requested AND NOT open AND NOT closed THEN
     		stream(REQ := FALSE, IN := IN, CLOSE := FALSE);
     		Acme.Example.Pipe.DONE(data := stream.readable);
     		open := TRUE;
     	END_IF;
-    	IF open THEN
+    	requested := REQ;
+    	IF open OR closed THEN
+    		IF CLOSE THEN
+    			closed := TRUE;
+    		END_IF;
     		stream(REQ := REQ, IN := IN, CLOSE := CLOSE);
     		BUSY := stream.BUSY;
     		DONE := stream.DONE;
@@ -2260,8 +2479,10 @@ fn a_function_that_takes_a_stream_has_a_writer(mut with_db: RootDatabase) {
     	/* TRUE in the call where the reader has taken all of `IN`, at once for an
     	   empty text. `done_` is a parameter of `upload`. */
     	DONE : BOOL;
-    	/* TRUE once a write finds the reader gone, or a request comes after
-    	   `CLOSE`: the stream does not open again. */
+    	/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
+    	   or a new instance of the component cut the write under way. The stream
+    	   does not open again after `CLOSE`, nor in the same instance of the
+    	   component once the reader went. */
     	ERROR : BOOL;
     	/* TRUE once `upload` has returned. */
     	ENDED : BOOL;
@@ -2269,19 +2490,33 @@ fn a_function_that_takes_a_stream_has_a_writer(mut with_db: RootDatabase) {
     	value : UDINT;
     END_VAR
     VAR
-    	open : BOOL;
+    	{transient} open : BOOL;
+    	requested : BOOL;
+    	closed : BOOL;
     	stream : BYTES_STREAM_WRITER;
-    	call : Acme.Example.Pipe.UPLOAD;
+    	{transient} call : Acme.Example.Pipe.UPLOAD;
     END_VAR
-    	// The stream, made at the first request.
-    	IF REQ AND NOT open THEN
+    	// A new instance of the component cut the request under way: the
+    	// stream went with the old one, and the request ends with ERROR.
+    	IF BUSY AND NOT open THEN
+    		BUSY := FALSE;
+    		ERROR := TRUE;
+    	END_IF;
+    	// The stream, made at the first request, and again at the first
+    	// request a new instance of the component sees, unless CLOSE ended it.
+    	IF REQ AND NOT requested AND NOT open AND NOT closed THEN
     		stream(REQ := FALSE, IN := IN, CLOSE := FALSE);
+    		ENDED := FALSE;
     		open := TRUE;
     	END_IF;
-    	IF open THEN
+    	requested := REQ;
+    	IF open OR closed THEN
+    		IF CLOSE THEN
+    			closed := TRUE;
+    		END_IF;
     		// The call, started with the stream's reading end at the first
     		// request and followed to its end, once.
-    		IF NOT ENDED THEN
+    		IF open AND NOT ENDED THEN
     			call(data := stream.readable, done_ := done_);
     			IF call.DONE THEN
     				value := call.value;
@@ -2313,26 +2548,42 @@ fn a_function_that_takes_a_stream_has_a_writer(mut with_db: RootDatabase) {
     	/* TRUE in the call where the reader has taken all of `IN`, at once for an
     	   empty text. */
     	DONE : BOOL;
-    	/* TRUE once a write finds the reader gone, or a request comes after
-    	   `CLOSE`: the stream does not open again. */
+    	/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
+    	   or a new instance of the component cut the write under way. The stream
+    	   does not open again after `CLOSE`, nor in the same instance of the
+    	   component once the reader went. */
     	ERROR : BOOL;
     	/* TRUE once `push` has returned. */
     	ENDED : BOOL;
     END_VAR
     VAR
-    	open : BOOL;
+    	{transient} open : BOOL;
+    	requested : BOOL;
+    	closed : BOOL;
     	stream : BYTES_STREAM_WRITER;
-    	call : Acme.Example.Pipe.PUSH;
+    	{transient} call : Acme.Example.Pipe.PUSH;
     END_VAR
-    	// The stream, made at the first request.
-    	IF REQ AND NOT open THEN
+    	// A new instance of the component cut the request under way: the
+    	// stream went with the old one, and the request ends with ERROR.
+    	IF BUSY AND NOT open THEN
+    		BUSY := FALSE;
+    		ERROR := TRUE;
+    	END_IF;
+    	// The stream, made at the first request, and again at the first
+    	// request a new instance of the component sees, unless CLOSE ended it.
+    	IF REQ AND NOT requested AND NOT open AND NOT closed THEN
     		stream(REQ := FALSE, IN := IN, CLOSE := FALSE);
+    		ENDED := FALSE;
     		open := TRUE;
     	END_IF;
-    	IF open THEN
+    	requested := REQ;
+    	IF open OR closed THEN
+    		IF CLOSE THEN
+    			closed := TRUE;
+    		END_IF;
     		// The call, started with the stream's reading end at the first
     		// request and followed to its end, once.
-    		IF NOT ENDED THEN
+    		IF open AND NOT ENDED THEN
     			call(data := stream.readable);
     			IF call.DONE THEN
     				ENDED := TRUE;
@@ -2401,7 +2652,8 @@ fn a_writer_s_outputs_say_what_they_hold_in_wit(mut with_db: RootDatabase) {
     	   empty text. */
     	DONE : BOOL;
     	/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
-    	   or the `result<u32>` from `measure` is an error. */
+    	   a new instance of the component cut the request under way, or the
+    	   `result<u32>` from `measure` is an error. */
     	ERROR : BOOL;
     	/* TRUE once the `future<result<u32>>` from `measure` has its value. */
     	ENDED : BOOL;
@@ -2414,8 +2666,10 @@ fn a_writer_s_outputs_say_what_they_hold_in_wit(mut with_db: RootDatabase) {
     	/* TRUE in the call where the reader has taken all of `IN`, at once for an
     	   empty text. */
     	DONE : BOOL;
-    	/* TRUE once a write finds the reader gone, or a request comes after
-    	   `CLOSE`: the stream does not open again. */
+    	/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
+    	   or a new instance of the component cut the write under way. The stream
+    	   does not open again after `CLOSE`, nor in the same instance of the
+    	   component once the reader went. */
     	ERROR : BOOL;
     	/* TRUE once the `future<option<u32>>` from `maybe` has its value. */
     	ENDED : BOOL;
@@ -2430,8 +2684,10 @@ fn a_writer_s_outputs_say_what_they_hold_in_wit(mut with_db: RootDatabase) {
     	/* TRUE in the call where the reader has taken all of `IN`, at once for an
     	   empty text. */
     	DONE : BOOL;
-    	/* TRUE once a write finds the reader gone, or a request comes after
-    	   `CLOSE`: the stream does not open again. */
+    	/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
+    	   or a new instance of the component cut the write under way. The stream
+    	   does not open again after `CLOSE`, nor in the same instance of the
+    	   component once the reader went. */
     	ERROR : BOOL;
     	/* TRUE once the `future<tuple<u32, u8>>` from `pair` has its value. */
     	ENDED : BOOL;
@@ -2447,8 +2703,9 @@ fn a_writer_s_outputs_say_what_they_hold_in_wit(mut with_db: RootDatabase) {
     	   empty text. */
     	DONE : BOOL;
     	/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
-    	   or the `result<u64, error-code>` from `sized` is an error, whose
-    	   `error-code` is in `ERRORID`. */
+    	   a new instance of the component cut the request under way, or the
+    	   `result<u64, error-code>` from `sized` is an error, whose `error-code`
+    	   is in `ERRORID`. */
     	ERROR : BOOL;
     	/* The `error-code` of the `result<u64, error-code>` from `sized`, when it
     	   is an error, which turns `ERROR` TRUE. */
@@ -2528,27 +2785,40 @@ fn a_function_that_gives_a_stream_has_a_reader(mut with_db: RootDatabase) {
     	/* What the last read gave: empty once the stream has ended, nothing more
     	   coming. */
     	OUT : STRING[4096];
+    	/* TRUE once a new instance of the component cut the read under way. */
+    	ERROR : BOOL;
     	/* TRUE once the stream has ended: the writer let go, or `CLOSE`. */
     	ENDED : BOOL;
     END_VAR
     VAR
-    	open : BOOL;
+    	{transient} open : BOOL;
     	requested : BOOL;
     	closing : BOOL;
     	shut : BOOL;
-    	stream : UDINT;
-    	future : UDINT;
+    	closed : BOOL;
+    	{transient} stream : UDINT;
+    	{transient} future : UDINT;
     	read : BYTES_STREAM_READ;
     END_VAR
     	DONE := FALSE;
-    	// The stream, given by the function at the first request.
-    	IF REQ AND NOT open THEN
+    	// A new instance of the component cut the read under way: the
+    	// stream went with the old one, and the request ends with ERROR.
+    	IF BUSY AND NOT open THEN
+    		BUSY := FALSE;
+    		ERROR := TRUE;
+    	END_IF;
+    	// The stream, given by the function at the first request, and again
+    	// at the first request a new instance of the component sees, unless
+    	// CLOSE ended it.
+    	IF REQ AND NOT requested AND NOT open AND NOT closed THEN
     		Acme.Example.Source.SOCKET_RECEIVE(self := self, item0 => stream, item1 => future);
     		// No read gives the future's value back: it goes unread.
     		RESULT_FUTURE_DROP_READABLE(future := future);
+    		ENDED := FALSE;
+    		ERROR := FALSE;
     		open := TRUE;
     	END_IF;
-    	IF open THEN
+    	IF open OR closed THEN
     		// An edge while BUSY is ignored.
     		IF REQ AND NOT requested AND NOT BUSY THEN
     			IF stream <> 0 THEN
@@ -2559,7 +2829,6 @@ fn a_function_that_gives_a_stream_has_a_reader(mut with_db: RootDatabase) {
     				DONE := TRUE;
     			END_IF;
     		END_IF;
-    		requested := REQ;
     		IF BUSY THEN
     			// Starts the read, or checks the one running.
     			read(stream := stream);
@@ -2585,9 +2854,13 @@ fn a_function_that_gives_a_stream_has_a_reader(mut with_db: RootDatabase) {
     				stream := 0;
     			END_IF;
     			shut := FALSE;
+    			closed := TRUE;
     		END_IF;
-    		ENDED := stream = 0;
+    		IF open THEN
+    			ENDED := stream = 0;
+    		END_IF;
     	END_IF;
+    	requested := REQ;
     END_FUNCTION_BLOCK
 
     /* Reads what `read-via-stream` gives through a stream of bytes, a request
@@ -2609,8 +2882,9 @@ fn a_function_that_gives_a_stream_has_a_reader(mut with_db: RootDatabase) {
     	/* What the last read gave: empty once the stream has ended, nothing more
     	   coming. */
     	OUT : STRING[4096];
-    	/* TRUE once the `result<_, error-code>` from `read-via-stream` is an
-    	   error, whose `error-code` is in `ERRORID`. */
+    	/* TRUE once a new instance of the component cut the read under way, or the
+    	   `result<_, error-code>` from `read-via-stream` is an error, whose
+    	   `error-code` is in `ERRORID`. */
     	ERROR : BOOL;
     	/* The `error-code` of the `result<_, error-code>` from `read-via-stream`,
     	   when it is an error, which turns `ERROR` TRUE. */
@@ -2620,23 +2894,34 @@ fn a_function_that_gives_a_stream_has_a_reader(mut with_db: RootDatabase) {
     	ENDED : BOOL;
     END_VAR
     VAR
-    	open : BOOL;
+    	{transient} open : BOOL;
     	requested : BOOL;
     	closing : BOOL;
     	shut : BOOL;
-    	stream : UDINT;
-    	future : UDINT;
+    	closed : BOOL;
+    	{transient} stream : UDINT;
+    	{transient} future : UDINT;
     	read : BYTES_STREAM_READ;
-    	answer : RESULT_FUTURE_GET;
-    	came : BOOL;
+    	{transient} answer : RESULT_FUTURE_GET;
+    	{transient} came : BOOL;
     END_VAR
     	DONE := FALSE;
-    	// The stream, given by the function at the first request.
-    	IF REQ AND NOT open THEN
+    	// A new instance of the component cut the read under way: the
+    	// stream went with the old one, and the request ends with ERROR.
+    	IF BUSY AND NOT open THEN
+    		BUSY := FALSE;
+    		ERROR := TRUE;
+    	END_IF;
+    	// The stream, given by the function at the first request, and again
+    	// at the first request a new instance of the component sees, unless
+    	// CLOSE ended it.
+    	IF REQ AND NOT requested AND NOT open AND NOT closed THEN
     		Acme.Example.Source.READ_VIA_STREAM(item0 => stream, item1 => future);
+    		ENDED := FALSE;
+    		ERROR := FALSE;
     		open := TRUE;
     	END_IF;
-    	IF open THEN
+    	IF open OR closed THEN
     		// An edge while BUSY is ignored.
     		IF REQ AND NOT requested AND NOT BUSY THEN
     			IF stream <> 0 THEN
@@ -2647,7 +2932,6 @@ fn a_function_that_gives_a_stream_has_a_reader(mut with_db: RootDatabase) {
     				DONE := TRUE;
     			END_IF;
     		END_IF;
-    		requested := REQ;
     		IF BUSY THEN
     			// Starts the read, or checks the one running.
     			read(stream := stream);
@@ -2673,16 +2957,20 @@ fn a_function_that_gives_a_stream_has_a_reader(mut with_db: RootDatabase) {
     				stream := 0;
     			END_IF;
     			shut := FALSE;
+    			closed := TRUE;
     		END_IF;
-    		// The answer, read once it comes, and kept.
-    		answer(future := future);
-    		IF answer.DONE THEN
-    			ERRORID := answer.error;
-    			came := TRUE;
+    		IF open THEN
+    			// The answer, read once it comes, and kept.
+    			answer(future := future);
+    			IF answer.DONE THEN
+    				ERRORID := answer.error;
+    				came := TRUE;
+    			END_IF;
+    			ENDED := stream = 0 AND came;
+    			ERROR := answer.failed;
     		END_IF;
-    		ENDED := stream = 0 AND came;
-    		ERROR := answer.failed;
     	END_IF;
+    	requested := REQ;
     END_FUNCTION_BLOCK
 
     /* Reads what `tail` gives through a stream of bytes, a request at a time. */
@@ -2703,24 +2991,37 @@ fn a_function_that_gives_a_stream_has_a_reader(mut with_db: RootDatabase) {
     	/* What the last read gave: empty once the stream has ended, nothing more
     	   coming. */
     	OUT : STRING[4096];
+    	/* TRUE once a new instance of the component cut the read under way. */
+    	ERROR : BOOL;
     	/* TRUE once the stream has ended: the writer let go, or `CLOSE`. */
     	ENDED : BOOL;
     END_VAR
     VAR
-    	open : BOOL;
+    	{transient} open : BOOL;
     	requested : BOOL;
     	closing : BOOL;
     	shut : BOOL;
-    	stream : UDINT;
+    	closed : BOOL;
+    	{transient} stream : UDINT;
     	read : BYTES_STREAM_READ;
     END_VAR
     	DONE := FALSE;
-    	// The stream, given by the function at the first request.
-    	IF REQ AND NOT open THEN
+    	// A new instance of the component cut the read under way: the
+    	// stream went with the old one, and the request ends with ERROR.
+    	IF BUSY AND NOT open THEN
+    		BUSY := FALSE;
+    		ERROR := TRUE;
+    	END_IF;
+    	// The stream, given by the function at the first request, and again
+    	// at the first request a new instance of the component sees, unless
+    	// CLOSE ended it.
+    	IF REQ AND NOT requested AND NOT open AND NOT closed THEN
     		stream := Acme.Example.Source.TAIL();
+    		ENDED := FALSE;
+    		ERROR := FALSE;
     		open := TRUE;
     	END_IF;
-    	IF open THEN
+    	IF open OR closed THEN
     		// An edge while BUSY is ignored.
     		IF REQ AND NOT requested AND NOT BUSY THEN
     			IF stream <> 0 THEN
@@ -2731,7 +3032,6 @@ fn a_function_that_gives_a_stream_has_a_reader(mut with_db: RootDatabase) {
     				DONE := TRUE;
     			END_IF;
     		END_IF;
-    		requested := REQ;
     		IF BUSY THEN
     			// Starts the read, or checks the one running.
     			read(stream := stream);
@@ -2757,9 +3057,13 @@ fn a_function_that_gives_a_stream_has_a_reader(mut with_db: RootDatabase) {
     				stream := 0;
     			END_IF;
     			shut := FALSE;
+    			closed := TRUE;
     		END_IF;
-    		ENDED := stream = 0;
+    		IF open THEN
+    			ENDED := stream = 0;
+    		END_IF;
     	END_IF;
+    	requested := REQ;
     END_FUNCTION_BLOCK
 
     /* Reads what `open` gives through a stream of bytes, a request at a time. */
@@ -2780,24 +3084,37 @@ fn a_function_that_gives_a_stream_has_a_reader(mut with_db: RootDatabase) {
     	/* What the last read gave: empty once the stream has ended, nothing more
     	   coming. */
     	OUT : STRING[4096];
+    	/* TRUE once a new instance of the component cut the read under way. */
+    	ERROR : BOOL;
     	/* TRUE once the stream has ended: the writer let go, or `CLOSE`. */
     	ENDED : BOOL;
     END_VAR
     VAR
-    	open : BOOL;
+    	{transient} open : BOOL;
     	requested : BOOL;
     	closing : BOOL;
     	shut : BOOL;
-    	stream : UDINT;
+    	closed : BOOL;
+    	{transient} stream : UDINT;
     	read : BYTES_STREAM_READ;
     END_VAR
     	DONE := FALSE;
-    	// The stream, given by the function at the first request.
-    	IF REQ AND NOT open THEN
+    	// A new instance of the component cut the read under way: the
+    	// stream went with the old one, and the request ends with ERROR.
+    	IF BUSY AND NOT open THEN
+    		BUSY := FALSE;
+    		ERROR := TRUE;
+    	END_IF;
+    	// The stream, given by the function at the first request, and again
+    	// at the first request a new instance of the component sees, unless
+    	// CLOSE ended it.
+    	IF REQ AND NOT requested AND NOT open AND NOT closed THEN
     		stream := Acme.Example.Source.OPEN();
+    		ENDED := FALSE;
+    		ERROR := FALSE;
     		open := TRUE;
     	END_IF;
-    	IF open THEN
+    	IF open OR closed THEN
     		// An edge while BUSY is ignored.
     		IF REQ AND NOT requested AND NOT BUSY THEN
     			IF stream <> 0 THEN
@@ -2808,7 +3125,6 @@ fn a_function_that_gives_a_stream_has_a_reader(mut with_db: RootDatabase) {
     				DONE := TRUE;
     			END_IF;
     		END_IF;
-    		requested := REQ;
     		IF BUSY THEN
     			// Starts the read, or checks the one running.
     			read(stream := stream);
@@ -2834,9 +3150,13 @@ fn a_function_that_gives_a_stream_has_a_reader(mut with_db: RootDatabase) {
     				stream := 0;
     			END_IF;
     			shut := FALSE;
+    			closed := TRUE;
     		END_IF;
-    		ENDED := stream = 0;
+    		IF open THEN
+    			ENDED := stream = 0;
+    		END_IF;
     	END_IF;
+    	requested := REQ;
     END_FUNCTION_BLOCK
 
     /* Reads what `fetch` gives through a stream of bytes, a request at a time. */
@@ -2859,6 +3179,8 @@ fn a_function_that_gives_a_stream_has_a_reader(mut with_db: RootDatabase) {
     	/* What the last read gave: empty once the stream has ended, nothing more
     	   coming. */
     	OUT : STRING[4096];
+    	/* TRUE once a new instance of the component cut the read under way. */
+    	ERROR : BOOL;
     	/* TRUE once the stream has ended and the `future<u32>` from `fetch` has
     	   its value. */
     	ENDED : BOOL;
@@ -2866,23 +3188,34 @@ fn a_function_that_gives_a_stream_has_a_reader(mut with_db: RootDatabase) {
     	value : UDINT;
     END_VAR
     VAR
-    	open : BOOL;
+    	{transient} open : BOOL;
     	requested : BOOL;
     	closing : BOOL;
     	shut : BOOL;
-    	stream : UDINT;
-    	future : UDINT;
+    	closed : BOOL;
+    	{transient} stream : UDINT;
+    	{transient} future : UDINT;
     	read : BYTES_STREAM_READ;
-    	answer : U32_FUTURE_GET;
-    	came : BOOL;
+    	{transient} answer : U32_FUTURE_GET;
+    	{transient} came : BOOL;
     END_VAR
     	DONE := FALSE;
-    	// The stream, given by the function at the first request.
-    	IF REQ AND NOT open THEN
+    	// A new instance of the component cut the read under way: the
+    	// stream went with the old one, and the request ends with ERROR.
+    	IF BUSY AND NOT open THEN
+    		BUSY := FALSE;
+    		ERROR := TRUE;
+    	END_IF;
+    	// The stream, given by the function at the first request, and again
+    	// at the first request a new instance of the component sees, unless
+    	// CLOSE ended it.
+    	IF REQ AND NOT requested AND NOT open AND NOT closed THEN
     		Acme.Example.Source.FETCH(offset := offset, item1 => stream, item0 => future);
+    		ENDED := FALSE;
+    		ERROR := FALSE;
     		open := TRUE;
     	END_IF;
-    	IF open THEN
+    	IF open OR closed THEN
     		// An edge while BUSY is ignored.
     		IF REQ AND NOT requested AND NOT BUSY THEN
     			IF stream <> 0 THEN
@@ -2893,7 +3226,6 @@ fn a_function_that_gives_a_stream_has_a_reader(mut with_db: RootDatabase) {
     				DONE := TRUE;
     			END_IF;
     		END_IF;
-    		requested := REQ;
     		IF BUSY THEN
     			// Starts the read, or checks the one running.
     			read(stream := stream);
@@ -2919,15 +3251,19 @@ fn a_function_that_gives_a_stream_has_a_reader(mut with_db: RootDatabase) {
     				stream := 0;
     			END_IF;
     			shut := FALSE;
+    			closed := TRUE;
     		END_IF;
-    		// The answer, read once it comes, and kept.
-    		answer(future := future);
-    		IF answer.DONE THEN
-    			value := answer.value;
-    			came := TRUE;
+    		IF open THEN
+    			// The answer, read once it comes, and kept.
+    			answer(future := future);
+    			IF answer.DONE THEN
+    				value := answer.value;
+    				came := TRUE;
+    			END_IF;
+    			ENDED := stream = 0 AND came;
     		END_IF;
-    		ENDED := stream = 0 AND came;
     	END_IF;
+    	requested := REQ;
     END_FUNCTION_BLOCK
     ");
 }
@@ -3024,23 +3360,27 @@ fn a_writer_and_a_reader_have_an_array_form(mut with_db: RootDatabase) {
     	IN : ARRAY[*] OF BYTE;
     END_VAR
     VAR_OUTPUT
-    	/* The stream's reading end, to hand to the function that reads it. */
-    	readable : UDINT;
+    	/* The stream's reading end, to hand to the function that reads it. A new
+    	   instance of the component makes a new one, to hand over again. */
+    	{transient} readable : UDINT;
     	/* TRUE while the reader has not taken all `COUNT` bytes. */
     	BUSY : BOOL;
     	/* TRUE in the call where the reader has taken all `COUNT` bytes, at once
     	   for none. */
     	DONE : BOOL;
-    	/* TRUE once a write finds the reader gone, or a request comes after
-    	   `CLOSE`: the stream does not open again. */
+    	/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
+    	   or a new instance of the component cut the write under way. The stream
+    	   does not open again after `CLOSE`, nor in the same instance of the
+    	   component once the reader went. */
     	ERROR : BOOL;
     END_VAR
     VAR
-    	writable : UDINT;
+    	{transient} writable : UDINT;
     	requested : BOOL;
     	closing : BOOL;
     	shut : BOOL;
     	closed : BOOL;
+    	{transient} gone : BOOL;
     	total : UDINT;
     	sent : UDINT;
     	base : LINT;
@@ -3050,14 +3390,20 @@ fn a_writer_and_a_reader_have_an_array_form(mut with_db: RootDatabase) {
     	again : BOOL;
     	offset : LINT;
     END_VAR
-    	IF writable = 0 AND NOT closed THEN
+    	// A new instance of the component cut the write under way: the
+    	// stream went with the old one, and the request ends with ERROR.
+    	IF BUSY AND writable = 0 THEN
+    		BUSY := FALSE;
+    		ERROR := TRUE;
+    	END_IF;
+    	IF writable = 0 AND NOT closed AND NOT gone THEN
     		BYTES_STREAM_NEW(readable => readable, writable => writable);
     	END_IF;
     	DONE := FALSE;
     	// An edge while BUSY is ignored.
     	IF REQ AND NOT requested AND NOT BUSY THEN
-    		ERROR := closed;
-    		IF NOT closed THEN
+    		ERROR := closed OR gone;
+    		IF NOT (closed OR gone) THEN
     			// A write of no bytes asks the reader whether it is ready,
     			// which it may answer late: none is done here.
     			IF COUNT = 0 THEN
@@ -3087,7 +3433,7 @@ fn a_writer_and_a_reader_have_an_array_form(mut with_db: RootDatabase) {
     					// The reader left: the writing end goes too.
     					BYTES_STREAM_DROP_WRITABLE(stream := writable);
     					writable := 0;
-    					closed := TRUE;
+    					gone := TRUE;
     					BUSY := FALSE;
     					ERROR := TRUE;
     				ELSIF write.written < total - sent THEN
@@ -3141,8 +3487,10 @@ fn a_writer_and_a_reader_have_an_array_form(mut with_db: RootDatabase) {
     	/* TRUE in the call where the reader has taken all `COUNT` bytes, at once
     	   for none. */
     	DONE : BOOL;
-    	/* TRUE once a write finds the reader gone, or a request comes after
-    	   `CLOSE`: the stream does not open again. */
+    	/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
+    	   or a new instance of the component cut the write under way. The stream
+    	   does not open again after `CLOSE`, nor in the same instance of the
+    	   component once the reader went. */
     	ERROR : BOOL;
     	/* TRUE once the `future<u32>` from `post` has its value. */
     	ENDED : BOOL;
@@ -3150,18 +3498,33 @@ fn a_writer_and_a_reader_have_an_array_form(mut with_db: RootDatabase) {
     	value : UDINT;
     END_VAR
     VAR
-    	open : BOOL;
+    	{transient} open : BOOL;
+    	requested : BOOL;
+    	closed : BOOL;
     	stream : BYTES_STREAM_ARRAY_WRITER;
-    	future : UDINT;
-    	answer : U32_FUTURE_GET;
+    	{transient} future : UDINT;
+    	{transient} answer : U32_FUTURE_GET;
     END_VAR
-    	// The stream, made at the first request and handed to the function.
-    	IF REQ AND NOT open THEN
+    	// A new instance of the component cut the request under way: the
+    	// stream went with the old one, and the request ends with ERROR.
+    	IF BUSY AND NOT open THEN
+    		BUSY := FALSE;
+    		ERROR := TRUE;
+    	END_IF;
+    	// The stream, made at the first request and handed to the function,
+    	// and again at the first request a new instance of the component
+    	// sees, unless CLOSE ended it.
+    	IF REQ AND NOT requested AND NOT open AND NOT closed THEN
     		stream(REQ := FALSE, COUNT := COUNT, CLOSE := FALSE, IN := IN);
     		future := Acme.Example.Pipe.POST(data := stream.readable);
+    		ENDED := FALSE;
     		open := TRUE;
     	END_IF;
-    	IF open THEN
+    	requested := REQ;
+    	IF open OR closed THEN
+    		IF CLOSE THEN
+    			closed := TRUE;
+    		END_IF;
     		stream(REQ := REQ, COUNT := COUNT, CLOSE := CLOSE, IN := IN);
     		BUSY := stream.BUSY;
     		DONE := stream.DONE;
@@ -3196,24 +3559,37 @@ fn a_writer_and_a_reader_have_an_array_form(mut with_db: RootDatabase) {
     	/* How many bytes the last read gave: 0 once the stream has ended, nothing
     	   more coming. */
     	COUNT : UDINT;
+    	/* TRUE once a new instance of the component cut the read under way. */
+    	ERROR : BOOL;
     	/* TRUE once the stream has ended: the writer let go, or `CLOSE`. */
     	ENDED : BOOL;
     END_VAR
     VAR
-    	open : BOOL;
+    	{transient} open : BOOL;
     	requested : BOOL;
     	closing : BOOL;
     	shut : BOOL;
-    	stream : UDINT;
+    	closed : BOOL;
+    	{transient} stream : UDINT;
     	read : BYTES_STREAM_READ_ARRAY;
     END_VAR
     	DONE := FALSE;
-    	// The stream, given by the function at the first request.
-    	IF REQ AND NOT open THEN
+    	// A new instance of the component cut the read under way: the
+    	// stream went with the old one, and the request ends with ERROR.
+    	IF BUSY AND NOT open THEN
+    		BUSY := FALSE;
+    		ERROR := TRUE;
+    	END_IF;
+    	// The stream, given by the function at the first request, and again
+    	// at the first request a new instance of the component sees, unless
+    	// CLOSE ended it.
+    	IF REQ AND NOT requested AND NOT open AND NOT closed THEN
     		stream := Acme.Example.Pipe.TAIL();
+    		ENDED := FALSE;
+    		ERROR := FALSE;
     		open := TRUE;
     	END_IF;
-    	IF open THEN
+    	IF open OR closed THEN
     		// An edge while BUSY is ignored.
     		IF REQ AND NOT requested AND NOT BUSY THEN
     			IF stream <> 0 THEN
@@ -3224,7 +3600,6 @@ fn a_writer_and_a_reader_have_an_array_form(mut with_db: RootDatabase) {
     				DONE := TRUE;
     			END_IF;
     		END_IF;
-    		requested := REQ;
     		IF BUSY THEN
     			// Starts the read, or checks the one running.
     			read(stream := stream);
@@ -3251,9 +3626,13 @@ fn a_writer_and_a_reader_have_an_array_form(mut with_db: RootDatabase) {
     				stream := 0;
     			END_IF;
     			shut := FALSE;
+    			closed := TRUE;
     		END_IF;
-    		ENDED := stream = 0;
+    		IF open THEN
+    			ENDED := stream = 0;
+    		END_IF;
     	END_IF;
+    	requested := REQ;
     END_FUNCTION_BLOCK
     ");
 }
@@ -4044,37 +4423,47 @@ fn std_s_built_ins() {
     				CLOSE : BOOL;
     			END_VAR
     			VAR_OUTPUT
-    				/* The stream's reading end, to hand to the function that reads it. */
-    				readable : UDINT;
+    				/* The stream's reading end, to hand to the function that reads it. A new
+    				   instance of the component makes a new one, to hand over again. */
+    				{transient} readable : UDINT;
     				/* TRUE while the reader has not taken all of `IN`. */
     				BUSY : BOOL;
     				/* TRUE in the call where the reader has taken all of `IN`, at once for an
     				   empty text. */
     				DONE : BOOL;
-    				/* TRUE once a write finds the reader gone, or a request comes after
-    				   `CLOSE`: the stream does not open again. */
+    				/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
+    				   or a new instance of the component cut the write under way. The stream
+    				   does not open again after `CLOSE`, nor in the same instance of the
+    				   component once the reader went. */
     				ERROR : BOOL;
     			END_VAR
     			VAR
-    				writable : UDINT;
+    				{transient} writable : UDINT;
     				requested : BOOL;
     				closing : BOOL;
     				shut : BOOL;
     				closed : BOOL;
+    				{transient} gone : BOOL;
     				rest : STRING[4096];
     				write : BYTES_STREAM_WRITE;
     			END_VAR
     			VAR_TEMP
     				again : BOOL;
     			END_VAR
-    				IF writable = 0 AND NOT closed THEN
+    				// A new instance of the component cut the write under way: the
+    				// stream went with the old one, and the request ends with ERROR.
+    				IF BUSY AND writable = 0 THEN
+    					BUSY := FALSE;
+    					ERROR := TRUE;
+    				END_IF;
+    				IF writable = 0 AND NOT closed AND NOT gone THEN
     					BYTES_STREAM_NEW(readable => readable, writable => writable);
     				END_IF;
     				DONE := FALSE;
     				// An edge while BUSY is ignored.
     				IF REQ AND NOT requested AND NOT BUSY THEN
-    					ERROR := closed;
-    					IF NOT closed THEN
+    					ERROR := closed OR gone;
+    					IF NOT (closed OR gone) THEN
     						// A write of no bytes asks the reader whether it is ready,
     						// which it may answer late: an empty text is done here.
     						IF BYTES_STREAM_TEXT_LEN(IN) = 0 THEN
@@ -4098,7 +4487,7 @@ fn std_s_built_ins() {
     								// The reader left: the writing end goes too.
     								BYTES_STREAM_DROP_WRITABLE(stream := writable);
     								writable := 0;
-    								closed := TRUE;
+    								gone := TRUE;
     								BUSY := FALSE;
     								ERROR := TRUE;
     							ELSIF write.written < BYTES_STREAM_TEXT_LEN(rest) THEN
@@ -4175,23 +4564,27 @@ fn std_s_built_ins() {
     				IN : ARRAY[*] OF BYTE;
     			END_VAR
     			VAR_OUTPUT
-    				/* The stream's reading end, to hand to the function that reads it. */
-    				readable : UDINT;
+    				/* The stream's reading end, to hand to the function that reads it. A new
+    				   instance of the component makes a new one, to hand over again. */
+    				{transient} readable : UDINT;
     				/* TRUE while the reader has not taken all `COUNT` bytes. */
     				BUSY : BOOL;
     				/* TRUE in the call where the reader has taken all `COUNT` bytes, at once
     				   for none. */
     				DONE : BOOL;
-    				/* TRUE once a write finds the reader gone, or a request comes after
-    				   `CLOSE`: the stream does not open again. */
+    				/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
+    				   or a new instance of the component cut the write under way. The stream
+    				   does not open again after `CLOSE`, nor in the same instance of the
+    				   component once the reader went. */
     				ERROR : BOOL;
     			END_VAR
     			VAR
-    				writable : UDINT;
+    				{transient} writable : UDINT;
     				requested : BOOL;
     				closing : BOOL;
     				shut : BOOL;
     				closed : BOOL;
+    				{transient} gone : BOOL;
     				total : UDINT;
     				sent : UDINT;
     				base : LINT;
@@ -4201,14 +4594,20 @@ fn std_s_built_ins() {
     				again : BOOL;
     				offset : LINT;
     			END_VAR
-    				IF writable = 0 AND NOT closed THEN
+    				// A new instance of the component cut the write under way: the
+    				// stream went with the old one, and the request ends with ERROR.
+    				IF BUSY AND writable = 0 THEN
+    					BUSY := FALSE;
+    					ERROR := TRUE;
+    				END_IF;
+    				IF writable = 0 AND NOT closed AND NOT gone THEN
     					BYTES_STREAM_NEW(readable => readable, writable => writable);
     				END_IF;
     				DONE := FALSE;
     				// An edge while BUSY is ignored.
     				IF REQ AND NOT requested AND NOT BUSY THEN
-    					ERROR := closed;
-    					IF NOT closed THEN
+    					ERROR := closed OR gone;
+    					IF NOT (closed OR gone) THEN
     						// A write of no bytes asks the reader whether it is ready,
     						// which it may answer late: none is done here.
     						IF COUNT = 0 THEN
@@ -4238,7 +4637,7 @@ fn std_s_built_ins() {
     								// The reader left: the writing end goes too.
     								BYTES_STREAM_DROP_WRITABLE(stream := writable);
     								writable := 0;
-    								closed := TRUE;
+    								gone := TRUE;
     								BUSY := FALSE;
     								ERROR := TRUE;
     							ELSIF write.written < total - sent THEN
@@ -4337,8 +4736,9 @@ fn std_s_built_ins() {
     				   empty text. */
     				DONE : BOOL;
     				/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
-    				   or the `result<_, error-code>` from `write-via-stream` is an error,
-    				   whose `error-code` is in `ERRORID`. */
+    				   a new instance of the component cut the request under way, or the
+    				   `result<_, error-code>` from `write-via-stream` is an error, whose
+    				   `error-code` is in `ERRORID`. */
     				ERROR : BOOL;
     				/* The `error-code` of the `result<_, error-code>` from `write-via-stream`,
     				   when it is an error, which turns `ERROR` TRUE. */
@@ -4348,18 +4748,33 @@ fn std_s_built_ins() {
     				ENDED : BOOL;
     			END_VAR
     			VAR
-    				open : BOOL;
+    				{transient} open : BOOL;
+    				requested : BOOL;
+    				closed : BOOL;
     				stream : BYTES_STREAM_WRITER;
-    				future : UDINT;
-    				answer : RESULT_FUTURE_GET;
+    				{transient} future : UDINT;
+    				{transient} answer : RESULT_FUTURE_GET;
     			END_VAR
-    				// The stream, made at the first request and handed to the function.
-    				IF REQ AND NOT open THEN
+    				// A new instance of the component cut the request under way: the
+    				// stream went with the old one, and the request ends with ERROR.
+    				IF BUSY AND NOT open THEN
+    					BUSY := FALSE;
+    					ERROR := TRUE;
+    				END_IF;
+    				// The stream, made at the first request and handed to the function,
+    				// and again at the first request a new instance of the component
+    				// sees, unless CLOSE ended it.
+    				IF REQ AND NOT requested AND NOT open AND NOT closed THEN
     					stream(REQ := FALSE, IN := IN, CLOSE := FALSE);
     					future := Wasi.Cli.Stdout.WRITE_VIA_STREAM(data := stream.readable);
+    					ENDED := FALSE;
     					open := TRUE;
     				END_IF;
-    				IF open THEN
+    				requested := REQ;
+    				IF open OR closed THEN
+    					IF CLOSE THEN
+    						closed := TRUE;
+    					END_IF;
     					stream(REQ := REQ, IN := IN, CLOSE := CLOSE);
     					BUSY := stream.BUSY;
     					DONE := stream.DONE;
@@ -4398,8 +4813,9 @@ fn std_s_built_ins() {
     				   for none. */
     				DONE : BOOL;
     				/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
-    				   or the `result<_, error-code>` from `write-via-stream` is an error,
-    				   whose `error-code` is in `ERRORID`. */
+    				   a new instance of the component cut the request under way, or the
+    				   `result<_, error-code>` from `write-via-stream` is an error, whose
+    				   `error-code` is in `ERRORID`. */
     				ERROR : BOOL;
     				/* The `error-code` of the `result<_, error-code>` from `write-via-stream`,
     				   when it is an error, which turns `ERROR` TRUE. */
@@ -4409,18 +4825,33 @@ fn std_s_built_ins() {
     				ENDED : BOOL;
     			END_VAR
     			VAR
-    				open : BOOL;
+    				{transient} open : BOOL;
+    				requested : BOOL;
+    				closed : BOOL;
     				stream : BYTES_STREAM_ARRAY_WRITER;
-    				future : UDINT;
-    				answer : RESULT_FUTURE_GET;
+    				{transient} future : UDINT;
+    				{transient} answer : RESULT_FUTURE_GET;
     			END_VAR
-    				// The stream, made at the first request and handed to the function.
-    				IF REQ AND NOT open THEN
+    				// A new instance of the component cut the request under way: the
+    				// stream went with the old one, and the request ends with ERROR.
+    				IF BUSY AND NOT open THEN
+    					BUSY := FALSE;
+    					ERROR := TRUE;
+    				END_IF;
+    				// The stream, made at the first request and handed to the function,
+    				// and again at the first request a new instance of the component
+    				// sees, unless CLOSE ended it.
+    				IF REQ AND NOT requested AND NOT open AND NOT closed THEN
     					stream(REQ := FALSE, COUNT := COUNT, CLOSE := FALSE, IN := IN);
     					future := Wasi.Cli.Stdout.WRITE_VIA_STREAM(data := stream.readable);
+    					ENDED := FALSE;
     					open := TRUE;
     				END_IF;
-    				IF open THEN
+    				requested := REQ;
+    				IF open OR closed THEN
+    					IF CLOSE THEN
+    						closed := TRUE;
+    					END_IF;
     					stream(REQ := REQ, COUNT := COUNT, CLOSE := CLOSE, IN := IN);
     					BUSY := stream.BUSY;
     					DONE := stream.DONE;

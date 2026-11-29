@@ -50,7 +50,7 @@ fn an_option_is_a_flag_and_a_value(mut with_db: RootDatabase) {
 
     			TYPE SIZE : ULINT; END_TYPE
 
-    			TYPE ENTRY : UDINT; END_TYPE
+    			TYPE {transient} ENTRY : UDINT; END_TYPE
 
     			/* Lets go of `handle`, a handle of `entry` the host gave. */
     			{extern 'acme:example/finder@0.3.0' '[resource-drop]entry'}
@@ -135,7 +135,7 @@ fn a_result_is_a_flag_and_one_side(mut with_db: RootDatabase) {
     				GONE := 1
     			); END_TYPE
 
-    			TYPE HANDLE : UDINT; END_TYPE
+    			TYPE {transient} HANDLE : UDINT; END_TYPE
 
     			/* Lets go of `handle`, a handle of `handle` the host gave. */
     			{extern 'acme:example/outcomes@0.3.0' '[resource-drop]handle'}

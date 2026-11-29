@@ -64,7 +64,7 @@ fn a_result_with_a_value_and_an_error_is_read_out_of_words(mut with_db: RootData
     				other : STRING[256];
     			END_STRUCT END_TYPE
 
-    			TYPE SOCKET : UDINT; END_TYPE
+    			TYPE {transient} SOCKET : UDINT; END_TYPE
 
     			/* Lets go of `handle`, a handle of `socket` the host gave. */
     			{extern 'acme:example/sockets@0.3.0' '[resource-drop]socket'}

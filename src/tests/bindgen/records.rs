@@ -53,7 +53,7 @@ fn a_record_passed_in_is_its_fields(mut with_db: RootDatabase) {
     				RIGHT := 1
     			); END_TYPE
 
-    			TYPE DOOR : UDINT; END_TYPE
+    			TYPE {transient} DOOR : UDINT; END_TYPE
 
     			/* Lets go of `handle`, a handle of `door` the host gave. */
     			{extern 'acme:example/places@0.3.0' '[resource-drop]door'}

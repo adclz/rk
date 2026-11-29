@@ -41,7 +41,7 @@ fn a_resource_s_functions_and_its_drop(mut with_db: RootDatabase) {
     NAMESPACE INTERNAL Acme
     	NAMESPACE Example
     		NAMESPACE Files
-    			TYPE DESCRIPTOR : UDINT; END_TYPE
+    			TYPE {transient} DESCRIPTOR : UDINT; END_TYPE
 
     			/* Lets go of `handle`, a handle of `descriptor` the host gave. */
     			{extern 'acme:example/files@0.3.0' '[resource-drop]descriptor'}
@@ -140,7 +140,7 @@ fn handles_go_in_and_come_back_as_their_resource_s_type(mut with_db: RootDatabas
     NAMESPACE INTERNAL Acme
     	NAMESPACE Example
     		NAMESPACE Types
-    			TYPE SOCKET : UDINT; END_TYPE
+    			TYPE {transient} SOCKET : UDINT; END_TYPE
 
     			/* Lets go of `handle`, a handle of `socket` the host gave. */
     			{extern 'acme:example/types@0.3.0' '[resource-drop]socket'}
@@ -157,7 +157,7 @@ fn handles_go_in_and_come_back_as_their_resource_s_type(mut with_db: RootDatabas
     NAMESPACE INTERNAL Acme
     	NAMESPACE Example
     		NAMESPACE Network
-    			TYPE POOL : UDINT; END_TYPE
+    			TYPE {transient} POOL : UDINT; END_TYPE
 
     			/* Lets go of `handle`, a handle of `pool` the host gave. */
     			{extern 'acme:example/network@0.3.0' '[resource-drop]pool'}
@@ -227,7 +227,7 @@ fn methods_of_one_name_on_two_resources(mut with_db: RootDatabase) {
     NAMESPACE INTERNAL Acme
     	NAMESPACE Example
     		NAMESPACE Pair
-    			TYPE INPUT : UDINT; END_TYPE
+    			TYPE {transient} INPUT : UDINT; END_TYPE
 
     			/* Lets go of `handle`, a handle of `input` the host gave. */
     			{extern 'acme:example/pair@0.3.0' '[resource-drop]input'}
@@ -237,7 +237,7 @@ fn methods_of_one_name_on_two_resources(mut with_db: RootDatabase) {
     			END_VAR
     			END_FUNCTION
 
-    			TYPE OUTPUT : UDINT; END_TYPE
+    			TYPE {transient} OUTPUT : UDINT; END_TYPE
 
     			/* Lets go of `handle`, a handle of `output` the host gave. */
     			{extern 'acme:example/pair@0.3.0' '[resource-drop]output'}
