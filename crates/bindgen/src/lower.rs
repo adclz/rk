@@ -168,6 +168,25 @@ pub struct Lowered {
     /// The TYPE of each handle packed into a word, which a helper of its
     /// own packs ([`lift::handle_helpers`]).
     pub handles: Vec<String>,
+    /// The inputs that give the host a handle to own, an `own<R>` or the
+    /// reading end of a stream or a future, passed as it is: the host's
+    /// once the call has it, so the program forgets it (`rk.forget`).
+    pub owned: Vec<String>,
+}
+
+/// Whether `ty` is a handle the host takes to own, through the aliases that
+/// name it: `own<R>` or a resource named as it is, or the reading end of a
+/// stream or of a future, which the instance numbers in the same table.
+fn owned(resolve: &Resolve, ty: Type) -> bool {
+    matches!(
+        shapes::definition(resolve, ty),
+        Some(
+            TypeDefKind::Handle(wit_parser::Handle::Own(_))
+                | TypeDefKind::Resource
+                | TypeDefKind::Stream(_)
+                | TypeDefKind::Future(_)
+        )
+    )
 }
 
 /// Whether `ty` is a list of bytes, through the aliases that name it.
@@ -303,6 +322,11 @@ pub fn lower(
         // A scalar or a string is passed as it is, and so is a record or a
         // tuple of them passed as values, field after field.
         let single = shapes::single(resolve, &param.name, param.ty, here, scope);
+        if let Some(var) = &single
+            && owned(resolve, param.ty)
+        {
+            lowered.owned.push(var.name.clone());
+        }
         if in_memory && let Some(var) = &single {
             match kind(resolve, param.ty) {
                 Some(kind) => lay(kind.bytes(), kind.bytes(), Some(offset)),

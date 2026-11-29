@@ -1018,21 +1018,35 @@ impl Generator<'_> {
                         names::upper(&format!("{name}-drop")),
                         &format!("the drop of `{name}`"),
                     );
-                    out.prose(&format!(
-                        "Lets go of `handle`, a handle of `{name}` the host gave."
-                    ));
-                    out.line(&format!("{{extern '{module}' '[resource-drop]{name}'}}"));
-                    out.line(&format!("FUNCTION {drop}"));
-                    out.vars(
-                        "VAR_INPUT",
-                        &[Var {
-                            name: "handle".to_string(),
-                            ty: st_name,
-                            flat: 1,
-                            start: None,
-                            transient: false,
-                        }],
+                    let raw = own(
+                        &mut taken,
+                        format!("{drop}_RAW"),
+                        &format!("the import of the drop of `{name}`"),
                     );
+                    let handle = [Var {
+                        name: "handle".to_string(),
+                        ty: st_name.clone(),
+                        flat: 1,
+                        start: None,
+                        transient: false,
+                    }];
+                    // The import, which only the drop calls: a handle let go
+                    // of is forgotten too.
+                    out.prose(&format!("Lets go of `handle` for `{drop}`."));
+                    out.line(&format!("{{extern '{module}' '[resource-drop]{name}'}}"));
+                    out.line(&format!("FUNCTION PRIVATE {raw}"));
+                    out.vars("VAR_INPUT", &handle);
+                    out.line("END_FUNCTION");
+                    out.line("");
+                    out.prose(&format!(
+                        "Lets go of `handle`, a handle of `{name}` the host gave. Each variable of `{st_name}` kept between scans that holds it is set to 0: the instance may give its number to a later handle."
+                    ));
+                    out.line(&format!("FUNCTION {drop}"));
+                    out.vars("VAR_INPUT", &handle);
+                    out.depth += 1;
+                    out.line("{wasm 'rk.forget' (params handle)}");
+                    out.line(&format!("{raw}(handle := handle);"));
+                    out.depth -= 1;
                     out.line("END_FUNCTION");
                     out.line("");
                 }
@@ -1342,7 +1356,8 @@ impl Generator<'_> {
                 (Err(what), None, _) => return Err(cannot(what)),
             };
             let apart = lowered.apart()
-                || matches!(returned, Returned::Words(_) | Returned::Members { .. });
+                || matches!(returned, Returned::Words(_) | Returned::Members { .. })
+                || (!asynchronous && !lowered.owned.is_empty());
             let mut own = Vec::new();
             // A FUNCTION's value has its name, which no variable of it can.
             if returned.value().is_some() {
@@ -1400,8 +1415,15 @@ impl Generator<'_> {
             Returned::Members { raw, .. } => raw.clone(),
             Returned::Fields(_) => outputs.to_vec(),
         };
-        let apart =
+        // Whether the import's parameters or result are not the FUNCTION's:
+        // values packed, read out of words or put in a STRUCT.
+        let packing =
             lowered.apart() || matches!(returned, Returned::Words(_) | Returned::Members { .. });
+        // A call that gives the host a handle to own is followed by its
+        // forgetting, which the FUNCTION does after its import (an async
+        // call's is not yet).
+        let forgets = !asynchronous && !lowered.owned.is_empty();
+        let apart = packing || forgets;
         // The STRING the host writes the result's string into: the
         // caller's, which the import's wrapper passes on, or a member of
         // the STRUCT the FUNCTION gives back; the arrays of its list; or
@@ -1492,7 +1514,17 @@ impl Generator<'_> {
                 format!("the members of `{}`", output.name),
             ),
         };
-        if apart {
+        if apart && !packing {
+            out.prose(&format!(
+                "`{name}` as the host takes it: `{pou}` forgets {}, which the host owns from the call on, then calls it.",
+                lowered
+                    .owned
+                    .iter()
+                    .map(|name| format!("`{name}`"))
+                    .collect::<Vec<_>>()
+                    .join(" and ")
+            ));
+        } else if apart {
             out.prose(&match (lowered.apart(), &returned) {
                 (false, _) if !texts.is_empty() => format!(
                     "`{name}` as the host gives it: its result in words of 8 bytes, as the canonical ABI lays it out, which `{pou}` reads, and its text in `{}`, where the host writes it, cut to fit.",
@@ -1555,7 +1587,7 @@ impl Generator<'_> {
             && lowered.in_outs.is_empty()
             && texts.is_empty()
             && lowered.inputs.len() == function.params.len();
-        let declared = match (asynchronous, apart) {
+        let declared = match (asynchronous, packing) {
             (false, false) if one_to_one => Some(Declared {
                 pou: pou.clone(),
                 inputs: lowered.inputs.clone(),
@@ -1611,6 +1643,18 @@ impl Generator<'_> {
                 });
                 let arguments: Vec<String> =
                     passed.into_iter().chain(written).chain(received).collect();
+                if forgets {
+                    // Before the call: what it gives back may take a number
+                    // it frees, an output in the caller's variable.
+                    out.line(
+                        "// What the host takes to own: each variable kept between scans that",
+                    );
+                    out.line("// holds it is set to 0 before the call, whose answer may take its");
+                    out.line("// number.");
+                    for handle in &lowered.owned {
+                        out.line(&format!("{{wasm 'rk.forget' (params {handle})}}"));
+                    }
+                }
                 match value.is_empty() {
                     true => out.line(&format!("{import}({});", arguments.join(", "))),
                     false => out.line(&format!("{pou} := {import}({});", arguments.join(", "))),
