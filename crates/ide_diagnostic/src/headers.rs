@@ -305,6 +305,10 @@ pub const HEADERS: &[(&str, &str)] = &[
     ("L0130", "FOR control variable read after the loop"),
     ("L0131", "exact comparison of time values"),
     ("L0132", "address used in a body"),
+    (
+        "L0133",
+        "transient value copied into a variable that is not",
+    ),
     ("L0201", "unused variable"),
     ("L0202", "variable named after a POU"),
     ("L0203", "uninitialized output"),
