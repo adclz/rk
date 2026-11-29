@@ -313,6 +313,45 @@ fn a_warm_start_brings_back_only_what_is_retained(mut with_db: db::RootDatabase)
     );
 }
 
+/// What is transient starts over at a warm start, in a retained section as
+/// anywhere: `restore-retain` gives back the retain map's ranges, which a
+/// transient value is in none of.
+#[rstest]
+fn a_warm_start_starts_what_is_transient_over(mut with_db: db::RootDatabase) {
+    let source = r#"
+        PROGRAM P
+        VAR_EXTERNAL output : DINT; END_VAR
+        VAR RETAIN
+            scans : DINT;
+            {transient} opened : DINT;
+        END_VAR
+            scans := scans + 1;
+            opened := opened + 1;
+            output := scans * 1000 + opened;
+        END_PROGRAM
+
+        CONFIGURATION Cfg
+        VAR_GLOBAL output AT %QD0 : DINT; END_VAR
+            RESOURCE Res ON CPU
+                TASK T(INTERVAL := T#10ms, PRIORITY := 1);
+                PROGRAM Main WITH T : P;
+            END_RESOURCE
+        END_CONFIGURATION
+    "#;
+    let wasm = compile_to_wasm(&mut with_db, source);
+    let mut plc = Plc::load(&wasm);
+    plc.init().unwrap();
+    plc.run_task(0, &[]).unwrap();
+    plc.run_task(0, &[]).unwrap();
+    let retained = plc.save_retain();
+
+    let mut restarted = Plc::load(&wasm);
+    restarted.init().unwrap();
+    restarted.restore_retain(&retained);
+    let outputs = restarted.run_task(0, &[]).unwrap();
+    assert_eq!(dint(&outputs), 3001, "`scans` counted on, `opened` anew");
+}
+
 /// A list that ends before a range of the retain map gives back what it
 /// holds: the range past its end keeps its starting value.
 #[rstest]
