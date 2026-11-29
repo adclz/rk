@@ -178,7 +178,8 @@ pub fn what(resolve: &Resolve, ty: Type) -> &'static str {
 /// The ST type of a scalar `ty`: a number or a BOOL, an enum, flags, a
 /// variant none of whose cases holds a value, an alias of one, a handle,
 /// which its resource's type names, a UDINT, or a stream's or a future's
-/// end, a UDINT. `None` for anything else.
+/// reading end, of the TYPE its interface names it with. `None` for
+/// anything else.
 pub fn scalar(resolve: &Resolve, ty: Type, here: Option<TypeOwner>) -> Option<String> {
     let ty = through_uses(resolve, ty);
     let elementary = match ty {
@@ -214,7 +215,22 @@ pub fn scalar(resolve: &Resolve, ty: Type, here: Option<TypeOwner>) -> Option<St
                     }
                 }
                 TypeDefKind::Resource => Some(named(resolve)),
-                TypeDefKind::Future(_) | TypeDefKind::Stream(_) => Some("UDINT".to_string()),
+                // The reading end, which a function takes or gives, of the
+                // TYPE the interface names it with (`BYTES_STREAM_READABLE`).
+                TypeDefKind::Future(payload) => Some(crate::end_type(
+                    resolve,
+                    here,
+                    crate::Carrier::Future,
+                    *payload,
+                    false,
+                )),
+                TypeDefKind::Stream(payload) => Some(crate::end_type(
+                    resolve,
+                    here,
+                    crate::Carrier::Stream,
+                    *payload,
+                    false,
+                )),
                 _ => None,
             };
         }

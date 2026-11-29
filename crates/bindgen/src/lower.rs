@@ -100,6 +100,8 @@ impl Slot {
             |names: [&str; 4]| format!("{}({source})", names[bytes.trailing_zeros() as usize]);
         let bits = match kind {
             Kind::Bool | Kind::Bits(_) => source.to_string(),
+            // A handle's own bits: its type converts to no other.
+            Kind::Handle => format!("{source}.%D0"),
             Kind::Unsigned(_) => converted([
                 "USINT_TO_BYTE",
                 "UINT_TO_WORD",

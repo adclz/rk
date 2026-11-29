@@ -43,6 +43,10 @@ pub(crate) enum Kind {
     Float(usize),
     /// A bit string, taken as it is: flags.
     Bits(usize),
+    /// A handle: a resource's, or a stream's or a future's end. Its type
+    /// is marked `{transient}`, which converts to and from no other type,
+    /// so its 4 bytes move as they are, through a partial access of it.
+    Handle,
 }
 
 /// How a scalar `ty` is read: `None` for what [`shapes::scalar`] has no
@@ -68,7 +72,7 @@ pub(crate) fn kind(resolve: &Resolve, ty: Type) -> Option<Kind> {
             TypeDefKind::Handle(_)
             | TypeDefKind::Resource
             | TypeDefKind::Future(_)
-            | TypeDefKind::Stream(_) => Kind::Unsigned(4),
+            | TypeDefKind::Stream(_) => Kind::Handle,
             _ => return None,
         },
     })
@@ -78,7 +82,7 @@ impl Kind {
     /// Whether the value is converted on its way into or out of a word,
     /// with `Std.Convert`: a flag and a bit string are taken as they are.
     pub(crate) fn converts(self) -> bool {
-        !matches!(self, Kind::Bool | Kind::Bits(_))
+        !matches!(self, Kind::Bool | Kind::Bits(_) | Kind::Handle)
     }
 
     /// What a value that did not come holds.
@@ -94,6 +98,7 @@ impl Kind {
     pub(crate) fn bytes(self) -> usize {
         match self {
             Kind::Bool => 1,
+            Kind::Handle => 4,
             Kind::Unsigned(bytes)
             | Kind::Signed(bytes)
             | Kind::Float(bytes)
@@ -121,9 +126,19 @@ struct Read {
 }
 
 impl Read {
+    /// The statement that gives `name` the value, read out of the words
+    /// `word0`, `word1`: a handle takes the part of the word as its own
+    /// bits, any other value is converted from it.
+    fn statement(self, name: &str, word: &str) -> String {
+        match self.kind {
+            Kind::Handle => format!("{name}.%D0 := {};", self.expression(word)),
+            _ => format!("{name} := {};", self.expression(word)),
+        }
+    }
+
     /// The expression that reads the value out of the words `word0`,
     /// `word1`, 8 bytes each: the part of a word the value is, as the type
-    /// it is.
+    /// it is, or as the bits a handle's own are.
     fn expression(self, word: &str) -> String {
         let whole = format!("{word}{}", self.offset / 8);
         let within = self.offset % 8;
@@ -150,6 +165,7 @@ impl Read {
         match self.kind {
             Kind::Bool => format!("{whole}.%X{}", within * 8),
             Kind::Bits(bytes) => part(bytes),
+            Kind::Handle => part(4),
             Kind::Unsigned(bytes) => converted(
                 [
                     "BYTE_TO_USINT",
@@ -498,9 +514,7 @@ impl Lifted {
         for (name, zero) in &self.zeroes {
             out.line(&format!("{name} := {zero};"));
         }
-        write(out, &self.steps, &|(name, read)| {
-            format!("{name} := {};", read.expression(word))
-        });
+        write(out, &self.steps, &|(name, read)| read.statement(name, word));
     }
 }
 
