@@ -131,8 +131,9 @@ NAMESPACE INTERNAL Wasi
 				/* What the last read gave: empty once the stream has ended, nothing more
 				   coming. */
 				OUT : STRING[4096];
-				/* TRUE once the `result<_, error-code>` from `read-via-stream` is an
-				   error, whose `error-code` is in `ERRORID`. */
+				/* TRUE once a new instance of the component cut the read under way, or the
+				   `result<_, error-code>` from `read-via-stream` is an error, whose
+				   `error-code` is in `ERRORID`. */
 				ERROR : BOOL;
 				/* The `error-code` of the `result<_, error-code>` from `read-via-stream`,
 				   when it is an error, which turns `ERROR` TRUE. */
@@ -142,23 +143,34 @@ NAMESPACE INTERNAL Wasi
 				ENDED : BOOL;
 			END_VAR
 			VAR
-				open : BOOL;
+				{transient} open : BOOL;
 				requested : BOOL;
 				closing : BOOL;
 				shut : BOOL;
-				stream : UDINT;
-				future : UDINT;
+				closed : BOOL;
+				{transient} stream : UDINT;
+				{transient} future : UDINT;
 				read : BYTES_STREAM_READ;
-				answer : RESULT_FUTURE_GET;
-				came : BOOL;
+				{transient} answer : RESULT_FUTURE_GET;
+				{transient} came : BOOL;
 			END_VAR
 				DONE := FALSE;
-				// The stream, given by the function at the first request.
-				IF REQ AND NOT open THEN
+				// A new instance of the component cut the read under way: the
+				// stream went with the old one, and the request ends with ERROR.
+				IF BUSY AND NOT open THEN
+					BUSY := FALSE;
+					ERROR := TRUE;
+				END_IF;
+				// The stream, given by the function at the first request, and again
+				// at the first request a new instance of the component sees, unless
+				// CLOSE ended it.
+				IF REQ AND NOT requested AND NOT open AND NOT closed THEN
 					Wasi.Cli.Stdin.READ_VIA_STREAM(item0 => stream, item1 => future);
+					ENDED := FALSE;
+					ERROR := FALSE;
 					open := TRUE;
 				END_IF;
-				IF open THEN
+				IF open OR closed THEN
 					// An edge while BUSY is ignored.
 					IF REQ AND NOT requested AND NOT BUSY THEN
 						IF stream <> 0 THEN
@@ -169,7 +181,6 @@ NAMESPACE INTERNAL Wasi
 							DONE := TRUE;
 						END_IF;
 					END_IF;
-					requested := REQ;
 					IF BUSY THEN
 						// Starts the read, or checks the one running.
 						read(stream := stream);
@@ -195,16 +206,20 @@ NAMESPACE INTERNAL Wasi
 							stream := 0;
 						END_IF;
 						shut := FALSE;
+						closed := TRUE;
 					END_IF;
-					// The answer, read once it comes, and kept.
-					answer(future := future);
-					IF answer.DONE THEN
-						ERRORID := answer.error;
-						came := TRUE;
+					IF open THEN
+						// The answer, read once it comes, and kept.
+						answer(future := future);
+						IF answer.DONE THEN
+							ERRORID := answer.error;
+							came := TRUE;
+						END_IF;
+						ENDED := stream = 0 AND came;
+						ERROR := answer.failed;
 					END_IF;
-					ENDED := stream = 0 AND came;
-					ERROR := answer.failed;
 				END_IF;
+				requested := REQ;
 			END_FUNCTION_BLOCK
 
 			/* Reads what `read-via-stream` gives through a stream of bytes into an
@@ -228,8 +243,9 @@ NAMESPACE INTERNAL Wasi
 				/* How many bytes the last read gave: 0 once the stream has ended, nothing
 				   more coming. */
 				COUNT : UDINT;
-				/* TRUE once the `result<_, error-code>` from `read-via-stream` is an
-				   error, whose `error-code` is in `ERRORID`. */
+				/* TRUE once a new instance of the component cut the read under way, or the
+				   `result<_, error-code>` from `read-via-stream` is an error, whose
+				   `error-code` is in `ERRORID`. */
 				ERROR : BOOL;
 				/* The `error-code` of the `result<_, error-code>` from `read-via-stream`,
 				   when it is an error, which turns `ERROR` TRUE. */
@@ -239,23 +255,34 @@ NAMESPACE INTERNAL Wasi
 				ENDED : BOOL;
 			END_VAR
 			VAR
-				open : BOOL;
+				{transient} open : BOOL;
 				requested : BOOL;
 				closing : BOOL;
 				shut : BOOL;
-				stream : UDINT;
-				future : UDINT;
+				closed : BOOL;
+				{transient} stream : UDINT;
+				{transient} future : UDINT;
 				read : BYTES_STREAM_READ_ARRAY;
-				answer : RESULT_FUTURE_GET;
-				came : BOOL;
+				{transient} answer : RESULT_FUTURE_GET;
+				{transient} came : BOOL;
 			END_VAR
 				DONE := FALSE;
-				// The stream, given by the function at the first request.
-				IF REQ AND NOT open THEN
+				// A new instance of the component cut the read under way: the
+				// stream went with the old one, and the request ends with ERROR.
+				IF BUSY AND NOT open THEN
+					BUSY := FALSE;
+					ERROR := TRUE;
+				END_IF;
+				// The stream, given by the function at the first request, and again
+				// at the first request a new instance of the component sees, unless
+				// CLOSE ended it.
+				IF REQ AND NOT requested AND NOT open AND NOT closed THEN
 					Wasi.Cli.Stdin.READ_VIA_STREAM(item0 => stream, item1 => future);
+					ENDED := FALSE;
+					ERROR := FALSE;
 					open := TRUE;
 				END_IF;
-				IF open THEN
+				IF open OR closed THEN
 					// An edge while BUSY is ignored.
 					IF REQ AND NOT requested AND NOT BUSY THEN
 						IF stream <> 0 THEN
@@ -266,7 +293,6 @@ NAMESPACE INTERNAL Wasi
 							DONE := TRUE;
 						END_IF;
 					END_IF;
-					requested := REQ;
 					IF BUSY THEN
 						// Starts the read, or checks the one running.
 						read(stream := stream);
@@ -293,16 +319,20 @@ NAMESPACE INTERNAL Wasi
 							stream := 0;
 						END_IF;
 						shut := FALSE;
+						closed := TRUE;
 					END_IF;
-					// The answer, read once it comes, and kept.
-					answer(future := future);
-					IF answer.DONE THEN
-						ERRORID := answer.error;
-						came := TRUE;
+					IF open THEN
+						// The answer, read once it comes, and kept.
+						answer(future := future);
+						IF answer.DONE THEN
+							ERRORID := answer.error;
+							came := TRUE;
+						END_IF;
+						ENDED := stream = 0 AND came;
+						ERROR := answer.failed;
 					END_IF;
-					ENDED := stream = 0 AND came;
-					ERROR := answer.failed;
 				END_IF;
+				requested := REQ;
 			END_FUNCTION_BLOCK
 		END_NAMESPACE
 	END_NAMESPACE
