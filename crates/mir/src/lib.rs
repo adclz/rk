@@ -117,6 +117,11 @@ pub struct MirModule {
     /// (see `retain_map`), emitted as the `retain-map` section.
     pub retain_map: debug_format::RetainMap,
 
+    /// What a new instance of the component takes over from the one it
+    /// replaces, and the words that tell when it may, emitted as the
+    /// `move-map` section in every build.
+    pub move_map: debug_format::MoveMap,
+
     /// Which located (`AT %…`) variable sits where inside the three bands,
     /// emitted as the `located-map` section. Empty when the workspace
     /// declares none, and the section is then not emitted at all.

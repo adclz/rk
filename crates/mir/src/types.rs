@@ -136,6 +136,10 @@ pub struct MirStructField {
     /// A member the instance's POU declares `CONSTANT`: no host writes its
     /// bytes ([`crate::MirModule::constant_ranges`]).
     pub constant: bool,
+    /// A member declared `{transient}`, or of a TYPE marked so: what it holds
+    /// belongs to the instance of the component that made it, and a new one
+    /// starts it over ([`crate::MirModule::move_map`]).
+    pub transient: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

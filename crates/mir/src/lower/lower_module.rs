@@ -842,6 +842,7 @@ fn lower_module_from_pous<'db>(
         schedule_manifest: None,
         debug_symbols: crate::debug_symbols::DebugSymbols::new(),
         retain_map: debug_format::RetainMap::new(Vec::new(), None),
+        move_map: debug_format::MoveMap::default(),
         located_map: debug_format::LocatedMap::new(Vec::new(), Vec::new()),
         source_files: Vec::new(),
         stack_size: None,
@@ -1203,6 +1204,17 @@ fn lower_module_from_pous<'db>(
             crate::memory::MirAllocKind::Constant,
         );
     }
+
+    // What a new instance of the component takes over from the one it
+    // replaces, and the calls a move would cut.
+    module.move_map = move_map(
+        db,
+        config,
+        all_programs,
+        &global_table,
+        &module,
+        &program_infos,
+    );
 
     // Rewrite `Local(name)` -> `Global` for every global a body referenced,
     // now that addresses are final.
@@ -1700,6 +1712,163 @@ fn constant_members(ty: &MirType, base: u32, out: &mut Vec<(u32, u32)>) {
         }
         _ => {}
     }
+}
+
+/// What a new instance of the component takes over ([`MirModule::move_map`]):
+/// each VAR_GLOBAL, each PROGRAM's located VAR and each program instance, but
+/// what is `{transient}` and the constants, walked down to what each
+/// instance keeps of its own; and the word of each call a move would cut.
+fn move_map<'db>(
+    db: &'db dyn WorkspaceDataBase,
+    config: &[hir::hir_def::config::ConfigDecl<'db>],
+    all_programs: &[(&hir::hir_def::program::ProgramDecl<'db>, Option<String>)],
+    global_table: &GlobalTable<'db>,
+    module: &MirModule,
+    program_infos: &FxHashMap<
+        hir::hir_def::interned::identifier::Ident,
+        crate::schedule::ProgramInfo<'db>,
+    >,
+) -> debug_format::MoveMap {
+    let mut walk = MoveWalk {
+        db,
+        kept: Vec::new(),
+        in_flight: Vec::new(),
+    };
+    let statics = config
+        .iter()
+        .flat_map(|c| c.variables(db).iter().copied())
+        .chain(program_located(db, all_programs));
+    for v in statics {
+        if v.qualifier(db).contains(hir::Qualifier::CONSTANT)
+            || hir::hir_ty::transient::is_transient(db, v)
+        {
+            continue;
+        }
+        let key = global_key(db, v);
+        let Some((addr, ty)) = global_table.get(&key) else {
+            continue;
+        };
+        let path = match v.is_program_located(db) {
+            true => key.text(db).to_string(),
+            false => v.name_with_case(db).text(db).to_string(),
+        };
+        walk.value(ty, *addr, addr + ty.size_bytes(), &path);
+    }
+    for inst in module
+        .schedule
+        .iter()
+        .flat_map(|s| s.tasks.iter())
+        .flat_map(|t| t.programs.iter())
+    {
+        if let Some(info) = program_infos.get(&inst.prog_name(db)) {
+            let ty = MirType::Struct(info.struct_type.clone());
+            let at = inst.instance_addr;
+            walk.value(
+                &ty,
+                at,
+                at + ty.size_bytes(),
+                inst.inst_name_with_case.text(db),
+            );
+        }
+    }
+    let kept = joined(walk.kept)
+        .into_iter()
+        .map(|(start, end)| debug_format::KeptRange {
+            addr: start,
+            size: end - start,
+        })
+        .collect();
+    debug_format::MoveMap::new(kept, walk.in_flight)
+}
+
+/// The walk [`move_map`] makes: the ranges, `[start, end)` each, and the
+/// words.
+struct MoveWalk<'db> {
+    db: &'db dyn WorkspaceDataBase,
+    kept: Vec<(u32, u32)>,
+    in_flight: Vec<debug_format::InFlight>,
+}
+
+impl MoveWalk<'_> {
+    /// A value a new instance takes over, `ty` at `at`, whose place reaches
+    /// `end`, padding included: whole when nothing in it starts over, part by
+    /// part otherwise.
+    fn value(&mut self, ty: &MirType, at: u32, end: u32, path: &str) {
+        if self.whole(ty) {
+            self.kept.push((at, end));
+            return;
+        }
+        match ty {
+            MirType::Struct(s) => self.parts(s, at, path),
+            MirType::Array(a) => {
+                for k in 0..a.total_elements {
+                    let from = at + k * a.element_size;
+                    let element = element_path(path, a, k);
+                    self.value(&a.element_type, from, from + a.element_size, &element);
+                }
+            }
+            _ => {}
+        }
+        // What follows the value up to `end` is its padding.
+        self.kept.push((at + ty.size_bytes(), end));
+    }
+
+    /// The parts of an instance or a STRUCT at `at`: a variable but what
+    /// starts over, an edge input's memory, and the word of an async
+    /// import's call. Whatever else the compiler keeps in an instance starts
+    /// over, as does a part bound at each call or placed by VAR_CONFIG.
+    fn parts(&mut self, s: &crate::types::MirStructType, at: u32, path: &str) {
+        let mut fields: Vec<&crate::types::MirStructField> = s.fields.iter().collect();
+        fields.sort_by_key(|f| f.offset);
+        for (i, f) in fields.iter().enumerate() {
+            let from = at + f.offset;
+            // What lies up to the next part is this one's padding.
+            let end = at + fields.get(i + 1).map_or(s.size, |next| next.offset);
+            if super::lower_type::is_async_state(self.db, f) {
+                self.in_flight.push(debug_format::InFlight {
+                    path: path.to_string(),
+                    addr: from + crate::async_call::STATE_HANDLE,
+                    size: 4,
+                });
+            } else if super::lower_type::is_edge_memory(self.db, f) {
+                self.kept.push((from, end));
+            } else if self.taken_over(f) {
+                let path = crate::debug_symbols::join_path(self.db, path, f.name_with_case);
+                self.value(&f.ty, from, end, &path);
+            }
+        }
+    }
+
+    /// Is `f` a variable a new instance takes over, in part at least?
+    fn taken_over(&self, f: &crate::types::MirStructField) -> bool {
+        !(f.is_hidden(self.db) || f.by_ref || f.constant || f.transient)
+    }
+
+    /// Does a new instance take all of `ty` over?
+    fn whole(&self, ty: &MirType) -> bool {
+        match ty {
+            MirType::Struct(s) => s.fields.iter().all(|f| {
+                (super::lower_type::is_edge_memory(self.db, f) || self.taken_over(f))
+                    && self.whole(&f.ty)
+            }),
+            MirType::Array(a) => self.whole(&a.element_type),
+            _ => true,
+        }
+    }
+}
+
+/// The path of the `k`-th element of the array `a` at `path`, by the indices
+/// it is declared with: `log[1, 0]`, the last index the fastest.
+fn element_path(path: &str, a: &crate::types::MirArrayType, k: u32) -> String {
+    let mut rest = i64::from(k);
+    let mut indices = Vec::with_capacity(a.dimensions.len());
+    for (low, high) in a.dimensions.iter().rev() {
+        let size = high - low + 1;
+        indices.push(low + rest % size);
+        rest /= size;
+    }
+    let indices: Vec<String> = indices.iter().rev().map(i64::to_string).collect();
+    format!("{path}[{}]", indices.join(", "))
 }
 
 /// The name a static cell is known by in the global table, the located map

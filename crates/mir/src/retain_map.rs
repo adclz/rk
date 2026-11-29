@@ -66,6 +66,7 @@ pub fn build_retain_map<'db>(
                     offset: 0,
                     by_ref: false,
                     constant: false,
+                    transient: false,
                 };
                 let root = g.name.text(db).to_string();
                 walk_value(
@@ -328,6 +329,7 @@ fn walk_value<'db>(
                 offset: 0,
                 by_ref: false,
                 constant: false,
+                transient: false,
             };
             for i in 0..a.total_elements {
                 let p = format!("{path}[{i}]");
