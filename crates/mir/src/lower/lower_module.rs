@@ -836,6 +836,8 @@ fn lower_module_from_pous<'db>(
         constants_base: 0,
         constant_ranges: Vec::new(),
         constant_ranges_at: 0,
+        retain_runs: Vec::new(),
+        retain_runs_at: 0,
         schedule,
         schedule_manifest: None,
         debug_symbols: crate::debug_symbols::DebugSymbols::new(),
@@ -1173,6 +1175,30 @@ fn lower_module_from_pous<'db>(
                 compact_str::CompactString::from("$constant_ranges"),
             ),
             8 * module.constant_ranges.len() as u32,
+            4,
+            crate::memory::MirAllocKind::Constant,
+        );
+    }
+    // What `restore-retain` writes back, the retain map's ranges, in a
+    // table past the variables as well.
+    module.retain_runs = joined(
+        module
+            .retain_map
+            .ranges
+            .iter()
+            .map(|r| {
+                let from = r.addr - module.retain_base;
+                (from, from + r.size)
+            })
+            .collect(),
+    );
+    if !module.retain_runs.is_empty() {
+        module.retain_runs_at = module.memory_layout.allocate(
+            hir::hir_def::interned::identifier::Ident::new(
+                db,
+                compact_str::CompactString::from("$retain_runs"),
+            ),
+            8 * module.retain_runs.len() as u32,
             4,
             crate::memory::MirAllocKind::Constant,
         );
@@ -1632,6 +1658,12 @@ fn constant_ranges<'db>(
             constant_members(&ty, inst.instance_addr, &mut ranges);
         }
     }
+    joined(ranges)
+}
+
+/// `ranges`, `[start, end)` each, sorted, with those that overlap or touch
+/// joined and the empty ones left out.
+fn joined(mut ranges: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
     ranges.sort_unstable();
     let mut joined: Vec<(u32, u32)> = Vec::with_capacity(ranges.len());
     for (start, end) in ranges {

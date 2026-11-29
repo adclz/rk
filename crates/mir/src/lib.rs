@@ -90,6 +90,14 @@ pub struct MirModule {
     pub constant_ranges: Vec<(u32, u32)>,
     pub constant_ranges_at: u32,
 
+    /// What `restore-retain` writes back: the retain map's ranges, sorted
+    /// and joined, `[from, to)` from the start of the retain band each. The
+    /// rest of the band, what a retained instance holds that is not
+    /// retained, keeps the value `__init` gave it. Held as a table of `u32`
+    /// pairs at [`Self::retain_runs_at`], past the variables.
+    pub retain_runs: Vec<(u32, u32)>,
+    pub retain_runs_at: u32,
+
     /// Resolved task schedule of the module's CONFIGURATION; `None` without one.
     pub schedule: Option<schedule::MirSchedule>,
 
