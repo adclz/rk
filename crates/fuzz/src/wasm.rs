@@ -190,8 +190,9 @@ pub(crate) fn decode_sections(wasm: &[u8]) -> Result<Sections, Finding> {
         }
     };
 
-    // What a host moves a program with: ranges it writes one by one, which
-    // must neither overlap nor touch, and the words it waits on.
+    // What a host moves a program with: ranges it writes one by one, each
+    // short enough for one call, which must not overlap, and the words it
+    // waits on.
     if let Some(data) = custom_section(wasm, debug_format::MOVE_MAP_SECTION) {
         let m = debug_format::MoveMap::from_msgpack(data)
             .map_err(|e| bad(debug_format::MOVE_MAP_SECTION, e.to_string()))?;
@@ -204,13 +205,26 @@ pub(crate) fn decode_sections(wasm: &[u8]) -> Result<Sections, Finding> {
         if let Some(pair) = m
             .kept
             .windows(2)
-            .find(|pair| pair[0].addr + pair[0].size >= pair[1].addr)
+            .find(|pair| pair[0].addr + pair[0].size > pair[1].addr)
         {
             return Err(bad(
                 debug_format::MOVE_MAP_SECTION,
                 format!(
-                    "kept ranges at {} and {} are out of order, overlap or touch",
+                    "kept ranges at {} and {} are out of order or overlap",
                     pair[0].addr, pair[1].addr
+                ),
+            ));
+        }
+        if let Some(range) = m
+            .kept
+            .iter()
+            .find(|range| range.size == 0 || range.size > debug_format::MOVE_RANGE_MAX)
+        {
+            return Err(bad(
+                debug_format::MOVE_MAP_SECTION,
+                format!(
+                    "the kept range at {} is {} bytes long",
+                    range.addr, range.size
                 ),
             ));
         }
