@@ -13,7 +13,7 @@ Not valid on other POU kinds (E1503).
 `{transient}` before the names of a declaration, `{transient} stream : UDINT;`, or before the name of a `TYPE`, `TYPE {transient} SOCKET : UDINT; END_TYPE`, marks a value that belongs to the running instance of the component, such as a handle the host gave it.
 It is never retained, and it holds its starting value again after a warm start, or when the host moves the program to a new instance.
 Every variable of a transient `TYPE` is transient.
-A value of a transient `TYPE` converts to no other type, nor any other type to it (E0301): it takes the literal `0`, no handle, and compares with `0` and with its own type, and has no parts and no arithmetic (a partial access of it is E1431, `socket + 1` E0305), so keep a handle in a variable of its `TYPE`.
+A value of a transient `TYPE` converts to no other type, nor any other type to it (E0301): it takes the literal `0`, no handle, and compares with `0` and with its own type, and has no parts and takes no operator but a comparison (a partial access of it is E1431, `socket + 1` or `NOT socket` E0305), so keep a handle in a variable of its `TYPE`.
 Copying a variable marked `{transient}` itself whole into one that is not is L0133.
 A `FUNCTION`'s or a `METHOD`'s variable, a `VAR_TEMP`, a `VAR_IN_OUT`, a `VAR_EXTERNAL` and a constant cannot be marked (E1518).
 
