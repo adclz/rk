@@ -18,7 +18,11 @@ use hir::{
         interned::identifier::Ident,
         pous::variable::{VariableDecl, VariableKind},
     },
-    hir_ty::{infer::Infer, ty::Type},
+    hir_ty::{
+        infer::Infer,
+        transient::{is_transient, is_transient_type},
+        ty::Type,
+    },
 };
 use rustc_hash::FxHashMap;
 
@@ -51,6 +55,9 @@ pub fn build_retain_map<'db>(
             None => (None, None),
         };
         if let (Some(ty), Some(decl)) = (ty, decl) {
+            if is_transient(db, decl) {
+                continue; // the instance of the component's own, never kept
+            }
             let hir_ty = decl.spec(db).infer(db);
             if carries_retain(db, hir_ty) {
                 let field = MirStructField {
@@ -142,6 +149,9 @@ fn walk_members<'db>(
         if q.contains(Qualifier::NON_RETAIN) {
             continue; // explicit NON_RETAIN prunes the subtree
         }
+        if is_transient(db, *v) {
+            continue; // the instance of the component's own, never kept
+        }
         if q.contains(Qualifier::CONSTANT) {
             continue; // a constant takes the value of the build, never a restored one
         }
@@ -194,9 +204,9 @@ fn pou_members<'db>(
 }
 
 /// Does this type carry retention of its own: a POU's members, a struct
-/// element written `RETAIN` or `NON_RETAIN`, or an array or struct holding
-/// one? A value of such a type is walked; any other follows its
-/// declaration whole.
+/// element written `RETAIN` or `NON_RETAIN`, or of a transient type, or an
+/// array or struct holding one? A value of such a type is walked; any other
+/// follows its declaration whole.
 fn carries_retain<'db>(db: &'db dyn WorkspaceDataBase, ty: Type<'db>) -> bool {
     match ty.normalize(db) {
         Type::FunctionBlock(_) | Type::Class(_) => true,
@@ -204,6 +214,7 @@ fn carries_retain<'db>(db: &'db dyn WorkspaceDataBase, ty: Type<'db>) -> bool {
         Type::Struct(st) => st.elements(db).iter().any(|e| {
             e.qualifier(db)
                 .intersects(Qualifier::RETAIN | Qualifier::NON_RETAIN)
+                || is_transient_type(db, e.spec(db).infer(db))
                 || carries_retain(db, e.spec(db).infer(db))
         }),
         _ => false,
@@ -230,6 +241,9 @@ fn walk_struct<'db>(
         let q = e.qualifier(db);
         if q.contains(Qualifier::NON_RETAIN) {
             continue; // explicit NON_RETAIN prunes the subtree
+        }
+        if is_transient_type(db, e.spec(db).infer(db)) {
+            continue; // the instance of the component's own, never kept
         }
         let retained = inherited_retain || q.contains(Qualifier::RETAIN);
         let path = crate::debug_symbols::join_path(db, root, f.name_with_case);
