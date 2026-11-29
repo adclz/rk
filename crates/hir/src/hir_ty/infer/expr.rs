@@ -866,12 +866,27 @@ impl<'db> InferExprCtx<'db> {
                         use crate::hir_def::expressions::spec::ElementarySpec;
                         // After its adjustments: `NOT words[1]` on an
                         // ARRAY OF WORD is a bitwise NOT on a WORD.
-                        let operand_ty =
-                            inference_results.type_of_expr.contains_key(expr).then(|| {
-                                inference_results
-                                    .type_of_expr_with_adjustments(db, *expr)
-                                    .calculates_as(db)
-                            });
+                        let declared = inference_results
+                            .type_of_expr
+                            .contains_key(expr)
+                            .then(|| inference_results.type_of_expr_with_adjustments(db, *expr));
+                        // A handle has no bits to complement, as it has no
+                        // arithmetic, and is no BOOL: refused as `-` is.
+                        if let Some(declared) = declared
+                            && declared.transient_identity(db).is_some()
+                        {
+                            inference_results.errors.push(
+                                TypeError::UnsupportedOperator {
+                                    call_site: node.as_call_site(db),
+                                    typ: declared,
+                                    operator: "NOT",
+                                }
+                                .to_diagnostic(db, inference_results.scope.file(db)),
+                            );
+                            inference_results.type_of_expr.insert(node, Type::Never);
+                            return;
+                        }
+                        let operand_ty = declared.map(|declared| declared.calculates_as(db));
                         let is_bit_string = matches!(
                             operand_ty,
                             Some(Type::Elementary(
