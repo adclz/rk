@@ -457,6 +457,30 @@ fn a_move_hands_an_idle_writer_over_to_a_new_instance(mut with_db: db::RootDatab
     );
 }
 
+/// `DONE` is TRUE in one call only, a move between two calls too: a write
+/// done in the old instance's last scan is not done again in the new one's
+/// first, where `REQ` is still held, and the next rising edge writes again.
+#[rstest]
+fn a_write_done_before_a_move_is_done_once(mut with_db: db::RootDatabase) {
+    let (mir, _, bytes) = built(&mut with_db, WRITER);
+    let written = Written::default();
+    let mut old = load(&bytes, ready("out", &written), ready("err", &written));
+    assert_eq!(old.scan(1), OUT_DONE);
+    assert_eq!(in_flight(&mut old, &mir.move_map), Vec::<String>::new());
+
+    let mut new = load(&bytes, ready("out", &written), ready("err", &written));
+    moved(&mut old, &mut new, &mir.move_map);
+    let seen: Vec<i32> = [1, 0, 1].into_iter().map(|input| new.scan(input)).collect();
+    assert_eq!(seen, [0, 0, OUT_DONE]);
+    assert_eq!(
+        text(&written),
+        [
+            ("out", "pump started\n".to_string()),
+            ("out", "pump started\n".to_string()),
+        ]
+    );
+}
+
 /// A write the host has not taken yet is a call in flight: its word is set
 /// while the block is BUSY, and back to 0 once the host has all of the
 /// text.
