@@ -55,15 +55,24 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     NAMESPACE INTERNAL Acme
     	NAMESPACE Example
     		NAMESPACE Pipe
+    			/* The reading end of a stream of `u8`. */
+    			TYPE {transient} BYTES_STREAM_READABLE : UDINT; END_TYPE
+
+    			/* The writing end of a stream of `u8`. */
+    			TYPE {transient} BYTES_STREAM_WRITABLE : UDINT; END_TYPE
+
+    			/* The reading end of a future of `result<_, error-code>`. */
+    			TYPE {transient} RESULT_FUTURE_READABLE : UDINT; END_TYPE
+
     			TYPE ERROR_CODE : USINT (
     				CLOSED := 0,
     				FULL := 1
     			); END_TYPE
 
     			{extern 'acme:example/pipe@0.3.0' 'send'}
-    			FUNCTION SEND : UDINT
+    			FUNCTION SEND : RESULT_FUTURE_READABLE
     			VAR_INPUT
-    				data : UDINT;
+    				data : BYTES_STREAM_READABLE;
     			END_VAR
     			END_FUNCTION
 
@@ -71,8 +80,8 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     			{extern 'acme:example/pipe@0.3.0' '[stream-new-0]send'}
     			FUNCTION BYTES_STREAM_NEW
     			VAR_OUTPUT
-    				readable : UDINT;
-    				writable : UDINT;
+    				readable : BYTES_STREAM_READABLE;
+    				writable : BYTES_STREAM_WRITABLE;
     			END_VAR
     			END_FUNCTION
 
@@ -82,7 +91,7 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     			{extern async 'acme:example/pipe@0.3.0' '[stream-read-0]send'}
     			FUNCTION_BLOCK BYTES_STREAM_READ
     			VAR_INPUT
-    				stream : UDINT;
+    				stream : BYTES_STREAM_READABLE;
     			END_VAR
     			VAR_OUTPUT
     				DONE : BOOL;
@@ -98,7 +107,7 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     			{extern async 'acme:example/pipe@0.3.0' '[stream-read-0]send'}
     			FUNCTION_BLOCK BYTES_STREAM_READ_ARRAY
     			VAR_INPUT
-    				stream : UDINT;
+    				stream : BYTES_STREAM_READABLE;
     			END_VAR
     			VAR_OUTPUT
     				DONE : BOOL;
@@ -113,7 +122,7 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     			{extern async 'acme:example/pipe@0.3.0' '[stream-write-0]send'}
     			FUNCTION_BLOCK BYTES_STREAM_WRITE
     			VAR_INPUT
-    				stream : UDINT;
+    				stream : BYTES_STREAM_WRITABLE;
     				data : STRING[4096];
     			END_VAR
     			VAR_OUTPUT
@@ -130,7 +139,7 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     			{extern async 'acme:example/pipe@0.3.0' '[stream-write-0]send'}
     			FUNCTION_BLOCK BYTES_STREAM_WRITE_ARRAY
     			VAR_INPUT
-    				stream : UDINT;
+    				stream : BYTES_STREAM_WRITABLE;
     				data : REF_TO BYTE;
     				count : UDINT;
     			END_VAR
@@ -145,7 +154,7 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     			{extern 'acme:example/pipe@0.3.0' '[stream-drop-readable-0]send'}
     			FUNCTION BYTES_STREAM_DROP_READABLE
     			VAR_INPUT
-    				stream : UDINT;
+    				stream : BYTES_STREAM_READABLE;
     			END_VAR
     			END_FUNCTION
 
@@ -153,7 +162,7 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     			{extern 'acme:example/pipe@0.3.0' '[stream-drop-writable-0]send'}
     			FUNCTION BYTES_STREAM_DROP_WRITABLE
     			VAR_INPUT
-    				stream : UDINT;
+    				stream : BYTES_STREAM_WRITABLE;
     			END_VAR
     			END_FUNCTION
 
@@ -192,7 +201,7 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     			VAR_OUTPUT
     				/* The stream's reading end, to hand to the function that reads it. A new
     				   instance of the component makes a new one, to hand over again. */
-    				{transient} readable : UDINT;
+    				readable : BYTES_STREAM_READABLE;
     				/* TRUE while the reader has not taken all of `IN`. */
     				BUSY : BOOL;
     				/* TRUE in the call where the reader has taken all of `IN`, at once for an
@@ -205,7 +214,7 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				ERROR : BOOL;
     			END_VAR
     			VAR
-    				{transient} writable : UDINT;
+    				writable : BYTES_STREAM_WRITABLE;
     				requested : BOOL;
     				closing : BOOL;
     				shut : BOOL;
@@ -333,7 +342,7 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     			VAR_OUTPUT
     				/* The stream's reading end, to hand to the function that reads it. A new
     				   instance of the component makes a new one, to hand over again. */
-    				{transient} readable : UDINT;
+    				readable : BYTES_STREAM_READABLE;
     				/* TRUE while the reader has not taken all `COUNT` bytes. */
     				BUSY : BOOL;
     				/* TRUE in the call where the reader has taken all `COUNT` bytes, at once
@@ -346,7 +355,7 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				ERROR : BOOL;
     			END_VAR
     			VAR
-    				{transient} writable : UDINT;
+    				writable : BYTES_STREAM_WRITABLE;
     				requested : BOOL;
     				closing : BOOL;
     				shut : BOOL;
@@ -439,7 +448,7 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     			{extern async 'acme:example/pipe@0.3.0' '[future-read-1]send'}
     			FUNCTION_BLOCK RESULT_FUTURE_READ
     			VAR_INPUT
-    				future : UDINT;
+    				future : RESULT_FUTURE_READABLE;
     			END_VAR
     			VAR_OUTPUT
     				DONE : BOOL;
@@ -452,7 +461,7 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     			{extern 'acme:example/pipe@0.3.0' '[future-drop-readable-1]send'}
     			FUNCTION RESULT_FUTURE_DROP_READABLE
     			VAR_INPUT
-    				future : UDINT;
+    				future : RESULT_FUTURE_READABLE;
     			END_VAR
     			END_FUNCTION
 
@@ -461,7 +470,7 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     			   call with `future` 0 does nothing. */
     			FUNCTION_BLOCK RESULT_FUTURE_GET
     			VAR_IN_OUT
-    				future : UDINT;
+    				future : RESULT_FUTURE_READABLE;
     			END_VAR
     			VAR_OUTPUT
     				DONE : BOOL;
@@ -487,8 +496,8 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     			{extern 'acme:example/pipe@0.3.0' 'receive'}
     			FUNCTION RECEIVE
     			VAR_OUTPUT
-    				item0 : UDINT;
-    				item1 : UDINT;
+    				item0 : BYTES_STREAM_READABLE;
+    				item1 : RESULT_FUTURE_READABLE;
     			END_VAR
     			END_FUNCTION
 
@@ -526,7 +535,7 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				requested : BOOL;
     				closed : BOOL;
     				stream : BYTES_STREAM_WRITER;
-    				{transient} future : UDINT;
+    				future : RESULT_FUTURE_READABLE;
     				{transient} answer : RESULT_FUTURE_GET;
     			END_VAR
     				// A new instance of the component cut the request under way: the
@@ -601,7 +610,7 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				requested : BOOL;
     				closed : BOOL;
     				stream : BYTES_STREAM_ARRAY_WRITER;
-    				{transient} future : UDINT;
+    				future : RESULT_FUTURE_READABLE;
     				{transient} answer : RESULT_FUTURE_GET;
     			END_VAR
     				// A new instance of the component cut the request under way: the
@@ -673,8 +682,8 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				closing : BOOL;
     				shut : BOOL;
     				closed : BOOL;
-    				{transient} stream : UDINT;
-    				{transient} future : UDINT;
+    				stream : BYTES_STREAM_READABLE;
+    				future : RESULT_FUTURE_READABLE;
     				read : BYTES_STREAM_READ;
     				{transient} answer : RESULT_FUTURE_GET;
     				{transient} came : BOOL;
@@ -785,8 +794,8 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				closing : BOOL;
     				shut : BOOL;
     				closed : BOOL;
-    				{transient} stream : UDINT;
-    				{transient} future : UDINT;
+    				stream : BYTES_STREAM_READABLE;
+    				future : RESULT_FUTURE_READABLE;
     				read : BYTES_STREAM_READ_ARRAY;
     				{transient} answer : RESULT_FUTURE_GET;
     				{transient} came : BOOL;
@@ -871,10 +880,19 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     NAMESPACE INTERNAL Acme
     	NAMESPACE Example
     		NAMESPACE Other
+    			/* The reading end of a stream of `u8`. */
+    			TYPE {transient} BYTES_STREAM_READABLE : UDINT; END_TYPE
+
+    			/* The writing end of a stream of `u8`. */
+    			TYPE {transient} BYTES_STREAM_WRITABLE : UDINT; END_TYPE
+
+    			/* The reading end of a future of `result<_, error-code>`. */
+    			TYPE {transient} RESULT_FUTURE_READABLE : UDINT; END_TYPE
+
     			{extern 'acme:example/other@0.3.0' 'relay'}
-    			FUNCTION RELAY : UDINT
+    			FUNCTION RELAY : RESULT_FUTURE_READABLE
     			VAR_INPUT
-    				data : UDINT;
+    				data : BYTES_STREAM_READABLE;
     			END_VAR
     			END_FUNCTION
 
@@ -882,8 +900,8 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     			{extern 'acme:example/other@0.3.0' '[stream-new-0]relay'}
     			FUNCTION BYTES_STREAM_NEW
     			VAR_OUTPUT
-    				readable : UDINT;
-    				writable : UDINT;
+    				readable : BYTES_STREAM_READABLE;
+    				writable : BYTES_STREAM_WRITABLE;
     			END_VAR
     			END_FUNCTION
 
@@ -892,7 +910,7 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     			{extern async 'acme:example/other@0.3.0' '[stream-write-0]relay'}
     			FUNCTION_BLOCK BYTES_STREAM_WRITE
     			VAR_INPUT
-    				stream : UDINT;
+    				stream : BYTES_STREAM_WRITABLE;
     				data : STRING[4096];
     			END_VAR
     			VAR_OUTPUT
@@ -909,7 +927,7 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     			{extern async 'acme:example/other@0.3.0' '[stream-write-0]relay'}
     			FUNCTION_BLOCK BYTES_STREAM_WRITE_ARRAY
     			VAR_INPUT
-    				stream : UDINT;
+    				stream : BYTES_STREAM_WRITABLE;
     				data : REF_TO BYTE;
     				count : UDINT;
     			END_VAR
@@ -924,7 +942,7 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     			{extern 'acme:example/other@0.3.0' '[stream-drop-readable-0]relay'}
     			FUNCTION BYTES_STREAM_DROP_READABLE
     			VAR_INPUT
-    				stream : UDINT;
+    				stream : BYTES_STREAM_READABLE;
     			END_VAR
     			END_FUNCTION
 
@@ -932,7 +950,7 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     			{extern 'acme:example/other@0.3.0' '[stream-drop-writable-0]relay'}
     			FUNCTION BYTES_STREAM_DROP_WRITABLE
     			VAR_INPUT
-    				stream : UDINT;
+    				stream : BYTES_STREAM_WRITABLE;
     			END_VAR
     			END_FUNCTION
 
@@ -971,7 +989,7 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     			VAR_OUTPUT
     				/* The stream's reading end, to hand to the function that reads it. A new
     				   instance of the component makes a new one, to hand over again. */
-    				{transient} readable : UDINT;
+    				readable : BYTES_STREAM_READABLE;
     				/* TRUE while the reader has not taken all of `IN`. */
     				BUSY : BOOL;
     				/* TRUE in the call where the reader has taken all of `IN`, at once for an
@@ -984,7 +1002,7 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				ERROR : BOOL;
     			END_VAR
     			VAR
-    				{transient} writable : UDINT;
+    				writable : BYTES_STREAM_WRITABLE;
     				requested : BOOL;
     				closing : BOOL;
     				shut : BOOL;
@@ -1112,7 +1130,7 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     			VAR_OUTPUT
     				/* The stream's reading end, to hand to the function that reads it. A new
     				   instance of the component makes a new one, to hand over again. */
-    				{transient} readable : UDINT;
+    				readable : BYTES_STREAM_READABLE;
     				/* TRUE while the reader has not taken all `COUNT` bytes. */
     				BUSY : BOOL;
     				/* TRUE in the call where the reader has taken all `COUNT` bytes, at once
@@ -1125,7 +1143,7 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				ERROR : BOOL;
     			END_VAR
     			VAR
-    				{transient} writable : UDINT;
+    				writable : BYTES_STREAM_WRITABLE;
     				requested : BOOL;
     				closing : BOOL;
     				shut : BOOL;
@@ -1218,7 +1236,7 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     			{extern async 'acme:example/other@0.3.0' '[future-read-1]relay'}
     			FUNCTION_BLOCK RESULT_FUTURE_READ
     			VAR_INPUT
-    				future : UDINT;
+    				future : RESULT_FUTURE_READABLE;
     			END_VAR
     			VAR_OUTPUT
     				DONE : BOOL;
@@ -1231,7 +1249,7 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     			{extern 'acme:example/other@0.3.0' '[future-drop-readable-1]relay'}
     			FUNCTION RESULT_FUTURE_DROP_READABLE
     			VAR_INPUT
-    				future : UDINT;
+    				future : RESULT_FUTURE_READABLE;
     			END_VAR
     			END_FUNCTION
 
@@ -1240,7 +1258,7 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     			   call with `future` 0 does nothing. */
     			FUNCTION_BLOCK RESULT_FUTURE_GET
     			VAR_IN_OUT
-    				future : UDINT;
+    				future : RESULT_FUTURE_READABLE;
     			END_VAR
     			VAR_OUTPUT
     				DONE : BOOL;
@@ -1298,7 +1316,7 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				requested : BOOL;
     				closed : BOOL;
     				stream : BYTES_STREAM_WRITER;
-    				{transient} future : UDINT;
+    				future : RESULT_FUTURE_READABLE;
     				{transient} answer : RESULT_FUTURE_GET;
     			END_VAR
     				// A new instance of the component cut the request under way: the
@@ -1374,7 +1392,7 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				requested : BOOL;
     				closed : BOOL;
     				stream : BYTES_STREAM_ARRAY_WRITER;
-    				{transient} future : UDINT;
+    				future : RESULT_FUTURE_READABLE;
     				{transient} answer : RESULT_FUTURE_GET;
     			END_VAR
     				// A new instance of the component cut the request under way: the
@@ -1440,6 +1458,18 @@ fn the_place_counts_streams_and_futures_together(mut with_db: RootDatabase) {
     NAMESPACE INTERNAL Acme
     	NAMESPACE Example
     		NAMESPACE Copy
+    			/* The reading end of a future of `u32`. */
+    			TYPE {transient} U32_FUTURE_READABLE : UDINT; END_TYPE
+
+    			/* The writing end of a future of `u32`. */
+    			TYPE {transient} U32_FUTURE_WRITABLE : UDINT; END_TYPE
+
+    			/* The reading end of a stream of `u8`. */
+    			TYPE {transient} BYTES_STREAM_READABLE : UDINT; END_TYPE
+
+    			/* The writing end of a stream of `u8`. */
+    			TYPE {transient} BYTES_STREAM_WRITABLE : UDINT; END_TYPE
+
     			TYPE {transient} CHANNEL : UDINT; END_TYPE
 
     			/* Lets go of `handle`, a handle of `channel` the host gave. */
@@ -1454,8 +1484,8 @@ fn the_place_counts_streams_and_futures_together(mut with_db: RootDatabase) {
     			FUNCTION CHANNEL_TRANSFER : BOOL
     			VAR_INPUT
     				self : CHANNEL;
-    				from_here : UDINT;
-    				data : UDINT;
+    				from_here : U32_FUTURE_READABLE;
+    				data : BYTES_STREAM_READABLE;
     			END_VAR
     			END_FUNCTION
 
@@ -1464,8 +1494,8 @@ fn the_place_counts_streams_and_futures_together(mut with_db: RootDatabase) {
     			{extern 'acme:example/copy@0.3.0' '[future-new-0][method]channel.transfer'}
     			FUNCTION U32_FUTURE_NEW
     			VAR_OUTPUT
-    				readable : UDINT;
-    				writable : UDINT;
+    				readable : U32_FUTURE_READABLE;
+    				writable : U32_FUTURE_WRITABLE;
     			END_VAR
     			END_FUNCTION
 
@@ -1473,7 +1503,7 @@ fn the_place_counts_streams_and_futures_together(mut with_db: RootDatabase) {
     			{extern 'acme:example/copy@0.3.0' '[future-drop-readable-0][method]channel.transfer'}
     			FUNCTION U32_FUTURE_DROP_READABLE
     			VAR_INPUT
-    				future : UDINT;
+    				future : U32_FUTURE_READABLE;
     			END_VAR
     			END_FUNCTION
 
@@ -1481,7 +1511,7 @@ fn the_place_counts_streams_and_futures_together(mut with_db: RootDatabase) {
     			{extern 'acme:example/copy@0.3.0' '[future-drop-writable-0][method]channel.transfer'}
     			FUNCTION U32_FUTURE_DROP_WRITABLE
     			VAR_INPUT
-    				future : UDINT;
+    				future : U32_FUTURE_WRITABLE;
     			END_VAR
     			END_FUNCTION
 
@@ -1489,8 +1519,8 @@ fn the_place_counts_streams_and_futures_together(mut with_db: RootDatabase) {
     			{extern 'acme:example/copy@0.3.0' '[stream-new-1][method]channel.transfer'}
     			FUNCTION BYTES_STREAM_NEW
     			VAR_OUTPUT
-    				readable : UDINT;
-    				writable : UDINT;
+    				readable : BYTES_STREAM_READABLE;
+    				writable : BYTES_STREAM_WRITABLE;
     			END_VAR
     			END_FUNCTION
 
@@ -1499,7 +1529,7 @@ fn the_place_counts_streams_and_futures_together(mut with_db: RootDatabase) {
     			{extern async 'acme:example/copy@0.3.0' '[stream-write-1][method]channel.transfer'}
     			FUNCTION_BLOCK BYTES_STREAM_WRITE
     			VAR_INPUT
-    				stream : UDINT;
+    				stream : BYTES_STREAM_WRITABLE;
     				data : STRING[4096];
     			END_VAR
     			VAR_OUTPUT
@@ -1516,7 +1546,7 @@ fn the_place_counts_streams_and_futures_together(mut with_db: RootDatabase) {
     			{extern async 'acme:example/copy@0.3.0' '[stream-write-1][method]channel.transfer'}
     			FUNCTION_BLOCK BYTES_STREAM_WRITE_ARRAY
     			VAR_INPUT
-    				stream : UDINT;
+    				stream : BYTES_STREAM_WRITABLE;
     				data : REF_TO BYTE;
     				count : UDINT;
     			END_VAR
@@ -1531,7 +1561,7 @@ fn the_place_counts_streams_and_futures_together(mut with_db: RootDatabase) {
     			{extern 'acme:example/copy@0.3.0' '[stream-drop-readable-1][method]channel.transfer'}
     			FUNCTION BYTES_STREAM_DROP_READABLE
     			VAR_INPUT
-    				stream : UDINT;
+    				stream : BYTES_STREAM_READABLE;
     			END_VAR
     			END_FUNCTION
 
@@ -1539,7 +1569,7 @@ fn the_place_counts_streams_and_futures_together(mut with_db: RootDatabase) {
     			{extern 'acme:example/copy@0.3.0' '[stream-drop-writable-1][method]channel.transfer'}
     			FUNCTION BYTES_STREAM_DROP_WRITABLE
     			VAR_INPUT
-    				stream : UDINT;
+    				stream : BYTES_STREAM_WRITABLE;
     			END_VAR
     			END_FUNCTION
 
@@ -1578,7 +1608,7 @@ fn the_place_counts_streams_and_futures_together(mut with_db: RootDatabase) {
     			VAR_OUTPUT
     				/* The stream's reading end, to hand to the function that reads it. A new
     				   instance of the component makes a new one, to hand over again. */
-    				{transient} readable : UDINT;
+    				readable : BYTES_STREAM_READABLE;
     				/* TRUE while the reader has not taken all of `IN`. */
     				BUSY : BOOL;
     				/* TRUE in the call where the reader has taken all of `IN`, at once for an
@@ -1591,7 +1621,7 @@ fn the_place_counts_streams_and_futures_together(mut with_db: RootDatabase) {
     				ERROR : BOOL;
     			END_VAR
     			VAR
-    				{transient} writable : UDINT;
+    				writable : BYTES_STREAM_WRITABLE;
     				requested : BOOL;
     				closing : BOOL;
     				shut : BOOL;
@@ -1719,7 +1749,7 @@ fn the_place_counts_streams_and_futures_together(mut with_db: RootDatabase) {
     			VAR_OUTPUT
     				/* The stream's reading end, to hand to the function that reads it. A new
     				   instance of the component makes a new one, to hand over again. */
-    				{transient} readable : UDINT;
+    				readable : BYTES_STREAM_READABLE;
     				/* TRUE while the reader has not taken all `COUNT` bytes. */
     				BUSY : BOOL;
     				/* TRUE in the call where the reader has taken all `COUNT` bytes, at once
@@ -1732,7 +1762,7 @@ fn the_place_counts_streams_and_futures_together(mut with_db: RootDatabase) {
     				ERROR : BOOL;
     			END_VAR
     			VAR
-    				{transient} writable : UDINT;
+    				writable : BYTES_STREAM_WRITABLE;
     				requested : BOOL;
     				closing : BOOL;
     				shut : BOOL;
@@ -1856,6 +1886,9 @@ fn a_stream_of_handles_is_read_into_an_array(mut with_db: RootDatabase) {
     NAMESPACE INTERNAL Acme
     	NAMESPACE Example
     		NAMESPACE Feeds
+    			/* The reading end of a stream of `own<connection>`. */
+    			TYPE {transient} CONNECTION_STREAM_READABLE : UDINT; END_TYPE
+
     			TYPE {transient} CONNECTION : UDINT; END_TYPE
 
     			/* Lets go of `handle`, a handle of `connection` the host gave. */
@@ -1867,7 +1900,7 @@ fn a_stream_of_handles_is_read_into_an_array(mut with_db: RootDatabase) {
     			END_FUNCTION
 
     			{extern 'acme:example/feeds@0.3.0' 'accept'}
-    			FUNCTION ACCEPT : UDINT
+    			FUNCTION ACCEPT : CONNECTION_STREAM_READABLE
     			END_FUNCTION
 
     			/* Reads the handles that come next into `data`, as many as it holds at
@@ -1876,7 +1909,7 @@ fn a_stream_of_handles_is_read_into_an_array(mut with_db: RootDatabase) {
     			{extern async 'acme:example/feeds@0.3.0' '[stream-read-0]accept'}
     			FUNCTION_BLOCK CONNECTION_STREAM_READ
     			VAR_INPUT
-    				stream : UDINT;
+    				stream : CONNECTION_STREAM_READABLE;
     			END_VAR
     			VAR_OUTPUT
     				DONE : BOOL;
@@ -1890,7 +1923,7 @@ fn a_stream_of_handles_is_read_into_an_array(mut with_db: RootDatabase) {
     			{extern 'acme:example/feeds@0.3.0' '[stream-drop-readable-0]accept'}
     			FUNCTION CONNECTION_STREAM_DROP_READABLE
     			VAR_INPUT
-    				stream : UDINT;
+    				stream : CONNECTION_STREAM_READABLE;
     			END_VAR
     			END_FUNCTION
     		END_NAMESPACE
@@ -1910,15 +1943,20 @@ fn a_read_takes_as_many_handles_as_its_array_holds(mut with_db: RootDatabase) {
     let program = r#"
         {extern async 'acme:example/feeds@0.3.0' '[stream-read-0]accept'}
         FUNCTION_BLOCK TWO_AT_ONCE
-        VAR_INPUT stream : UDINT; END_VAR
-        VAR_OUTPUT DONE : BOOL; data : ARRAY[0..1] OF UDINT; read : UDINT; closed : BOOL; END_VAR
+        VAR_INPUT stream : Acme.Example.Feeds.CONNECTION_STREAM_READABLE; END_VAR
+        VAR_OUTPUT
+            DONE : BOOL;
+            data : ARRAY[0..1] OF Acme.Example.Feeds.CONNECTION;
+            read : UDINT;
+            closed : BOOL;
+        END_VAR
         END_FUNCTION_BLOCK
 
         PROGRAM P
         VAR_EXTERNAL output : DINT; END_VAR
         VAR
             step : INT;
-            connections : UDINT;
+            connections : Acme.Example.Feeds.CONNECTION_STREAM_READABLE;
             two : TWO_AT_ONCE;
         END_VAR
             CASE step OF
@@ -2026,12 +2064,24 @@ fn a_stream_of_anything_else_is_made_and_dropped(mut with_db: RootDatabase) {
     NAMESPACE INTERNAL Acme
     	NAMESPACE Example
     		NAMESPACE Feeds
+    			/* The reading end of a stream of `u32`. */
+    			TYPE {transient} U32_STREAM_READABLE : UDINT; END_TYPE
+
+    			/* The writing end of a stream of `u32`. */
+    			TYPE {transient} U32_STREAM_WRITABLE : UDINT; END_TYPE
+
+    			/* The reading end of a stream of `event`. */
+    			TYPE {transient} EVENT_STREAM_READABLE : UDINT; END_TYPE
+
+    			/* The writing end of a stream of `event`. */
+    			TYPE {transient} EVENT_STREAM_WRITABLE : UDINT; END_TYPE
+
     			TYPE EVENT : STRUCT
     				code : UDINT;
     			END_STRUCT END_TYPE
 
     			{extern 'acme:example/feeds@0.3.0' 'numbers'}
-    			FUNCTION NUMBERS : UDINT
+    			FUNCTION NUMBERS : U32_STREAM_READABLE
     			END_FUNCTION
 
     			/* Makes a stream of `u32`, and gives its reading end, then its writing
@@ -2039,8 +2089,8 @@ fn a_stream_of_anything_else_is_made_and_dropped(mut with_db: RootDatabase) {
     			{extern 'acme:example/feeds@0.3.0' '[stream-new-0]numbers'}
     			FUNCTION U32_STREAM_NEW
     			VAR_OUTPUT
-    				readable : UDINT;
-    				writable : UDINT;
+    				readable : U32_STREAM_READABLE;
+    				writable : U32_STREAM_WRITABLE;
     			END_VAR
     			END_FUNCTION
 
@@ -2048,7 +2098,7 @@ fn a_stream_of_anything_else_is_made_and_dropped(mut with_db: RootDatabase) {
     			{extern 'acme:example/feeds@0.3.0' '[stream-drop-readable-0]numbers'}
     			FUNCTION U32_STREAM_DROP_READABLE
     			VAR_INPUT
-    				stream : UDINT;
+    				stream : U32_STREAM_READABLE;
     			END_VAR
     			END_FUNCTION
 
@@ -2056,12 +2106,12 @@ fn a_stream_of_anything_else_is_made_and_dropped(mut with_db: RootDatabase) {
     			{extern 'acme:example/feeds@0.3.0' '[stream-drop-writable-0]numbers'}
     			FUNCTION U32_STREAM_DROP_WRITABLE
     			VAR_INPUT
-    				stream : UDINT;
+    				stream : U32_STREAM_WRITABLE;
     			END_VAR
     			END_FUNCTION
 
     			{extern 'acme:example/feeds@0.3.0' 'events'}
-    			FUNCTION EVENTS : UDINT
+    			FUNCTION EVENTS : EVENT_STREAM_READABLE
     			END_FUNCTION
 
     			/* Makes a stream of `event`, and gives its reading end, then its writing
@@ -2069,8 +2119,8 @@ fn a_stream_of_anything_else_is_made_and_dropped(mut with_db: RootDatabase) {
     			{extern 'acme:example/feeds@0.3.0' '[stream-new-0]events'}
     			FUNCTION EVENT_STREAM_NEW
     			VAR_OUTPUT
-    				readable : UDINT;
-    				writable : UDINT;
+    				readable : EVENT_STREAM_READABLE;
+    				writable : EVENT_STREAM_WRITABLE;
     			END_VAR
     			END_FUNCTION
 
@@ -2078,7 +2128,7 @@ fn a_stream_of_anything_else_is_made_and_dropped(mut with_db: RootDatabase) {
     			{extern 'acme:example/feeds@0.3.0' '[stream-drop-readable-0]events'}
     			FUNCTION EVENT_STREAM_DROP_READABLE
     			VAR_INPUT
-    				stream : UDINT;
+    				stream : EVENT_STREAM_READABLE;
     			END_VAR
     			END_FUNCTION
 
@@ -2086,21 +2136,21 @@ fn a_stream_of_anything_else_is_made_and_dropped(mut with_db: RootDatabase) {
     			{extern 'acme:example/feeds@0.3.0' '[stream-drop-writable-0]events'}
     			FUNCTION EVENT_STREAM_DROP_WRITABLE
     			VAR_INPUT
-    				stream : UDINT;
+    				stream : EVENT_STREAM_WRITABLE;
     			END_VAR
     			END_FUNCTION
 
     			{extern 'acme:example/feeds@0.3.0' 'count'}
     			FUNCTION COUNT
     			VAR_INPUT
-    				numbers : UDINT;
+    				numbers : U32_STREAM_READABLE;
     			END_VAR
     			END_FUNCTION
 
     			{extern 'acme:example/feeds@0.3.0' 'log'}
     			FUNCTION LOG
     			VAR_INPUT
-    				events : UDINT;
+    				events : EVENT_STREAM_READABLE;
     			END_VAR
     			END_FUNCTION
     		END_NAMESPACE
@@ -2151,12 +2201,12 @@ fn a_write_left_out_says_why(mut with_db: RootDatabase) {
     let (mir, module) = built(&mut with_db, &bindings.files, &[]);
     assert_abi(&bindings, &mir, &module);
     assert_snapshot!(summary(&bindings.files), @r"
-    acme-example-hand.st: CONNECTION, CONNECTION_DROP, ACCEPT, CONNECTION_STREAM_NEW, CONNECTION_STREAM_READ, CONNECTION_STREAM_DROP_READABLE, CONNECTION_STREAM_DROP_WRITABLE, HAND_OVER, LATER, U32_FUTURE_NEW, U32_FUTURE_READ, U32_FUTURE_DROP_READABLE, U32_FUTURE_DROP_WRITABLE, U32_FUTURE_GET, GIVE
+    acme-example-hand.st: CONNECTION_STREAM_READABLE, CONNECTION_STREAM_WRITABLE, U32_FUTURE_READABLE, U32_FUTURE_WRITABLE, CONNECTION, CONNECTION_DROP, ACCEPT, CONNECTION_STREAM_NEW, CONNECTION_STREAM_READ, CONNECTION_STREAM_DROP_READABLE, CONNECTION_STREAM_DROP_WRITABLE, HAND_OVER, LATER, U32_FUTURE_NEW, U32_FUTURE_READ, U32_FUTURE_DROP_READABLE, U32_FUTURE_DROP_WRITABLE, U32_FUTURE_GET, GIVE
         left out `CONNECTION_STREAM_WRITE`: a stream's write moves bytes only
         left out `CONNECTION_STREAM_CANCEL_READ` and `CONNECTION_STREAM_CANCEL_WRITE`: a cancel blocks the scan
         left out `U32_FUTURE_WRITE`: a future's write is not imported yet
         left out `U32_FUTURE_CANCEL_READ` and `U32_FUTURE_CANCEL_WRITE`: a cancel blocks the scan
-    acme-example-keep.st: CONNECTION, CONNECTION_DROP, ACCEPT, CONNECTION_STREAM_READ, CONNECTION_STREAM_DROP_READABLE, LATER, U32_FUTURE_READ, U32_FUTURE_DROP_READABLE, U32_FUTURE_GET
+    acme-example-keep.st: CONNECTION_STREAM_READABLE, U32_FUTURE_READABLE, CONNECTION, CONNECTION_DROP, ACCEPT, CONNECTION_STREAM_READ, CONNECTION_STREAM_DROP_READABLE, LATER, U32_FUTURE_READ, U32_FUTURE_DROP_READABLE, U32_FUTURE_GET
         left out `CONNECTION_STREAM_CANCEL_READ`: a cancel blocks the scan
         left out `U32_FUTURE_CANCEL_READ`: a cancel blocks the scan
     ");
@@ -2310,7 +2360,7 @@ fn a_function_that_takes_a_stream_has_a_writer(mut with_db: RootDatabase) {
     	requested : BOOL;
     	closed : BOOL;
     	stream : BYTES_STREAM_WRITER;
-    	{transient} future : UDINT;
+    	future : U32_FUTURE_READABLE;
     	{transient} answer : U32_FUTURE_GET;
     END_VAR
     	// A new instance of the component cut the request under way: the
@@ -2796,8 +2846,8 @@ fn a_function_that_gives_a_stream_has_a_reader(mut with_db: RootDatabase) {
     	closing : BOOL;
     	shut : BOOL;
     	closed : BOOL;
-    	{transient} stream : UDINT;
-    	{transient} future : UDINT;
+    	stream : BYTES_STREAM_READABLE;
+    	future : RESULT_FUTURE_READABLE;
     	read : BYTES_STREAM_READ;
     END_VAR
     	DONE := FALSE;
@@ -2899,8 +2949,8 @@ fn a_function_that_gives_a_stream_has_a_reader(mut with_db: RootDatabase) {
     	closing : BOOL;
     	shut : BOOL;
     	closed : BOOL;
-    	{transient} stream : UDINT;
-    	{transient} future : UDINT;
+    	stream : BYTES_STREAM_READABLE;
+    	future : RESULT_FUTURE_READABLE_2;
     	read : BYTES_STREAM_READ;
     	{transient} answer : RESULT_FUTURE_GET;
     	{transient} came : BOOL;
@@ -3002,7 +3052,7 @@ fn a_function_that_gives_a_stream_has_a_reader(mut with_db: RootDatabase) {
     	closing : BOOL;
     	shut : BOOL;
     	closed : BOOL;
-    	{transient} stream : UDINT;
+    	stream : BYTES_STREAM_READABLE;
     	read : BYTES_STREAM_READ;
     END_VAR
     	DONE := FALSE;
@@ -3095,7 +3145,7 @@ fn a_function_that_gives_a_stream_has_a_reader(mut with_db: RootDatabase) {
     	closing : BOOL;
     	shut : BOOL;
     	closed : BOOL;
-    	{transient} stream : UDINT;
+    	stream : BYTES_STREAM_READABLE;
     	read : BYTES_STREAM_READ;
     END_VAR
     	DONE := FALSE;
@@ -3193,8 +3243,8 @@ fn a_function_that_gives_a_stream_has_a_reader(mut with_db: RootDatabase) {
     	closing : BOOL;
     	shut : BOOL;
     	closed : BOOL;
-    	{transient} stream : UDINT;
-    	{transient} future : UDINT;
+    	stream : BYTES_STREAM_READABLE;
+    	future : U32_FUTURE_READABLE;
     	read : BYTES_STREAM_READ;
     	{transient} answer : U32_FUTURE_GET;
     	{transient} came : BOOL;
@@ -3362,7 +3412,7 @@ fn a_writer_and_a_reader_have_an_array_form(mut with_db: RootDatabase) {
     VAR_OUTPUT
     	/* The stream's reading end, to hand to the function that reads it. A new
     	   instance of the component makes a new one, to hand over again. */
-    	{transient} readable : UDINT;
+    	readable : BYTES_STREAM_READABLE;
     	/* TRUE while the reader has not taken all `COUNT` bytes. */
     	BUSY : BOOL;
     	/* TRUE in the call where the reader has taken all `COUNT` bytes, at once
@@ -3375,7 +3425,7 @@ fn a_writer_and_a_reader_have_an_array_form(mut with_db: RootDatabase) {
     	ERROR : BOOL;
     END_VAR
     VAR
-    	{transient} writable : UDINT;
+    	writable : BYTES_STREAM_WRITABLE;
     	requested : BOOL;
     	closing : BOOL;
     	shut : BOOL;
@@ -3502,7 +3552,7 @@ fn a_writer_and_a_reader_have_an_array_form(mut with_db: RootDatabase) {
     	requested : BOOL;
     	closed : BOOL;
     	stream : BYTES_STREAM_ARRAY_WRITER;
-    	{transient} future : UDINT;
+    	future : U32_FUTURE_READABLE;
     	{transient} answer : U32_FUTURE_GET;
     END_VAR
     	// A new instance of the component cut the request under way: the
@@ -3570,7 +3620,7 @@ fn a_writer_and_a_reader_have_an_array_form(mut with_db: RootDatabase) {
     	closing : BOOL;
     	shut : BOOL;
     	closed : BOOL;
-    	{transient} stream : UDINT;
+    	stream : BYTES_STREAM_READABLE;
     	read : BYTES_STREAM_READ_ARRAY;
     END_VAR
     	DONE := FALSE;
@@ -3669,6 +3719,27 @@ fn a_future_s_value_comes_back_as_outputs(mut with_db: RootDatabase) {
     		NAMESPACE Promises
     			USING Std.Convert;
 
+    			/* The reading end of a future of nothing. */
+    			TYPE {transient} UNIT_FUTURE_READABLE : UDINT; END_TYPE
+
+    			/* The reading end of a future of `u32`. */
+    			TYPE {transient} U32_FUTURE_READABLE : UDINT; END_TYPE
+
+    			/* The reading end of a future of `result<_, error-code>`. */
+    			TYPE {transient} RESULT_FUTURE_READABLE : UDINT; END_TYPE
+
+    			/* The reading end of a future of `option<s64>`. */
+    			TYPE {transient} OPTION_S64_FUTURE_READABLE : UDINT; END_TYPE
+
+    			/* The reading end of a future of `point`. */
+    			TYPE {transient} POINT_FUTURE_READABLE : UDINT; END_TYPE
+
+    			/* The reading end of a future of `string`. */
+    			TYPE {transient} STRING_FUTURE_READABLE : UDINT; END_TYPE
+
+    			/* The reading end of a future of `result<u64, error-code>`. */
+    			TYPE {transient} RESULT_U64_FUTURE_READABLE : UDINT; END_TYPE
+
     			TYPE ERROR_CODE : USINT (
     				LOST := 0
     			); END_TYPE
@@ -3679,14 +3750,14 @@ fn a_future_s_value_comes_back_as_outputs(mut with_db: RootDatabase) {
     			END_STRUCT END_TYPE
 
     			{extern 'acme:example/promises@0.3.0' 'ready'}
-    			FUNCTION READY : UDINT
+    			FUNCTION READY : UNIT_FUTURE_READABLE
     			END_FUNCTION
 
     			/* Reads the value the future holds, which comes back after `DONE`. */
     			{extern async 'acme:example/promises@0.3.0' '[future-read-0]ready'}
     			FUNCTION_BLOCK UNIT_FUTURE_READ
     			VAR_INPUT
-    				future : UDINT;
+    				future : UNIT_FUTURE_READABLE;
     			END_VAR
     			VAR_OUTPUT
     				DONE : BOOL;
@@ -3697,7 +3768,7 @@ fn a_future_s_value_comes_back_as_outputs(mut with_db: RootDatabase) {
     			{extern 'acme:example/promises@0.3.0' '[future-drop-readable-0]ready'}
     			FUNCTION UNIT_FUTURE_DROP_READABLE
     			VAR_INPUT
-    				future : UDINT;
+    				future : UNIT_FUTURE_READABLE;
     			END_VAR
     			END_FUNCTION
 
@@ -3706,7 +3777,7 @@ fn a_future_s_value_comes_back_as_outputs(mut with_db: RootDatabase) {
     			   call with `future` 0 does nothing. */
     			FUNCTION_BLOCK UNIT_FUTURE_GET
     			VAR_IN_OUT
-    				future : UDINT;
+    				future : UNIT_FUTURE_READABLE;
     			END_VAR
     			VAR_OUTPUT
     				DONE : BOOL;
@@ -3726,14 +3797,14 @@ fn a_future_s_value_comes_back_as_outputs(mut with_db: RootDatabase) {
     			END_FUNCTION_BLOCK
 
     			{extern 'acme:example/promises@0.3.0' 'count'}
-    			FUNCTION COUNT : UDINT
+    			FUNCTION COUNT : U32_FUTURE_READABLE
     			END_FUNCTION
 
     			/* Reads the value the future holds, which comes back after `DONE`. */
     			{extern async 'acme:example/promises@0.3.0' '[future-read-0]count'}
     			FUNCTION_BLOCK U32_FUTURE_READ
     			VAR_INPUT
-    				future : UDINT;
+    				future : U32_FUTURE_READABLE;
     			END_VAR
     			VAR_OUTPUT
     				DONE : BOOL;
@@ -3745,7 +3816,7 @@ fn a_future_s_value_comes_back_as_outputs(mut with_db: RootDatabase) {
     			{extern 'acme:example/promises@0.3.0' '[future-drop-readable-0]count'}
     			FUNCTION U32_FUTURE_DROP_READABLE
     			VAR_INPUT
-    				future : UDINT;
+    				future : U32_FUTURE_READABLE;
     			END_VAR
     			END_FUNCTION
 
@@ -3754,7 +3825,7 @@ fn a_future_s_value_comes_back_as_outputs(mut with_db: RootDatabase) {
     			   call with `future` 0 does nothing. */
     			FUNCTION_BLOCK U32_FUTURE_GET
     			VAR_IN_OUT
-    				future : UDINT;
+    				future : U32_FUTURE_READABLE;
     			END_VAR
     			VAR_OUTPUT
     				DONE : BOOL;
@@ -3776,14 +3847,14 @@ fn a_future_s_value_comes_back_as_outputs(mut with_db: RootDatabase) {
     			END_FUNCTION_BLOCK
 
     			{extern 'acme:example/promises@0.3.0' 'outcome'}
-    			FUNCTION OUTCOME : UDINT
+    			FUNCTION OUTCOME : RESULT_FUTURE_READABLE
     			END_FUNCTION
 
     			/* Reads the value the future holds, which comes back after `DONE`. */
     			{extern async 'acme:example/promises@0.3.0' '[future-read-0]outcome'}
     			FUNCTION_BLOCK RESULT_FUTURE_READ
     			VAR_INPUT
-    				future : UDINT;
+    				future : RESULT_FUTURE_READABLE;
     			END_VAR
     			VAR_OUTPUT
     				DONE : BOOL;
@@ -3796,7 +3867,7 @@ fn a_future_s_value_comes_back_as_outputs(mut with_db: RootDatabase) {
     			{extern 'acme:example/promises@0.3.0' '[future-drop-readable-0]outcome'}
     			FUNCTION RESULT_FUTURE_DROP_READABLE
     			VAR_INPUT
-    				future : UDINT;
+    				future : RESULT_FUTURE_READABLE;
     			END_VAR
     			END_FUNCTION
 
@@ -3805,7 +3876,7 @@ fn a_future_s_value_comes_back_as_outputs(mut with_db: RootDatabase) {
     			   call with `future` 0 does nothing. */
     			FUNCTION_BLOCK RESULT_FUTURE_GET
     			VAR_IN_OUT
-    				future : UDINT;
+    				future : RESULT_FUTURE_READABLE;
     			END_VAR
     			VAR_OUTPUT
     				DONE : BOOL;
@@ -3829,14 +3900,14 @@ fn a_future_s_value_comes_back_as_outputs(mut with_db: RootDatabase) {
     			END_FUNCTION_BLOCK
 
     			{extern 'acme:example/promises@0.3.0' 'maybe'}
-    			FUNCTION MAYBE : UDINT
+    			FUNCTION MAYBE : OPTION_S64_FUTURE_READABLE
     			END_FUNCTION
 
     			/* Reads the value the future holds, which comes back after `DONE`. */
     			{extern async 'acme:example/promises@0.3.0' '[future-read-0]maybe'}
     			FUNCTION_BLOCK OPTION_S64_FUTURE_READ
     			VAR_INPUT
-    				future : UDINT;
+    				future : OPTION_S64_FUTURE_READABLE;
     			END_VAR
     			VAR_OUTPUT
     				DONE : BOOL;
@@ -3849,7 +3920,7 @@ fn a_future_s_value_comes_back_as_outputs(mut with_db: RootDatabase) {
     			{extern 'acme:example/promises@0.3.0' '[future-drop-readable-0]maybe'}
     			FUNCTION OPTION_S64_FUTURE_DROP_READABLE
     			VAR_INPUT
-    				future : UDINT;
+    				future : OPTION_S64_FUTURE_READABLE;
     			END_VAR
     			END_FUNCTION
 
@@ -3858,7 +3929,7 @@ fn a_future_s_value_comes_back_as_outputs(mut with_db: RootDatabase) {
     			   call with `future` 0 does nothing. */
     			FUNCTION_BLOCK OPTION_S64_FUTURE_GET
     			VAR_IN_OUT
-    				future : UDINT;
+    				future : OPTION_S64_FUTURE_READABLE;
     			END_VAR
     			VAR_OUTPUT
     				DONE : BOOL;
@@ -3882,7 +3953,7 @@ fn a_future_s_value_comes_back_as_outputs(mut with_db: RootDatabase) {
     			END_FUNCTION_BLOCK
 
     			{extern 'acme:example/promises@0.3.0' 'where-is'}
-    			FUNCTION WHERE_IS : UDINT
+    			FUNCTION WHERE_IS : POINT_FUTURE_READABLE
     			END_FUNCTION
 
     			/* The future's read as the host gives it: the values the future holds,
@@ -3890,7 +3961,7 @@ fn a_future_s_value_comes_back_as_outputs(mut with_db: RootDatabase) {
     			{extern async 'acme:example/promises@0.3.0' '[future-read-0]where-is'}
     			FUNCTION_BLOCK POINT_FUTURE_READ_RAW
     			VAR_INPUT
-    				future : UDINT;
+    				future : POINT_FUTURE_READABLE;
     			END_VAR
     			VAR_OUTPUT
     				DONE : BOOL;
@@ -3902,7 +3973,7 @@ fn a_future_s_value_comes_back_as_outputs(mut with_db: RootDatabase) {
     			/* Reads the value the future holds, which comes back after `DONE`. */
     			FUNCTION_BLOCK POINT_FUTURE_READ
     			VAR_INPUT
-    				future : UDINT;
+    				future : POINT_FUTURE_READABLE;
     			END_VAR
     			VAR_OUTPUT
     				DONE : BOOL;
@@ -3923,7 +3994,7 @@ fn a_future_s_value_comes_back_as_outputs(mut with_db: RootDatabase) {
     			{extern 'acme:example/promises@0.3.0' '[future-drop-readable-0]where-is'}
     			FUNCTION POINT_FUTURE_DROP_READABLE
     			VAR_INPUT
-    				future : UDINT;
+    				future : POINT_FUTURE_READABLE;
     			END_VAR
     			END_FUNCTION
 
@@ -3932,7 +4003,7 @@ fn a_future_s_value_comes_back_as_outputs(mut with_db: RootDatabase) {
     			   call with `future` 0 does nothing. */
     			FUNCTION_BLOCK POINT_FUTURE_GET
     			VAR_IN_OUT
-    				future : UDINT;
+    				future : POINT_FUTURE_READABLE;
     			END_VAR
     			VAR_OUTPUT
     				DONE : BOOL;
@@ -3954,19 +4025,19 @@ fn a_future_s_value_comes_back_as_outputs(mut with_db: RootDatabase) {
     			END_FUNCTION_BLOCK
 
     			{extern 'acme:example/promises@0.3.0' 'name'}
-    			FUNCTION NAME : UDINT
+    			FUNCTION NAME : STRING_FUTURE_READABLE
     			END_FUNCTION
 
     			/* Lets go of the future's reading end, `future`. */
     			{extern 'acme:example/promises@0.3.0' '[future-drop-readable-0]name'}
     			FUNCTION STRING_FUTURE_DROP_READABLE
     			VAR_INPUT
-    				future : UDINT;
+    				future : STRING_FUTURE_READABLE;
     			END_VAR
     			END_FUNCTION
 
     			{extern 'acme:example/promises@0.3.0' 'both'}
-    			FUNCTION BOTH : UDINT
+    			FUNCTION BOTH : RESULT_U64_FUTURE_READABLE
     			END_FUNCTION
 
     			/* The future's read as the host gives it: its value in words of 8 bytes,
@@ -3974,7 +4045,7 @@ fn a_future_s_value_comes_back_as_outputs(mut with_db: RootDatabase) {
     			{extern async 'acme:example/promises@0.3.0' '[future-read-0]both'}
     			FUNCTION_BLOCK RESULT_U64_FUTURE_READ_RAW
     			VAR_INPUT
-    				future : UDINT;
+    				future : RESULT_U64_FUTURE_READABLE;
     			END_VAR
     			VAR_OUTPUT
     				DONE : BOOL;
@@ -3986,7 +4057,7 @@ fn a_future_s_value_comes_back_as_outputs(mut with_db: RootDatabase) {
     			/* Reads the value the future holds, which comes back after `DONE`. */
     			FUNCTION_BLOCK RESULT_U64_FUTURE_READ
     			VAR_INPUT
-    				future : UDINT;
+    				future : RESULT_U64_FUTURE_READABLE;
     			END_VAR
     			VAR_OUTPUT
     				DONE : BOOL;
@@ -4015,7 +4086,7 @@ fn a_future_s_value_comes_back_as_outputs(mut with_db: RootDatabase) {
     			{extern 'acme:example/promises@0.3.0' '[future-drop-readable-0]both'}
     			FUNCTION RESULT_U64_FUTURE_DROP_READABLE
     			VAR_INPUT
-    				future : UDINT;
+    				future : RESULT_U64_FUTURE_READABLE;
     			END_VAR
     			END_FUNCTION
 
@@ -4024,7 +4095,7 @@ fn a_future_s_value_comes_back_as_outputs(mut with_db: RootDatabase) {
     			   call with `future` 0 does nothing. */
     			FUNCTION_BLOCK RESULT_U64_FUTURE_GET
     			VAR_IN_OUT
-    				future : UDINT;
+    				future : RESULT_U64_FUTURE_READABLE;
     			END_VAR
     			VAR_OUTPUT
     				DONE : BOOL;
@@ -4087,7 +4158,7 @@ fn a_built_in_named_like_a_function_gives_way(mut with_db: RootDatabase) {
     let (mir, module) = built(&mut with_db, &bindings.files, &[]);
     assert_abi(&bindings, &mir, &module);
     assert_snapshot!(summary(&bindings.files), @r"
-    acme-example-feeds.st: EVENT, EVENT_STREAM_DROP_READABLE, FEED, EVENT_STREAM_DROP_READABLE_
+    acme-example-feeds.st: EVENT_STREAM_READABLE, EVENT, EVENT_STREAM_DROP_READABLE, FEED, EVENT_STREAM_DROP_READABLE_
         left out `EVENT_STREAM_READ`: a stream's read moves bytes or handles only
         left out `EVENT_STREAM_CANCEL_READ`: a cancel blocks the scan
     ");
@@ -4121,6 +4192,12 @@ fn a_future_s_value_keeps_away_from_its_block_s_names(mut with_db: RootDatabase)
     		NAMESPACE Progress
     			USING Std.Convert;
 
+    			/* The reading end of a future of `state`. */
+    			TYPE {transient} STATE_FUTURE_READABLE : UDINT; END_TYPE
+
+    			/* The reading end of a future of `report`. */
+    			TYPE {transient} REPORT_FUTURE_READABLE : UDINT; END_TYPE
+
     			TYPE STATE : STRUCT
     				done : BOOL;
     				call : UDINT;
@@ -4144,7 +4221,7 @@ fn a_future_s_value_keeps_away_from_its_block_s_names(mut with_db: RootDatabase)
     			END_STRUCT END_TYPE
 
     			{extern 'acme:example/progress@0.3.0' 'watch'}
-    			FUNCTION WATCH : UDINT
+    			FUNCTION WATCH : STATE_FUTURE_READABLE
     			END_FUNCTION
 
     			/* The future's read as the host gives it: the values the future holds,
@@ -4152,7 +4229,7 @@ fn a_future_s_value_keeps_away_from_its_block_s_names(mut with_db: RootDatabase)
     			{extern async 'acme:example/progress@0.3.0' '[future-read-0]watch'}
     			FUNCTION_BLOCK STATE_FUTURE_READ_RAW
     			VAR_INPUT
-    				future : UDINT;
+    				future : STATE_FUTURE_READABLE;
     			END_VAR
     			VAR_OUTPUT
     				DONE : BOOL;
@@ -4164,7 +4241,7 @@ fn a_future_s_value_keeps_away_from_its_block_s_names(mut with_db: RootDatabase)
     			/* Reads the value the future holds, which comes back after `DONE`. */
     			FUNCTION_BLOCK STATE_FUTURE_READ
     			VAR_INPUT
-    				future : UDINT;
+    				future : STATE_FUTURE_READABLE;
     			END_VAR
     			VAR_OUTPUT
     				DONE : BOOL;
@@ -4185,7 +4262,7 @@ fn a_future_s_value_keeps_away_from_its_block_s_names(mut with_db: RootDatabase)
     			{extern 'acme:example/progress@0.3.0' '[future-drop-readable-0]watch'}
     			FUNCTION STATE_FUTURE_DROP_READABLE
     			VAR_INPUT
-    				future : UDINT;
+    				future : STATE_FUTURE_READABLE;
     			END_VAR
     			END_FUNCTION
 
@@ -4194,7 +4271,7 @@ fn a_future_s_value_keeps_away_from_its_block_s_names(mut with_db: RootDatabase)
     			   call with `future` 0 does nothing. */
     			FUNCTION_BLOCK STATE_FUTURE_GET
     			VAR_IN_OUT
-    				future : UDINT;
+    				future : STATE_FUTURE_READABLE;
     			END_VAR
     			VAR_OUTPUT
     				DONE : BOOL;
@@ -4216,7 +4293,7 @@ fn a_future_s_value_keeps_away_from_its_block_s_names(mut with_db: RootDatabase)
     			END_FUNCTION_BLOCK
 
     			{extern 'acme:example/progress@0.3.0' 'follow'}
-    			FUNCTION FOLLOW : UDINT
+    			FUNCTION FOLLOW : REPORT_FUTURE_READABLE
     			END_FUNCTION
 
     			/* The future's read as the host gives it: its value in words of 8 bytes,
@@ -4224,7 +4301,7 @@ fn a_future_s_value_keeps_away_from_its_block_s_names(mut with_db: RootDatabase)
     			{extern async 'acme:example/progress@0.3.0' '[future-read-0]follow'}
     			FUNCTION_BLOCK REPORT_FUTURE_READ_RAW
     			VAR_INPUT
-    				future : UDINT;
+    				future : REPORT_FUTURE_READABLE;
     			END_VAR
     			VAR_OUTPUT
     				DONE : BOOL;
@@ -4236,7 +4313,7 @@ fn a_future_s_value_keeps_away_from_its_block_s_names(mut with_db: RootDatabase)
     			/* Reads the value the future holds, which comes back after `DONE`. */
     			FUNCTION_BLOCK REPORT_FUTURE_READ
     			VAR_INPUT
-    				future : UDINT;
+    				future : REPORT_FUTURE_READABLE;
     			END_VAR
     			VAR_OUTPUT
     				DONE : BOOL;
@@ -4263,7 +4340,7 @@ fn a_future_s_value_keeps_away_from_its_block_s_names(mut with_db: RootDatabase)
     			{extern 'acme:example/progress@0.3.0' '[future-drop-readable-0]follow'}
     			FUNCTION REPORT_FUTURE_DROP_READABLE
     			VAR_INPUT
-    				future : UDINT;
+    				future : REPORT_FUTURE_READABLE;
     			END_VAR
     			END_FUNCTION
 
@@ -4272,7 +4349,7 @@ fn a_future_s_value_keeps_away_from_its_block_s_names(mut with_db: RootDatabase)
     			   call with `future` 0 does nothing. */
     			FUNCTION_BLOCK REPORT_FUTURE_GET
     			VAR_IN_OUT
-    				future : UDINT;
+    				future : REPORT_FUTURE_READABLE;
     			END_VAR
     			VAR_OUTPUT
     				DONE : BOOL;
@@ -4317,6 +4394,15 @@ fn std_s_built_ins() {
     NAMESPACE INTERNAL Wasi
     	NAMESPACE Cli
     		NAMESPACE Stdout
+    			/* The reading end of a stream of `u8`. */
+    			TYPE {transient} BYTES_STREAM_READABLE : UDINT; END_TYPE
+
+    			/* The writing end of a stream of `u8`. */
+    			TYPE {transient} BYTES_STREAM_WRITABLE : UDINT; END_TYPE
+
+    			/* The reading end of a future of `result<_, error-code>`. */
+    			TYPE {transient} RESULT_FUTURE_READABLE : UDINT; END_TYPE
+
     			/* Write the given stream to stdout.
 
     			   If the stream's writable end is dropped this function will either return
@@ -4326,9 +4412,9 @@ fn std_s_built_ins() {
     			   Otherwise if there is an error the readable end of the stream will be
     			   dropped and this function will return an error-code. */
     			{extern 'wasi:cli/stdout@0.3.0' 'write-via-stream'}
-    			FUNCTION WRITE_VIA_STREAM : UDINT
+    			FUNCTION WRITE_VIA_STREAM : RESULT_FUTURE_READABLE
     			VAR_INPUT
-    				data : UDINT;
+    				data : BYTES_STREAM_READABLE;
     			END_VAR
     			END_FUNCTION
 
@@ -4336,8 +4422,8 @@ fn std_s_built_ins() {
     			{extern 'wasi:cli/stdout@0.3.0' '[stream-new-0]write-via-stream'}
     			FUNCTION BYTES_STREAM_NEW
     			VAR_OUTPUT
-    				readable : UDINT;
-    				writable : UDINT;
+    				readable : BYTES_STREAM_READABLE;
+    				writable : BYTES_STREAM_WRITABLE;
     			END_VAR
     			END_FUNCTION
 
@@ -4346,7 +4432,7 @@ fn std_s_built_ins() {
     			{extern async 'wasi:cli/stdout@0.3.0' '[stream-write-0]write-via-stream'}
     			FUNCTION_BLOCK BYTES_STREAM_WRITE
     			VAR_INPUT
-    				stream : UDINT;
+    				stream : BYTES_STREAM_WRITABLE;
     				data : STRING[4096];
     			END_VAR
     			VAR_OUTPUT
@@ -4363,7 +4449,7 @@ fn std_s_built_ins() {
     			{extern async 'wasi:cli/stdout@0.3.0' '[stream-write-0]write-via-stream'}
     			FUNCTION_BLOCK BYTES_STREAM_WRITE_ARRAY
     			VAR_INPUT
-    				stream : UDINT;
+    				stream : BYTES_STREAM_WRITABLE;
     				data : REF_TO BYTE;
     				count : UDINT;
     			END_VAR
@@ -4378,7 +4464,7 @@ fn std_s_built_ins() {
     			{extern 'wasi:cli/stdout@0.3.0' '[stream-drop-readable-0]write-via-stream'}
     			FUNCTION BYTES_STREAM_DROP_READABLE
     			VAR_INPUT
-    				stream : UDINT;
+    				stream : BYTES_STREAM_READABLE;
     			END_VAR
     			END_FUNCTION
 
@@ -4386,7 +4472,7 @@ fn std_s_built_ins() {
     			{extern 'wasi:cli/stdout@0.3.0' '[stream-drop-writable-0]write-via-stream'}
     			FUNCTION BYTES_STREAM_DROP_WRITABLE
     			VAR_INPUT
-    				stream : UDINT;
+    				stream : BYTES_STREAM_WRITABLE;
     			END_VAR
     			END_FUNCTION
 
@@ -4425,7 +4511,7 @@ fn std_s_built_ins() {
     			VAR_OUTPUT
     				/* The stream's reading end, to hand to the function that reads it. A new
     				   instance of the component makes a new one, to hand over again. */
-    				{transient} readable : UDINT;
+    				readable : BYTES_STREAM_READABLE;
     				/* TRUE while the reader has not taken all of `IN`. */
     				BUSY : BOOL;
     				/* TRUE in the call where the reader has taken all of `IN`, at once for an
@@ -4438,7 +4524,7 @@ fn std_s_built_ins() {
     				ERROR : BOOL;
     			END_VAR
     			VAR
-    				{transient} writable : UDINT;
+    				writable : BYTES_STREAM_WRITABLE;
     				requested : BOOL;
     				closing : BOOL;
     				shut : BOOL;
@@ -4566,7 +4652,7 @@ fn std_s_built_ins() {
     			VAR_OUTPUT
     				/* The stream's reading end, to hand to the function that reads it. A new
     				   instance of the component makes a new one, to hand over again. */
-    				{transient} readable : UDINT;
+    				readable : BYTES_STREAM_READABLE;
     				/* TRUE while the reader has not taken all `COUNT` bytes. */
     				BUSY : BOOL;
     				/* TRUE in the call where the reader has taken all `COUNT` bytes, at once
@@ -4579,7 +4665,7 @@ fn std_s_built_ins() {
     				ERROR : BOOL;
     			END_VAR
     			VAR
-    				{transient} writable : UDINT;
+    				writable : BYTES_STREAM_WRITABLE;
     				requested : BOOL;
     				closing : BOOL;
     				shut : BOOL;
@@ -4672,7 +4758,7 @@ fn std_s_built_ins() {
     			{extern async 'wasi:cli/stdout@0.3.0' '[future-read-1]write-via-stream'}
     			FUNCTION_BLOCK RESULT_FUTURE_READ
     			VAR_INPUT
-    				future : UDINT;
+    				future : RESULT_FUTURE_READABLE;
     			END_VAR
     			VAR_OUTPUT
     				DONE : BOOL;
@@ -4685,7 +4771,7 @@ fn std_s_built_ins() {
     			{extern 'wasi:cli/stdout@0.3.0' '[future-drop-readable-1]write-via-stream'}
     			FUNCTION RESULT_FUTURE_DROP_READABLE
     			VAR_INPUT
-    				future : UDINT;
+    				future : RESULT_FUTURE_READABLE;
     			END_VAR
     			END_FUNCTION
 
@@ -4694,7 +4780,7 @@ fn std_s_built_ins() {
     			   call with `future` 0 does nothing. */
     			FUNCTION_BLOCK RESULT_FUTURE_GET
     			VAR_IN_OUT
-    				future : UDINT;
+    				future : RESULT_FUTURE_READABLE;
     			END_VAR
     			VAR_OUTPUT
     				DONE : BOOL;
@@ -4752,7 +4838,7 @@ fn std_s_built_ins() {
     				requested : BOOL;
     				closed : BOOL;
     				stream : BYTES_STREAM_WRITER;
-    				{transient} future : UDINT;
+    				future : RESULT_FUTURE_READABLE;
     				{transient} answer : RESULT_FUTURE_GET;
     			END_VAR
     				// A new instance of the component cut the request under way: the
@@ -4829,7 +4915,7 @@ fn std_s_built_ins() {
     				requested : BOOL;
     				closed : BOOL;
     				stream : BYTES_STREAM_ARRAY_WRITER;
-    				{transient} future : UDINT;
+    				future : RESULT_FUTURE_READABLE;
     				{transient} answer : RESULT_FUTURE_GET;
     			END_VAR
     				// A new instance of the component cut the request under way: the

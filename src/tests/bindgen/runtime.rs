@@ -233,7 +233,11 @@ const ECHO: &str = r#"
     VAR
         step : INT;
         closing : BOOL;
-        input, input_end, readable, writable, output_end : UDINT;
+        input : Wasi.Cli.Stdin.BYTES_STREAM_READABLE;
+        input_end : Wasi.Cli.Stdin.RESULT_FUTURE_READABLE;
+        readable : Wasi.Cli.Stdout.BYTES_STREAM_READABLE;
+        writable : Wasi.Cli.Stdout.BYTES_STREAM_WRITABLE;
+        output_end : Wasi.Cli.Stdout.RESULT_FUTURE_READABLE;
         chunk : Wasi.Cli.Stdin.BYTES_STREAM_READ;
         write : Wasi.Cli.Stdout.BYTES_STREAM_WRITE;
         written : Wasi.Cli.Stdout.RESULT_FUTURE_READ;
@@ -515,7 +519,10 @@ fn the_errors_of_wasi_s_sockets_are_read_out_of_words(mut with_db: RootDatabase)
         VAR
             step : INT;
             failed : BOOL;
-            socket, readable, writable, sent : UDINT;
+            socket : Wasi.Sockets.Types.TCP_SOCKET;
+            readable : Wasi.Sockets.Types.BYTES_STREAM_READABLE;
+            writable : Wasi.Sockets.Types.BYTES_STREAM_WRITABLE;
+            sent : Wasi.Sockets.Types.RESULT_FUTURE_READABLE;
             error : Wasi.Sockets.Types.ERROR_CODE;
             address : Wasi.Sockets.Types.IP_SOCKET_ADDRESS;
             limit : USINT;
@@ -600,7 +607,7 @@ fn a_writer_reports_the_error_of_the_future_it_reads(mut with_db: RootDatabase) 
         VAR
             step : INT;
             failed : BOOL;
-            socket : UDINT;
+            socket : Wasi.Sockets.Types.TCP_SOCKET;
             error : Wasi.Sockets.Types.ERROR_CODE;
             send : Wasi.Sockets.Types.TCP_SOCKET_SEND_WRITER;
         END_VAR
@@ -651,7 +658,9 @@ fn an_address_passed_to_wasi_s_sockets_comes_back(mut with_db: RootDatabase) {
         VAR
             step : INT;
             failed : BOOL;
-            datagrams, listener, accepted, client : UDINT;
+            datagrams : Wasi.Sockets.Types.UDP_SOCKET;
+            listener, client : Wasi.Sockets.Types.TCP_SOCKET;
+            accepted : Wasi.Sockets.Types.TCP_SOCKET_STREAM_READABLE;
             error : Wasi.Sockets.Types.ERROR_CODE;
             loopback, address : Wasi.Sockets.Types.IP_SOCKET_ADDRESS;
             listening : UINT;
@@ -768,10 +777,13 @@ fn a_listener_hands_over_the_sockets_it_accepts(mut with_db: RootDatabase) {
         VAR
             step : INT;
             failed : BOOL;
-            // Each socket of its resource's type, a stream's end a UDINT.
+            // Each socket of its resource's type, each end of a stream or
+            // a future of its own.
             listener, client, accepted : Wasi.Sockets.Types.TCP_SOCKET;
-            connections : UDINT;
-            outgoing, sending, sent, incoming, ending : UDINT;
+            connections : Wasi.Sockets.Types.TCP_SOCKET_STREAM_READABLE;
+            outgoing, incoming : Wasi.Sockets.Types.BYTES_STREAM_READABLE;
+            sending : Wasi.Sockets.Types.BYTES_STREAM_WRITABLE;
+            sent, ending : Wasi.Sockets.Types.RESULT_FUTURE_READABLE;
             loopback, address : Wasi.Sockets.Types.IP_SOCKET_ADDRESS;
             listening, peer : UINT;
             connect : Wasi.Sockets.Types.TCP_SOCKET_CONNECT;
@@ -929,7 +941,7 @@ fn a_datagram_goes_from_the_first_bytes_of_an_array(mut with_db: RootDatabase) {
         VAR
             step : INT;
             failed : BOOL;
-            socket : UDINT;
+            socket : Wasi.Sockets.Types.UDP_SOCKET;
             loopback, target : Wasi.Sockets.Types.IP_SOCKET_ADDRESS;
             frame : ARRAY[0..7] OF BYTE := [16#12, 16#34, 16#00, 16#00, 16#00, 16#06, 16#FF, 16#FF];
             send : Wasi.Sockets.Types.UDP_SOCKET_SEND;

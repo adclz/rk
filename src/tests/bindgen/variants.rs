@@ -247,7 +247,7 @@ fn a_result_with_a_value_and_an_error_is_read_out_of_words(mut with_db: RootData
     							error.other_is_some := w1.%X0;
     					END_CASE;
     				ELSE
-    					value := DWORD_TO_UDINT(w0.%D1);
+    					value.%D0 := w0.%D1;
     				END_IF;
     			END_FUNCTION
     		END_NAMESPACE
