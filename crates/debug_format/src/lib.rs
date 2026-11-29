@@ -897,6 +897,89 @@ impl RetainMap {
 }
 
 // ---------------------------------------------------------------------------
+// Move map — what a new instance takes over, and when
+// ---------------------------------------------------------------------------
+
+/// Custom wasm section carrying the [`MoveMap`], in every build.
+/// Load-bearing: without it a host cannot hand a running program over to a
+/// new instance of its component.
+pub const MOVE_MAP_SECTION: &str = "move-map";
+
+/// On-wire format version for [`MoveMap`].
+pub const MOVE_MAP_VERSION: u16 = 1;
+
+/// What a new instance of the component takes over from the one it
+/// replaces, which a host moves a running program with: after the new
+/// instance's `init`, each range of [`Self::kept`] is written into it from
+/// the old one's memory, at the same address. What no range covers keeps
+/// the value `init` gave it: what is `{transient}` (a handle, which names
+/// something in the instance the host gave it to), what the compiler keeps
+/// of a call, and the constants. A move is made at a scan where every word
+/// of [`Self::in_flight`] is 0.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MoveMap {
+    pub version: u16,
+    /// Sorted by address; no two overlap or touch. Each lies among the
+    /// variables, and none holds a byte of a constant, which `write-memory`
+    /// refuses.
+    pub kept: Vec<KeptRange>,
+    /// The calls of the host's functions and the copies on streams and
+    /// futures that a move would cut, sorted by address: a call kept in a
+    /// `{transient}` variable is the instance's own, and is not listed.
+    pub in_flight: Vec<InFlight>,
+}
+
+/// One range a new instance takes over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptRange {
+    /// Absolute address in linear memory.
+    pub addr: u32,
+    /// Size in bytes.
+    pub size: u32,
+}
+
+/// A word that is not 0 while a call or a copy it keeps is under way.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InFlight {
+    /// The dotted path of the instance that makes the call:
+    /// `Main.log.output.stream.write`.
+    pub path: String,
+    /// Absolute address in linear memory.
+    pub addr: u32,
+    /// Size in bytes.
+    pub size: u32,
+}
+
+impl MoveMap {
+    /// Build from the ranges and the words, sorted by address.
+    pub fn new(mut kept: Vec<KeptRange>, mut in_flight: Vec<InFlight>) -> Self {
+        kept.sort_unstable_by_key(|range| range.addr);
+        in_flight.sort_unstable_by_key(|word| word.addr);
+        MoveMap {
+            version: MOVE_MAP_VERSION,
+            kept,
+            in_flight,
+        }
+    }
+
+    /// Serialize to MessagePack bytes.
+    pub fn to_msgpack(&self) -> Vec<u8> {
+        rmp_serde::to_vec(self).expect("MoveMap serialization should not fail")
+    }
+
+    /// Deserialize from MessagePack bytes.
+    pub fn from_msgpack(bytes: &[u8]) -> Result<Self, rmp_serde::decode::Error> {
+        crate::tolerant::from_slice(bytes)
+    }
+}
+
+impl Default for MoveMap {
+    fn default() -> Self {
+        MoveMap::new(Vec::new(), Vec::new())
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Located map — which address is which cell
 // ---------------------------------------------------------------------------
 
