@@ -607,6 +607,35 @@ END_STRUCT
     ");
 }
 
+/// `{transient}` stays on the line of the names it marks, or of the TYPE's,
+/// one space before them.
+#[rstest]
+pub fn transient_pragma(mut with_db: RootDatabase) {
+    let source = r#"
+TYPE {transient}SOCKET :UDINT; END_TYPE
+FUNCTION_BLOCK Writer
+VAR
+{transient}    writable, readable : UDINT;
+rest : STRING;
+END_VAR
+END_FUNCTION_BLOCK
+"#;
+
+    let document = add_source(&mut with_db, source).document(&with_db);
+
+    assert_snapshot!(fmt(document), @r"
+    TYPE
+    	{transient} SOCKET: UDINT;
+    END_TYPE
+    FUNCTION_BLOCK Writer
+    	VAR
+    		{transient} writable, readable: UDINT;
+    		rest: STRING;
+    	END_VAR
+    END_FUNCTION_BLOCK
+    ");
+}
+
 #[rstest]
 pub fn struct_init(mut with_db: RootDatabase) {
     let source = r#"
