@@ -3341,6 +3341,16 @@
           }
         ]
       },
+      "transient": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "transient_pragma",
+            "named": true
+          }
+        ]
+      },
       "type": {
         "multiple": false,
         "required": true,

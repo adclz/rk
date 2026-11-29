@@ -103,3 +103,29 @@ END_CONFIGURATION
               (int_type_name
                 (unsign_int_type_name
                   (udint_name))))))))))
+
+================================================================================
+Transient pragma before an external's name
+================================================================================
+
+PROGRAM P
+VAR_EXTERNAL
+  {transient} listener : UDINT;
+END_VAR
+END_PROGRAM
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (prog_decl
+    name: (identifier)
+    declarations: (external_var_decls
+      (external_decl
+        transient: (transient_pragma)
+        name: (identifier)
+        type: (var_decl
+          spec: (simple_type_spec
+            (numeric_type_name
+              (int_type_name
+                (unsign_int_type_name
+                  (udint_name))))))))))

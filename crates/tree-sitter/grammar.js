@@ -1510,8 +1510,14 @@ module.exports = grammar({
         ),
       ),
 
+    // `{transient}` is refused there (E1518): the global it names is the
+    // variable to mark. It parses, so that the error says so.
     external_decl: ($) =>
-      seq(field("name", $.identifier), field("type", $._external_var_kind)),
+      seq(
+        field("transient", optional($.transient_pragma)),
+        field("name", $.identifier),
+        field("type", $._external_var_kind),
+      ),
 
     _external_var_kind: ($) => choice($.var_decl, $.array_conformand),
 
