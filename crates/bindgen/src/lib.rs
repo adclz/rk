@@ -569,6 +569,25 @@ impl Carrier {
     }
 }
 
+/// The handles an interface moves through words, by the TYPE of each: read
+/// out of a word, or packed into one, which a PRIVATE helper of the
+/// interface does ([`lift::handle_helpers`]).
+#[derive(Default)]
+struct HandleBits {
+    read: Vec<String>,
+    packed: Vec<String>,
+}
+
+impl HandleBits {
+    fn add(list: &mut Vec<String>, types: &[String]) {
+        for st in types {
+            if !list.contains(st) {
+                list.push(st.clone());
+            }
+        }
+    }
+}
+
 /// An interface's output under way, which its own built-ins join: the text,
 /// what it leaves out, the names its namespace holds, its sets by type,
 /// whether its code converts what it reads, and the interface, for the
@@ -582,6 +601,8 @@ struct Here<'a> {
     managers: &'a mut HashMap<(Carrier, String), Managers>,
     /// Set when a built-in's value is read out of words.
     converts: &'a mut bool,
+    /// The handles the interface's code moves through words.
+    bits: &'a mut HandleBits,
     owner: Option<TypeOwner>,
 }
 
@@ -1052,6 +1073,7 @@ impl Generator<'_> {
         let mut plain: Vec<(&Function, Declared)> = Vec::new();
         // Whether a result is read out of words, with `Std.Convert`.
         let mut converts = false;
+        let mut bits = HandleBits::default();
         for function in interface.functions.values() {
             let written = match met.remove(function.name.as_str()) {
                 Some(reason) => Err(reason),
@@ -1062,6 +1084,7 @@ impl Generator<'_> {
                     pous.get(function.name.as_str()),
                     here,
                     &mut taken,
+                    &mut bits,
                 ),
             };
             match written {
@@ -1081,6 +1104,7 @@ impl Generator<'_> {
                 sets: &mut own_sets,
                 managers: &mut managers,
                 converts: &mut converts,
+                bits: &mut bits,
                 owner: here,
             };
             self.built_ins(&module, function, &mut here_out);
@@ -1097,6 +1121,56 @@ impl Generator<'_> {
             for form in [Form::Text, Form::Array] {
                 function_writer(&blocks, &mut out, &mut taken, function, declared, form);
                 function_reader(&blocks, &mut out, &mut taken, function, declared, form);
+            }
+        }
+        // What moves a handle out of a word or into one, PRIVATE to the
+        // interface: a TYPE marked `{transient}` converts to no other type
+        // and has no parts, and a `{wasm}` body is the one way its bits
+        // cross.
+        for (list, reads) in [(&bits.read, true), (&bits.packed, false)] {
+            for st in list {
+                let (from, to) = lift::handle_helpers(st);
+                let name = if reads { from } else { to };
+                let what = format!("the helper of `{st}`");
+                if let Err(other) = claim(&mut taken, &name, &what) {
+                    return Err(format!(
+                        "{other} and {what} would both be `{name}` in `{module}`"
+                    ));
+                }
+                let (input, value) = match reads {
+                    true => {
+                        out.prose(&format!(
+                            "The `{st}` whose 4 bytes `bits` are, as a word holds a handle."
+                        ));
+                        ("bits", st.as_str())
+                    }
+                    false => {
+                        out.prose(&format!(
+                            "The 4 bytes of `handle`, a `{st}`, as a word holds a handle."
+                        ));
+                        ("handle", "DWORD")
+                    }
+                };
+                out.line(&format!("FUNCTION PRIVATE {name} : {value}"));
+                out.vars(
+                    "VAR_INPUT",
+                    &[Var {
+                        name: input.to_string(),
+                        ty: if reads {
+                            "DWORD".to_string()
+                        } else {
+                            st.clone()
+                        },
+                        flat: 1,
+                        start: None,
+                        transient: false,
+                    }],
+                );
+                out.depth += 1;
+                out.line(&format!("{{wasm 'nop' (params {input}) (result {name})}}"));
+                out.depth -= 1;
+                out.line("END_FUNCTION");
+                out.line("");
             }
         }
 
@@ -1145,7 +1219,9 @@ impl Generator<'_> {
     /// property), and whether its code converts a value, with
     /// `Std.Convert`. Its import may be apart from it: `<NAME>_RAW`, whose
     /// parameters `<NAME>` packs or passes field by field and whose result
-    /// it reads, which `taken` then holds too. `Err` says why it cannot be.
+    /// it reads, which `taken` then holds too, and the handles it moves
+    /// through words, which `bits` then holds. `Err` says why it cannot be.
+    #[allow(clippy::too_many_arguments)]
     fn function(
         &self,
         out: &mut Out,
@@ -1154,6 +1230,7 @@ impl Generator<'_> {
         pou: Option<&String>,
         here: Option<TypeOwner>,
         taken: &mut HashMap<String, String>,
+        bits: &mut HandleBits,
     ) -> Result<(bool, Option<Declared>), String> {
         let resolve = self.resolve;
         let Some(pou) = pou.cloned() else {
@@ -1308,6 +1385,12 @@ impl Generator<'_> {
             }
             own.iter().for_each(|name| scope.hold(name));
         };
+        // The handles packed into words and read out of them, whose helpers
+        // the interface writes.
+        HandleBits::add(&mut bits.packed, &lowered.handles);
+        if let Returned::Words(lifted) = &returned {
+            HandleBits::add(&mut bits.read, &lifted.handles);
+        }
         // What the import gives back: the words a result is read out of, a
         // call that is not async returning a record in memory from two
         // fields on, or the outputs as they are.
@@ -1627,6 +1710,7 @@ impl Generator<'_> {
                 here.out,
                 here.skipped,
                 here.converts,
+                here.bits,
                 here.taken,
                 carrier,
                 &name,
@@ -3833,6 +3917,7 @@ fn built_in_set(
     out: &mut Out,
     skipped: &mut Vec<Skipped>,
     converts: &mut bool,
+    bits: &mut HandleBits,
     taken: &HashMap<String, String>,
     carrier: Carrier,
     name: &str,
@@ -4130,6 +4215,9 @@ fn built_in_set(
                     out.line(&format!("FUNCTION_BLOCK {read}"));
                     out.vars("VAR_INPUT", &[end_of(end, false)]);
                     reader(out, &raw, &format!("{end} := {end}"), &lifted, &copied);
+                    if copied.is_empty() {
+                        HandleBits::add(&mut bits.read, &lifted.handles);
+                    }
                     out.line("END_FUNCTION_BLOCK");
                     out.line("");
                     read_outputs = Some(lifted.outputs.clone());

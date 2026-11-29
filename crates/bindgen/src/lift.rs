@@ -44,8 +44,9 @@ pub(crate) enum Kind {
     /// A bit string, taken as it is: flags.
     Bits(usize),
     /// A handle: a resource's, or a stream's or a future's end. Its type
-    /// is marked `{transient}`, which converts to and from no other type,
-    /// so its 4 bytes move as they are, through a partial access of it.
+    /// is marked `{transient}`, which converts to and from no other type
+    /// and has no parts, so its 4 bytes move through the helpers rk-bindgen
+    /// writes for it ([`handle_helpers`]).
     Handle,
 }
 
@@ -107,6 +108,15 @@ impl Kind {
     }
 }
 
+/// The PRIVATE helpers rk-bindgen writes for a handle of the TYPE `st`,
+/// whose 4 bytes a word of the canonical ABI holds: the handle from them,
+/// and them from the handle. A `{wasm}` body is the one way a TYPE marked
+/// `{transient}` converts, which the generated code alone takes.
+pub(crate) fn handle_helpers(st: &str) -> (String, String) {
+    let tag = st.replace('.', "_");
+    (format!("DWORD_TO_{tag}"), format!("{tag}_TO_DWORD"))
+}
+
 /// The unsigned integer a case is held in, as a value is read.
 pub(crate) fn tag_kind(tag: Int) -> Kind {
     Kind::Unsigned(match tag {
@@ -123,16 +133,22 @@ pub(crate) fn tag_kind(tag: Int) -> Kind {
 struct Read {
     offset: usize,
     kind: Kind,
+    /// A handle's TYPE, by its place in [`Lifted::handles`].
+    handle: Option<usize>,
 }
 
 impl Read {
     /// The statement that gives `name` the value, read out of the words
-    /// `word0`, `word1`: a handle takes the part of the word as its own
-    /// bits, any other value is converted from it.
-    fn statement(self, name: &str, word: &str) -> String {
-        match self.kind {
-            Kind::Handle => format!("{name}.%D0 := {};", self.expression(word)),
-            _ => format!("{name} := {};", self.expression(word)),
+    /// `word0`, `word1`: converted from the part of the word it is, a
+    /// handle by the helper of its TYPE, `handles` naming each.
+    fn statement(self, name: &str, word: &str, handles: &[String]) -> String {
+        match self.handle {
+            Some(at) => format!(
+                "{name} := {}({});",
+                handle_helpers(&handles[at]).0,
+                self.expression(word)
+            ),
+            None => format!("{name} := {};", self.expression(word)),
         }
     }
 
@@ -297,6 +313,9 @@ pub struct Lifted {
     pub places: Vec<Place>,
     /// Whether a value of a STRUCT comes back.
     pub structured: bool,
+    /// The TYPE of each handle read out of the words, which a helper of
+    /// its own reads ([`handle_helpers`]).
+    pub handles: Vec<String>,
 }
 
 /// `ty`, a function's result, taken apart, its outputs named in `scope`;
@@ -331,6 +350,7 @@ pub fn lift(
         whole: whole.map(str::to_string),
         returns: None,
         structured: false,
+        handles: Vec::new(),
     };
     let steps = walk.value(ty, 0, "", false, &At::Top)?;
     // The host writes the blocks it is given, in order, into the STRING or
@@ -347,6 +367,7 @@ pub fn lift(
         steps,
         places: walk.places,
         structured: walk.structured,
+        handles: walk.handles,
     })
 }
 
@@ -396,6 +417,7 @@ pub fn unreadable(
         whole: None,
         returns: None,
         structured: false,
+        handles: Vec::new(),
     }
     .value(ty, 0, "case", true, &At::Top)
     .err()
@@ -514,7 +536,9 @@ impl Lifted {
         for (name, zero) in &self.zeroes {
             out.line(&format!("{name} := {zero};"));
         }
-        write(out, &self.steps, &|(name, read)| read.statement(name, word));
+        write(out, &self.steps, &|(name, read)| {
+            read.statement(name, word, &self.handles)
+        });
     }
 }
 
@@ -668,6 +692,8 @@ struct Walk<'a> {
     returns: Option<String>,
     /// Whether a value of a STRUCT comes back.
     structured: bool,
+    /// The TYPE of each handle read, which [`Read::handle`] points into.
+    handles: Vec<String>,
 }
 
 impl Walk<'_> {
@@ -735,8 +761,24 @@ impl Walk<'_> {
         if let Some(kind) = kind(resolve, ty) {
             let st = shapes::scalar(resolve, ty, self.here)
                 .expect("a value read out of a word has a scalar type");
+            let handle = (kind == Kind::Handle).then(|| {
+                match self.handles.iter().position(|known| *known == st) {
+                    Some(at) => at,
+                    None => {
+                        self.handles.push(st.clone());
+                        self.handles.len() - 1
+                    }
+                }
+            });
             let target = self.target(prefix, st, kind, inside, at);
-            return Ok(vec![Step::Leaf((target, Read { offset, kind }))]);
+            return Ok(vec![Step::Leaf((
+                target,
+                Read {
+                    offset,
+                    kind,
+                    handle,
+                },
+            ))]);
         }
         // A string is not read: the host wrote it into the STRING the call
         // passed, which is empty when none came, cut to fit for a text.
@@ -812,6 +854,7 @@ impl Walk<'_> {
             let read = Read {
                 offset,
                 kind: Kind::Bool,
+                handle: None,
             };
             (target.clone(), Step::Leaf((target, read)))
         };
@@ -852,6 +895,7 @@ impl Walk<'_> {
                 let read = Read {
                     offset: offset + 4,
                     kind,
+                    handle: None,
                 };
                 Ok(vec![Step::Leaf((count, read))])
             }
@@ -995,7 +1039,14 @@ impl Walk<'_> {
                     }
                 }
                 Ok(vec![
-                    Step::Leaf((selector.clone(), Read { offset, kind })),
+                    Step::Leaf((
+                        selector.clone(),
+                        Read {
+                            offset,
+                            kind,
+                            handle: None,
+                        },
+                    )),
                     Step::Cases { selector, arms },
                 ])
             }
