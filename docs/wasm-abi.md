@@ -26,7 +26,7 @@ interface control {
 ```
 
 - `init` writes the starting value of every variable. A host calls it once, before anything else. It never returns its error in this version: every starting value is a constant or a `REF()`.
-- `save-retain` gives the retain area, to keep across a power cycle, and `restore-retain` gives it back after `init` on a warm start.
+- `save-retain` gives the retain area, to keep across a power cycle, and `restore-retain` gives it back after `init` on a warm start: the ranges the `retain-map` section lists, and nothing else, so what else the area holds keeps its starting value.
   After a trap, `save-retain` is refused like every call. The memory the trap left holds the retained values at the moment of the trap, the scan that trapped partly done, where `save-retain` gives them as a scan ended: a host reads them where its runtime keeps that memory (a core dump), each range of the `retain-map` section at its address, and chooses between them and its last save, or saves after every scan it cannot lose.
 - `run-task` runs the task at that place in the `rk.schedule` section: `inputs` is copied into the input area, each program instance of the task runs, and the output area comes back.
   Every list a host passes, the inputs and the retain image included, lands in the module's scratch area first, below: one longer than that area traps, and a component that trapped takes no other call. A host calls it for each task the section says is due, in the order the section lists them. The `located-map` section says where each address is in the two lists.

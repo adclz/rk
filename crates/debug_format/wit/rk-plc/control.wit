@@ -43,8 +43,11 @@ interface control {
     /// every scan.
     save-retain: func() -> list<u8>;
 
-    /// Gives the retain area back, as many bytes as it holds. A list longer
-    /// than the scratch area traps, see above.
+    /// Gives the retained values back: the bytes of each range of the
+    /// `retain-map` section, from the same place in the list, as many as it
+    /// holds. What else the area holds keeps the value `init` gave it: a
+    /// retained instance's parts that are not `RETAIN` start over. A list
+    /// longer than the scratch area traps, see above.
     restore-retain: func(retained: list<u8>);
 
     /// A run of bytes in the module's memory: a variable's address and size,

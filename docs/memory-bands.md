@@ -113,7 +113,7 @@ memory
 ```
 
 The retain band is restored at startup, before the first scan.
-A retained program can hold fields that are not `RETAIN`: the `retain-map` section lists the exact ranges that persist, and a host restores those.
+A retained program can hold fields that are not `RETAIN`: the `retain-map` section lists the exact ranges that persist, and `restore-retain` writes back those alone, so every other field starts from its starting value.
 Each range gives its offset in the band, its place in the list `save-retain` returns, and the section gives the band's size.
 Its layout hash changes when a range moves, so a host gives saved bytes back only to a build with the same hash.
 
