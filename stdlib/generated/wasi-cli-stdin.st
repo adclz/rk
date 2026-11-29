@@ -139,7 +139,9 @@ NAMESPACE INTERNAL Wasi
 				OUT : STRING[4096];
 				/* TRUE once a new instance of the component cut the read under way, or the
 				   `result<_, error-code>` from `read-via-stream` is an error, whose
-				   `error-code` is in `ERRORID`. */
+				   `error-code` is in `ERRORID`. A cut read leaves it TRUE until a request
+				   opens the stream again, and an error of the `result<_, error-code>`
+				   keeps it TRUE in the same instance of the component. */
 				ERROR : BOOL;
 				/* The `error-code` of the `result<_, error-code>` from `read-via-stream`,
 				   when it is an error, which turns `ERROR` TRUE. */
@@ -251,7 +253,9 @@ NAMESPACE INTERNAL Wasi
 				COUNT : UDINT;
 				/* TRUE once a new instance of the component cut the read under way, or the
 				   `result<_, error-code>` from `read-via-stream` is an error, whose
-				   `error-code` is in `ERRORID`. */
+				   `error-code` is in `ERRORID`. A cut read leaves it TRUE until a request
+				   opens the stream again, and an error of the `result<_, error-code>`
+				   keeps it TRUE in the same instance of the component. */
 				ERROR : BOOL;
 				/* The `error-code` of the `result<_, error-code>` from `read-via-stream`,
 				   when it is an error, which turns `ERROR` TRUE. */
@@ -344,5 +348,7 @@ NAMESPACE INTERNAL Wasi
 	END_NAMESPACE
 END_NAMESPACE
 /* Not generated:
-   - `BYTES_STREAM_CANCEL_READ`: a cancel blocks the scan.
-   - `RESULT_FUTURE_CANCEL_READ`: a cancel blocks the scan. */
+   - `BYTES_STREAM_CANCEL_READ`: rk has no asynchronous cancel yet, and a
+     synchronous one traps on an end a copy waits on.
+   - `RESULT_FUTURE_CANCEL_READ`: rk has no asynchronous cancel yet, and a
+     synchronous one traps on an end a copy waits on. */

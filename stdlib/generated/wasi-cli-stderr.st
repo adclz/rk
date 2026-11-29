@@ -126,9 +126,10 @@ NAMESPACE INTERNAL Wasi
 				   empty text. */
 				DONE : BOOL;
 				/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
-				   or a new instance of the component cut the write under way. The stream
-				   does not open again after `CLOSE`, nor in the same instance of the
-				   component once the reader went. */
+				   or a new instance of the component cut the write under way, and until
+				   the next request. The stream does not open again after `CLOSE`, nor in
+				   the same instance of the component once the reader went, and a request
+				   then turns it TRUE again. */
 				ERROR : BOOL;
 			END_VAR
 			VAR
@@ -267,9 +268,10 @@ NAMESPACE INTERNAL Wasi
 				   for none. */
 				DONE : BOOL;
 				/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
-				   or a new instance of the component cut the write under way. The stream
-				   does not open again after `CLOSE`, nor in the same instance of the
-				   component once the reader went. */
+				   or a new instance of the component cut the write under way, and until
+				   the next request. The stream does not open again after `CLOSE`, nor in
+				   the same instance of the component once the reader went, and a request
+				   then turns it TRUE again. */
 				ERROR : BOOL;
 			END_VAR
 			VAR
@@ -432,7 +434,10 @@ NAMESPACE INTERNAL Wasi
 				/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
 				   a new instance of the component cut the request under way, or the
 				   `result<_, error-code>` from `write-via-stream` is an error, whose
-				   `error-code` is in `ERRORID`. */
+				   `error-code` is in `ERRORID`. It stays TRUE until the next request,
+				   which turns it TRUE again after `CLOSE`, and in the same instance of the
+				   component once the reader went or the `result<_, error-code>` was an
+				   error. */
 				ERROR : BOOL;
 				/* The `error-code` of the `result<_, error-code>` from `write-via-stream`,
 				   when it is an error, which turns `ERROR` TRUE. */
@@ -449,6 +454,7 @@ NAMESPACE INTERNAL Wasi
 				future : RESULT_FUTURE_READABLE;
 				{transient} answer : RESULT_FUTURE_GET;
 			END_VAR
+				DONE := FALSE;
 				// A new instance of the component cut the request under way: the
 				// stream went with the old one, and the request ends with ERROR.
 				IF BUSY AND NOT open THEN
@@ -509,7 +515,10 @@ NAMESPACE INTERNAL Wasi
 				/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
 				   a new instance of the component cut the request under way, or the
 				   `result<_, error-code>` from `write-via-stream` is an error, whose
-				   `error-code` is in `ERRORID`. */
+				   `error-code` is in `ERRORID`. It stays TRUE until the next request,
+				   which turns it TRUE again after `CLOSE`, and in the same instance of the
+				   component once the reader went or the `result<_, error-code>` was an
+				   error. */
 				ERROR : BOOL;
 				/* The `error-code` of the `result<_, error-code>` from `write-via-stream`,
 				   when it is an error, which turns `ERROR` TRUE. */
@@ -526,6 +535,7 @@ NAMESPACE INTERNAL Wasi
 				future : RESULT_FUTURE_READABLE;
 				{transient} answer : RESULT_FUTURE_GET;
 			END_VAR
+				DONE := FALSE;
 				// A new instance of the component cut the request under way: the
 				// stream went with the old one, and the request ends with ERROR.
 				IF BUSY AND NOT open THEN
@@ -562,5 +572,7 @@ NAMESPACE INTERNAL Wasi
 	END_NAMESPACE
 END_NAMESPACE
 /* Not generated:
-   - `BYTES_STREAM_CANCEL_WRITE`: a cancel blocks the scan.
-   - `RESULT_FUTURE_CANCEL_READ`: a cancel blocks the scan. */
+   - `BYTES_STREAM_CANCEL_WRITE`: rk has no asynchronous cancel yet, and a
+     synchronous one traps on an end a copy waits on.
+   - `RESULT_FUTURE_CANCEL_READ`: rk has no asynchronous cancel yet, and a
+     synchronous one traps on an end a copy waits on. */
