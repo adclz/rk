@@ -29,6 +29,29 @@ pub fn is_transient_type<'db>(db: &'db dyn WorkspaceDataBase, ty: Type<'db>) -> 
     ty.transient_identity(db).is_some()
 }
 
+/// The TYPE marked `{transient}` a value of `ty` is a handle of, by its
+/// path from the root and its name as declared: `Wasi.Sockets.Types.TCP_SOCKET`,
+/// `SOCKET` at the workspace's top level. Another name of it, or an array
+/// of it, gives the TYPE's own; a type that is no handle gives `None`.
+/// What rk.forget's variables and the move map's cells are keyed by: one
+/// name for one TYPE.
+pub fn handle_type_name<'db>(db: &'db dyn WorkspaceDataBase, ty: Type<'db>) -> Option<String> {
+    use crate::HirNodeInfo;
+    let data_type = ty.transient_identity(db)?;
+    let namespace =
+        crate::hir_ty::resolver::name::enclosing_namespace_path(db, data_type.get_scope_id(db));
+    let name = data_type.name_with_case(db).text(db).to_string();
+    Some(
+        namespace
+            .iter()
+            .flat_map(|path| path.fragments(db).iter())
+            .map(|fragment| fragment.text(db).to_string())
+            .chain(std::iter::once(name))
+            .collect::<Vec<_>>()
+            .join("."),
+    )
+}
+
 /// Whether `var` is transient: marked `{transient}` itself, or of a type
 /// that is.
 pub fn is_transient<'db>(db: &'db dyn WorkspaceDataBase, var: VariableDecl<'db>) -> bool {
