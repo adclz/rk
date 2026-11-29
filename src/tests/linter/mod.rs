@@ -63,6 +63,7 @@ mod string_truncation;
 mod sub_self;
 mod task_runs_block;
 mod time_equality;
+mod transient_copy;
 mod uninitialized_output;
 mod unnecessary_else;
 mod unnecessary_parens;
