@@ -10,6 +10,8 @@ A known pragma where it has no place, such as `{export}` inside a `VAR` section,
 
 - `{must_call}` marks a `FUNCTION_BLOCK` whose every instance is to be called, at every scan. An instance never called is `L0006`, one called only inside a branch or a loop is `L0007`.
 
+- `{transient}` before the names of a declaration, `{transient} stream : UDINT;`, or before the name of a `TYPE`, marks a value that belongs to the instance of the component running the program, such as a handle the host gave it. It is never retained, in a `VAR RETAIN` section or a retained instance too: after a warm start it holds its starting value. Every variable of a `TYPE` marked transient is transient. A `FUNCTION`'s or a `METHOD`'s variable, a `VAR_TEMP` and a `VAR_IN_OUT` keep nothing between scans and cannot be marked (`E1518`).
+
 - `{warn = 'message'}` and `{info = 'message'}` attach a diagnostic to every call site of the POU.
 
 - `{allow 'rule' 'rule'}` silences lint rules: above a POU for the whole POU, as a statement for the next statement.
