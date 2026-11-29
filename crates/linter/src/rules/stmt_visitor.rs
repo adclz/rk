@@ -691,17 +691,24 @@ fn visit_statements<'db>(
                     );
                 }
             }
-            StmtKind::FuncCall(call) if ctx.missing_input_param => {
-                run_lint(missing_input_param::NAME, diagnostics, |d| {
-                    missing_input_param::check_func_call(
-                        db,
-                        body,
-                        *stmt,
-                        *call,
-                        &ctx.written_inputs,
-                        d,
-                    )
-                });
+            StmtKind::FuncCall(call) if ctx.missing_input_param || ctx.transient_copy => {
+                if ctx.missing_input_param {
+                    run_lint(missing_input_param::NAME, diagnostics, |d| {
+                        missing_input_param::check_func_call(
+                            db,
+                            body,
+                            *stmt,
+                            *call,
+                            &ctx.written_inputs,
+                            d,
+                        )
+                    });
+                }
+                if ctx.transient_copy {
+                    run_lint(transient_copy::NAME, diagnostics, |d| {
+                        transient_copy::check_call(db, body, *call, d)
+                    });
+                }
             }
             StmtKind::WasmPragma(decl)
                 if ctx.missing_return

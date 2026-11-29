@@ -6,7 +6,7 @@ use db::WorkspaceDataBase;
 use hir::{
     HasName, HirNodeInfo, Qualifier,
     hir_def::{
-        expressions::expression::{Expr, ExprKind, PrimaryExpr, VariableAccess},
+        expressions::expression::{Expr, ExprKind, FuncCall, PrimaryExpr, VariableAccess},
         pous::variable::{StorageClass, VariableDecl},
     },
     hir_ty::{
@@ -59,43 +59,44 @@ pub fn check_chain<'db>(
     }
 }
 
-/// The bindings of every block's call: `in := handle` copies the value into
-/// the instance's input, `out => kept` copies the instance's output out. A
-/// FUNCTION's or a METHOD's parameters keep nothing between scans.
-pub fn check_calls<'db>(
+/// The bindings of a block's call, a statement: `in := handle` copies the
+/// value into the instance's input, `out => kept` copies the instance's
+/// output out. A FUNCTION's or a METHOD's parameters keep nothing between
+/// scans. Called for each call where the statements are walked, so the
+/// reports come in the order the body reads.
+pub fn check_call<'db>(
     db: &'db dyn WorkspaceDataBase,
     body: ScopeInference<'db>,
+    call: FuncCall<'db>,
     diagnostics: &mut Vec<IdeDiagnostic>,
 ) {
-    // In source order: the map is not.
-    let mut calls: Vec<_> = body.resolved_calls().collect();
-    calls.sort_by_key(|(call, _)| call.path(db).get_span(db).start_byte);
-    for (_, resolved) in calls {
-        for (param, binding) in &resolved.params {
-            if param.storage_class(db) != StorageClass::InstanceMember {
-                continue;
-            }
-            match binding {
-                ParamBinding::Values(values) if param.is_input(db) && !is_transient(db, *param) => {
-                    for value in values {
-                        if let Some(source) = read_whole(db, body, value) {
-                            diagnostics.push(report(
-                                db,
-                                value,
-                                param.get_name_with_case(db).text(db),
-                                source,
-                            ));
-                        }
+    let Some(resolved) = body.resolved_call(call) else {
+        return;
+    };
+    for (param, binding) in &resolved.params {
+        if param.storage_class(db) != StorageClass::InstanceMember {
+            continue;
+        }
+        match binding {
+            ParamBinding::Values(values) if param.is_input(db) && !is_transient(db, *param) => {
+                for value in values {
+                    if let Some(source) = read_whole(db, body, value) {
+                        diagnostics.push(report(
+                            db,
+                            value,
+                            param.get_name_with_case(db).text(db),
+                            source,
+                        ));
                     }
                 }
-                ParamBinding::Output {
-                    variable,
-                    not: false,
-                } if param.qualifier(db).contains(Qualifier::TRANSIENT) => {
-                    check_place(db, body, *variable, Some(*param), diagnostics);
-                }
-                _ => {}
             }
+            ParamBinding::Output {
+                variable,
+                not: false,
+            } if param.qualifier(db).contains(Qualifier::TRANSIENT) => {
+                check_place(db, body, *variable, Some(*param), diagnostics);
+            }
+            _ => {}
         }
     }
 }

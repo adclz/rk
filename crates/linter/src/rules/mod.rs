@@ -574,11 +574,6 @@ fn lint_scope<'db>(
             aggregate_copy::check_calls(db, body, d)
         });
     }
-    if is_enabled(config, transient_copy::NAME) {
-        run_lint(transient_copy::NAME, diagnostics, |d| {
-            transient_copy::check_calls(db, body, d)
-        });
-    }
     if is_enabled(config, in_out_alias::NAME) {
         run_lint(in_out_alias::NAME, diagnostics, |d| {
             in_out_alias::check(db, body, d)
