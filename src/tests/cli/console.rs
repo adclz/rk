@@ -323,9 +323,11 @@ fn a_retained_writer_opens_its_stream_again_after_a_warm_start(mut with_db: db::
     );
 }
 
-/// A write a new instance of the component cuts ends with ERROR at the
-/// next scan, and is not written again on its own: the next request opens a
-/// new stream and writes, once.
+/// A write a warm start cuts ends with ERROR at the first scan after it,
+/// and is not written again on its own. ERROR stays TRUE, with REQ still
+/// TRUE and once it falls, until the next request, which opens a new stream
+/// and writes, once: unlike DONE, which is TRUE in one call only, a program
+/// cannot miss it.
 #[rstest]
 fn a_write_a_new_instance_cuts_ends_with_error(mut with_db: db::RootDatabase) {
     let bytes = component(&mut with_db, RETAINED_WRITER).bytes;
@@ -343,7 +345,7 @@ fn a_write_a_new_instance_cuts_ends_with_error(mut with_db: db::RootDatabase) {
     assert_eq!(
         seen,
         [OUT_ERROR, OUT_ERROR, OUT_DONE],
-        "cut, nothing sent again while REQ stays, then the next request"
+        "ERROR from the cut until the next request, nothing sent again before it"
     );
     assert_eq!(text(&written), [("out", "pump started\n".to_string())]);
 }
