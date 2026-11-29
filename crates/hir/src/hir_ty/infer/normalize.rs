@@ -150,6 +150,43 @@ impl<'db> Type<'db> {
         }
     }
 
+    /// The TYPE marked `{transient}` this type is, through its names: the
+    /// first alias so marked that a variable's type, an alias, a member or
+    /// a callable's return goes through, or an array's element's. A value
+    /// of such a TYPE converts to and from no other type: it is a handle of
+    /// the running instance, which a copy into another type would keep
+    /// where a new instance finds it stale. A bit of one is a bit.
+    pub fn transient_identity(
+        &self,
+        db: &'db dyn WorkspaceDataBase,
+    ) -> Option<crate::hir_def::pous::data_type::DataType<'db>> {
+        let mut ty = *self;
+        for _ in 0..Type::NESTING_LIMIT {
+            if let Type::DataType(dt) = ty
+                && dt.transient(db)
+            {
+                return Some(dt);
+            }
+            ty = match ty.behind_name(db) {
+                Ok(next) => next,
+                Err(Type::Array(array)) => array.of_type(db).infer(db),
+                Err(_) => return None,
+            };
+        }
+        None
+    }
+
+    /// What a call of a callable gives, as its return type is declared,
+    /// not normalized: a TYPE's name stays. Any other type as it is.
+    pub fn returned(&self, db: &'db dyn WorkspaceDataBase) -> Type<'db> {
+        match self {
+            Type::CallableType(_) | Type::ReturnValue((_, None)) => {
+                self.behind_name(db).unwrap_or(*self)
+            }
+            _ => *self,
+        }
+    }
+
     /// One name of [`Self::normalize_keep_subrange`]'s chain: `Ok` with
     /// what the name stands for, `Err` with the identity when this is no
     /// name to go through.

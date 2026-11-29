@@ -353,7 +353,8 @@ impl<'db> ToIdeDiagnostic<'db> for TypeError<'db> {
                     .call();
 
                 base_target.with_location(db, &mut diag);
-                if *suggest_cast {
+                let transient = explain_transient(db, *target, *value, &mut diag);
+                if *suggest_cast && !transient {
                     explicit_cast_suggestion(db, *target, *value, *expr, &mut diag);
                 }
                 explain_struct_in_place(db, *target, *value, &mut diag);
@@ -404,9 +405,11 @@ impl<'db> ToIdeDiagnostic<'db> for TypeError<'db> {
                     .call();
 
                 base_target.with_location(db, &mut diag);
-                if !adjustment
-                    .as_ref()
-                    .is_some_and(|adj| adj.kind == Adjust::Ref)
+                let transient = explain_transient(db, *lhs, *rhs, &mut diag);
+                if !transient
+                    && !adjustment
+                        .as_ref()
+                        .is_some_and(|adj| adj.kind == Adjust::Ref)
                 {
                     explicit_cast_suggestion(db, *lhs, *rhs, *expr, &mut diag);
                 }
@@ -1126,6 +1129,38 @@ pub(crate) fn explain_struct_in_place<'db>(
         );
         diag.with_help("declare it once in a TYPE, and use that name in both places".to_string());
     }
+}
+
+/// A value of a TYPE marked `{transient}` that meets another type, or the
+/// other way round ([`Type::transient_identity`]): the rule, and what to
+/// write instead. A cast, which [`explicit_cast_suggestion`] would give,
+/// makes a handle no less stale where a new instance finds it.
+pub(crate) fn explain_transient<'db>(
+    db: &'db dyn WorkspaceDataBase,
+    expected: Type<'db>,
+    actual: Type<'db>,
+    diag: &mut IdeDiagnostic,
+) -> bool {
+    let (wanted, given) = (
+        expected.transient_identity(db),
+        actual.transient_identity(db),
+    );
+    if wanted == given {
+        return false;
+    }
+    diag.with_note(
+        "a TYPE marked `{transient}` converts to no other type, and no other type to it"
+            .to_string(),
+    );
+    let name = |data_type: crate::hir_def::pous::data_type::DataType<'db>| {
+        data_type.name_with_case(db).text(db).to_string()
+    };
+    diag.with_help(match (wanted, given) {
+        (Some(wanted), _) => format!("give it a value of {}, or 0 for none", name(wanted)),
+        (None, Some(given)) => format!("keep it in a variable of {}", name(given)),
+        (None, None) => unreachable!("the two TYPEs differ"),
+    });
+    true
 }
 
 pub(crate) fn explicit_cast_suggestion(

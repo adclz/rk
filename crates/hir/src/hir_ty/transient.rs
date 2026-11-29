@@ -16,20 +16,10 @@ use crate::hir_ty::infer::Infer;
 use crate::hir_ty::ty::Type;
 
 /// Whether a value of `ty` is transient whole: a TYPE marked `{transient}`,
-/// another name for one, or an array of one.
+/// another name for one, or an array of one
+/// ([`Type::transient_identity`]).
 pub fn is_transient_type<'db>(db: &'db dyn WorkspaceDataBase, ty: Type<'db>) -> bool {
-    let mut ty = ty;
-    // A cycle of names or an array of itself is reported where it is
-    // declared (E1302, E1301), and ends the walk at the limit.
-    for _ in 0..Type::NESTING_LIMIT {
-        ty = match ty {
-            Type::DataType(data_type) if data_type.transient(db) => return true,
-            Type::DataType(data_type) => data_type.spec(db).infer(db),
-            Type::Array(array) => array.of_type(db).infer(db),
-            _ => return false,
-        };
-    }
-    false
+    ty.transient_identity(db).is_some()
 }
 
 /// Whether `var` is transient: marked `{transient}` itself, or of a type

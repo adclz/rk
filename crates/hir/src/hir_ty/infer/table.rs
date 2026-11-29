@@ -119,6 +119,9 @@ impl<'db> InferenceTable<'db> {
         value: Type<'db>,
         resolver: Resolver<'db>,
     ) {
+        // An operand of a TYPE marked `{transient}` stays itself as the
+        // target, so that a literal 0 beside it takes its TYPE.
+        let written = value;
         let value = value.calculates_as(db);
         match value {
             Type::Infer(infer) => {
@@ -146,7 +149,10 @@ impl<'db> InferenceTable<'db> {
                         return;
                     }
                     self.current_mode = InferMode::Resolved {
-                        ty: value,
+                        ty: match written.transient_identity(db) {
+                            Some(_) => written,
+                            None => value,
+                        },
                         expr: Some(CallSite::from_scoped(db, &expr).into()),
                     };
                 }
@@ -197,9 +203,9 @@ impl<'db> InferenceTable<'db> {
         results: &mut BodyInferenceResult<'db>,
     ) {
         // Determine the final concrete type we substitute with
-        let (final_ty, source) = match self.current_mode {
-            InferMode::Resolved { ty, expr } => (ty.normalize(db), expr),
-            InferMode::ResolvedInfer { ty } => (ty.normalize(db), Some(InferSource::Default)),
+        let (final_ty, source, transient) = match self.current_mode {
+            InferMode::Resolved { ty, expr } => (ty.normalize(db), expr, ty.transient_identity(db)),
+            InferMode::ResolvedInfer { ty } => (ty.normalize(db), Some(InferSource::Default), None),
             _ => {
                 // no inference to resolve
                 // therefore all types are left as is
@@ -213,19 +219,24 @@ impl<'db> InferenceTable<'db> {
         );
 
         match final_ty {
-            Type::Elementary(spec) => {
-                self.resolve_with_elementary_spec(db, final_ty, source, spec, resolver, results)
-            }
+            Type::Elementary(spec) => self.resolve_with_elementary_spec(
+                db, final_ty, source, spec, transient, resolver, results,
+            ),
             _ => unreachable!("Final type should be an elementary type"),
         };
     }
 
+    /// `transient` is the TYPE marked `{transient}` the target is, whose
+    /// one literal is 0, meaning no handle: a 0 takes that TYPE, and any
+    /// other literal its base, which the coercion then refuses.
+    #[allow(clippy::too_many_arguments)]
     fn resolve_with_elementary_spec(
         &self,
         db: &'db dyn WorkspaceDataBase,
         final_ty: Type<'db>,
         source: Option<InferSource<'db>>,
         elem: ElementarySpec,
+        transient: Option<crate::hir_def::pous::data_type::DataType<'db>>,
         resolver: Resolver<'db>,
         results: &mut BodyInferenceResult<'db>,
     ) {
@@ -234,6 +245,16 @@ impl<'db> InferenceTable<'db> {
         // Infer type can be resolved to the final concrete type.
         for (expr, target_type) in &self.types {
             if let Type::Infer(infer) = target_type {
+                if let Some(data_type) = transient
+                    && matches!(infer, InferType::Integer(_))
+                    && expr.as_const_int(db) == Some(0)
+                {
+                    results
+                        .type_of_expr
+                        .insert(*expr, Type::DataType(data_type));
+                    pin_operands(db, *expr, elem, results);
+                    continue;
+                }
                 // Check the literal value against the target type directly:
                 // bare literals adapt to the target, `check_as` validates
                 // the value range.

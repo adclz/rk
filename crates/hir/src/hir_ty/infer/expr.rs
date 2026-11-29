@@ -458,7 +458,13 @@ impl<'db> InferExprCtx<'db> {
                     return Type::Never;
                 }
                 let ty = inference_result.get_type_of_begin_path_expr(db, call.path(db));
-                ty.normalize(db)
+                // What a FUNCTION returns of a TYPE marked `{transient}`
+                // keeps that TYPE, which normalizing would lose: it is a
+                // handle, which converts to no other type.
+                match ty.transient_identity(db) {
+                    Some(_) => ty.returned(db),
+                    None => ty.normalize(db),
+                }
             }
             PrimaryExpr::EnumValue { name, variant } => {
                 self.resolver.resolve_qualifier(db, *name, inference_result);
