@@ -2076,6 +2076,12 @@ fn function_writer(
                 result,
                 &shown,
             )
+            .map(|doc| {
+                format!(
+                    "{doc} It stays TRUE until the next request, which turns it TRUE again after `CLOSE`, and in the same instance of the component once the reader went or the `{}` was an error.",
+                    wit_text(resolve, result.map(|(ty, _)| ty))
+                )
+            })
             .unwrap_or_else(|| WRITER_ERROR.to_string()),
         ),
     ];
@@ -2151,6 +2157,7 @@ fn function_writer(
         }
         out.line("ENDED := TRUE;");
     };
+    out.line("DONE := FALSE;");
     out.line("// A new instance of the component cut the request under way: the");
     out.line("// stream went with the old one, and the request ends with ERROR.");
     out.line("IF BUSY AND NOT open THEN");
@@ -2652,9 +2659,16 @@ fn function_reader(
     }
     // A read a new instance of the component cut, and a result's error.
     let cut = "TRUE once a new instance of the component cut the read under way";
+    let clears = "A cut read leaves it TRUE until a request opens the stream again";
     outputs.push(documented(
         var("ERROR", "BOOL"),
-        error_doc(resolve, Some(cut), result, &shown).unwrap_or_else(|| format!("{cut}.")),
+        match error_doc(resolve, Some(cut), result, &shown) {
+            Some(doc) => format!(
+                "{doc} {clears}, and an error of the `{}` keeps it TRUE in the same instance of the component.",
+                wit_text(resolve, result.map(|(ty, _)| ty))
+            ),
+            None => format!("{cut}. {clears}."),
+        },
     ));
     // `ERRORID` beside `ERROR`, the answer's other values after `ENDED`.
     let (errorid, values_after): (Vec<_>, Vec<_>) =
@@ -2878,7 +2892,7 @@ const WRITER_CLOSE: &str = "A rising edge ends the stream, once no write is unde
 const WRITER_BUSY: &str = "TRUE while the reader has not taken all of `IN`.";
 const WRITER_DONE: &str =
     "TRUE in the call where the reader has taken all of `IN`, at once for an empty text.";
-const WRITER_ERROR: &str = "TRUE once a write finds the reader gone, a request comes after `CLOSE`, or a new instance of the component cut the write under way. The stream does not open again after `CLOSE`, nor in the same instance of the component once the reader went.";
+const WRITER_ERROR: &str = "TRUE once a write finds the reader gone, a request comes after `CLOSE`, or a new instance of the component cut the write under way, and until the next request. The stream does not open again after `CLOSE`, nor in the same instance of the component once the reader went, and a request then turns it TRUE again.";
 
 /// What `ty` is defined as, past its aliases; `None` for a primitive type.
 fn defined(resolve: &Resolve, ty: Type) -> Option<&TypeDefKind> {
@@ -4318,7 +4332,7 @@ fn built_in_set(
     if !cancels.is_empty() {
         skipped.push(Skipped {
             item: cancels.join(" and "),
-            reason: "a cancel blocks the scan".to_string(),
+            reason: "rk has no asynchronous cancel yet, and a synchronous one traps on an end a copy waits on".to_string(),
         });
     }
     (written, managers)
