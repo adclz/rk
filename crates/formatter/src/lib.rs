@@ -157,6 +157,9 @@ static SURROUND_SPACES: &str = r##"
 (export_pragma "}" @prepend_antispace)
 (once_pragma) @leaf @append_hardline
 (must_call_pragma) @leaf @append_hardline
+
+; Transient pragma: on the line of the names it marks, or of the TYPE's.
+(transient_pragma) @leaf @append_space
 "##;
 
 static NEW_LINES: &str = r##"
