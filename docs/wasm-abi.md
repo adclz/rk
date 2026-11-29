@@ -39,6 +39,15 @@ A host reads the message as text, so one that is not UTF-8, like a `STRING` cut 
 
 The WIT of the interface, with each case explained, is [crates/debug_format/wit/rk-plc/control.wit](../crates/debug_format/wit/rk-plc/control.wit).
 
+A host can move a running program to a new instance of the component with these functions alone.
+It makes the new instance and calls its `init`, which calls no host function and makes no handle.
+Then, for each range of the module's `move-map` section, it reads the bytes from the old instance with `read-memory` and writes them into the new one with `write-memory`, at the same address.
+What no range covers keeps its starting value: what is `{transient}`, such as a stream's ends, which name something in the old instance only, what the compiler keeps of a call of the host, and the constants.
+No range holds a byte of a constant, which `write-memory` refuses: one write over all the variables is refused as soon as the program declares a constant.
+
+The section also gives a word for each call of the host and each copy on a stream or a future that a move would cut, with the path of the block that makes it, and a host moves the program at a scan where every word is 0.
+A call kept in a `{transient}` variable is not listed: it belongs to the old instance, and the new one starts it over, as a writer does with its read of the answer that comes when its stream ends.
+
 Inside the component, one core module does the work:
 
 ```schema
@@ -62,6 +71,7 @@ core module                         one for the workspace
 └─ CUSTOM SECTIONS                  what a host reads
    ├─ rk.schedule                   the tasks
    ├─ retain-map                    what persists across a power cycle
+   ├─ move-map                      what a new instance takes over
    ├─ located-map                   where each address lives
    └─ debug-symbols                 names, types and places
 ```

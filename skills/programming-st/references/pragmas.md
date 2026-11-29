@@ -10,6 +10,11 @@ Not valid on other POU kinds (E1503).
 
 `{once}` marks a `FUNCTION`, `FUNCTION_BLOCK` or `METHOD` that should be called at most once per body.
 
+`{transient}` before the names of a declaration, `{transient} stream : UDINT;`, or before the name of a `TYPE`, `TYPE {transient} SOCKET : UDINT; END_TYPE`, marks a value that belongs to the running instance of the component, such as a handle the host gave it.
+It is never retained, and it holds its starting value again after a warm start, or when the host moves the program to a new instance.
+Every variable of a transient `TYPE` is transient.
+A `FUNCTION`'s or a `METHOD`'s variable, a `VAR_TEMP`, a `VAR_IN_OUT`, a `VAR_EXTERNAL` and a constant cannot be marked (E1518).
+
 `{warn = 'message'}` and `{info = 'message'}` attach a diagnostic to every call site of the POU.
 Note the `=`.
 
