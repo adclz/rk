@@ -6,9 +6,12 @@ added: end the text with `$N` for one. A rising edge of `REQ` writes `IN`,
 once. `BUSY` is TRUE while the host takes it, and `DONE` in the call where
 it has all of it, or at once for an empty text. A rising edge while `BUSY`
 is ignored, as a block with `REQ` and `BUSY` ignores one: check `BUSY`
-before asking again. `ERROR` is TRUE when the host has let go of its end:
-the output stays closed, and each later request is an error at once. Why
-the host let go is not kept.
+before asking again. `ERROR` is TRUE from the call where the host lets go
+of its end until the next start, warm or cold, which opens the output
+again: each request meanwhile is an error at once. Why the host let go is
+not kept. A write under way that a start cuts is not written again:
+`ERROR` is TRUE from the first call after the start until the next
+request. `DONE` is TRUE in one call only, while `ERROR` stays TRUE.
 
 Each block writes through a stream of bytes of its own, which it makes at
 its first request and keeps, as WASI's
