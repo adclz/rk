@@ -5,12 +5,15 @@
 //! from the one it replaces, which a host writes into it after its `init`,
 //! and the words that are not 0 while a call a move would cut is under way.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
+
 use debug_format::{DebugInfo, MoveMap, VarValue};
 use rstest::*;
 
 use crate::tests::codegen::{
-    STD_CONSOLE, TestPlc, compile_to_mir_and_wasm, compile_to_mir_and_wasm_as_built_with_libraries,
-    with_db,
+    STD_CONSOLE, STD_TIMERS, TestPlc, compile_to_mir_and_wasm,
+    compile_to_mir_and_wasm_as_built_with_libraries, with_db,
 };
 
 /// Every kind of variable a move meets, and a scan that changes each.
@@ -159,6 +162,17 @@ fn a_move_takes_over_every_variable_but_what_is_transient_and_the_constants(
     assert!(mir.move_map.in_flight.is_empty());
 }
 
+/// Each kept range of `map` read from `old` and written into `new`, a new
+/// instance after its `init`: a move, as a host makes it.
+fn moved(old: &TestPlc, new: &mut TestPlc, map: &MoveMap) {
+    for range in &map.kept {
+        let bytes = old
+            .read_bytes(range.addr, range.size as usize)
+            .expect("the old instance's bytes");
+        new.write_bytes(range.addr, &bytes).expect("a write");
+    }
+}
+
 /// A move as a host makes it: a new instance, its `init`, then each kept
 /// range written into it from the old one. The program goes on from where
 /// it was, and what is transient starts from its starting value. An edge
@@ -172,12 +186,7 @@ fn a_new_instance_goes_on_from_where_the_old_one_was(mut with_db: db::RootDataba
     old.scan().expect("a scan");
 
     let mut new = TestPlc::load(&wasm).expect("the module loads");
-    for range in &mir.move_map.kept {
-        let bytes = old
-            .read_bytes(range.addr, range.size as usize)
-            .expect("the old instance's bytes");
-        new.write_bytes(range.addr, &bytes).expect("a write");
-    }
+    moved(&old, &mut new, &mir.move_map);
     let read = |plc: &TestPlc, path: &str| plc.read_var(&info, path);
     for (path, value) in [
         ("P1.count", VarValue::I32(6)),
@@ -203,6 +212,62 @@ fn a_new_instance_goes_on_from_where_the_old_one_was(mut with_db: db::RootDataba
         Some(VarValue::I32(1)),
         "no edge after the move"
     );
+}
+
+/// A TON that times as long as the task runs, on the monotonic clock the
+/// test moves by hand.
+const TIMING: &str = r#"
+    USING Std.Timers;
+
+    PROGRAM Main
+    VAR ton : TON; END_VAR
+        ton(IN := TRUE, PT := T#3s);
+    END_PROGRAM
+
+    CONFIGURATION Cfg
+        RESOURCE Res ON CPU
+            TASK T(INTERVAL := T#10ms, PRIORITY := 1);
+            PROGRAM Run WITH T : Main;
+        END_RESOURCE
+    END_CONFIGURATION
+"#;
+
+const MONOTONIC_CLOCK: &str = "wasi:clocks/monotonic-clock@0.3.0";
+const SECOND: i64 = 1_000_000_000;
+
+/// An instance of `wasm` whose monotonic clock reads `clock`.
+fn on_clock(wasm: &[u8], clock: &Arc<AtomicI64>) -> TestPlc {
+    let now = Arc::clone(clock);
+    TestPlc::load_with_host(wasm, move |linker| {
+        linker.func_wrap(MONOTONIC_CLOCK, "now", move || now.load(Ordering::Relaxed))?;
+        Ok(())
+    })
+    .expect("the module loads")
+}
+
+/// A timer that is timing goes on in the new instance, which reads the old
+/// one's monotonic clock: what it took over is a reading of that clock. It
+/// ends 3 s after it started, as it would have without the move.
+#[rstest]
+fn a_timer_goes_on_after_a_move_on_the_same_clock(mut with_db: db::RootDatabase) {
+    let (mir, wasm) =
+        compile_to_mir_and_wasm_as_built_with_libraries(&mut with_db, STD_TIMERS, TIMING);
+    let info = DebugInfo::from_wasm(&wasm);
+    let q = |plc: &TestPlc| plc.read_var(&info, "Run.ton.Q");
+    // The host has run for an hour.
+    let clock = Arc::new(AtomicI64::new(3600 * SECOND));
+    let mut old = on_clock(&wasm, &clock);
+    old.scan().expect("a scan");
+    clock.fetch_add(2 * SECOND, Ordering::Relaxed);
+    old.scan().expect("a scan");
+
+    let mut new = on_clock(&wasm, &clock);
+    moved(&old, &mut new, &mir.move_map);
+    new.scan().expect("a scan in the new instance");
+    assert_eq!(q(&new), Some(VarValue::Bool(false)), "2 s of 3");
+    clock.fetch_add(SECOND, Ordering::Relaxed);
+    new.scan().expect("a scan in the new instance");
+    assert_eq!(q(&new), Some(VarValue::Bool(true)), "3 s of 3");
 }
 
 /// Each async import's instance, in a block, an array or a global, and the
@@ -298,16 +363,23 @@ fn the_calls_a_move_would_cut(mut with_db: db::RootDatabase) {
     }
 }
 
-/// The functions the control interface's `init` calls, and those they
-/// call, by index, and how many functions the module imports: a host runs
-/// it in a new instance of a running program, where a call of an import
-/// would happen a second time and a handle made there would shift the
-/// numbers the scans are handed.
-fn called_by_init(wasm: &[u8]) -> (Vec<u32>, u32) {
+/// What the control interface's `init` reaches: the functions it calls,
+/// and those they call, by index; how many functions the module imports;
+/// and those it reaches that call through a table or a reference, which
+/// could reach an import too. A host runs `init` in a new instance of a
+/// running program, where a call of an import would happen a second time
+/// and a handle made there would shift the numbers the scans are handed.
+struct Reached {
+    functions: Vec<u32>,
+    imported: u32,
+    indirect: Vec<u32>,
+}
+
+fn called_by_init(wasm: &[u8]) -> Reached {
     use wasmparser::{Operator, Payload};
     let mut imported = 0;
     let mut init = None;
-    let mut calls: Vec<Vec<u32>> = Vec::new();
+    let mut calls: Vec<(Vec<u32>, bool)> = Vec::new();
     for payload in wasmparser::Parser::new(0).parse_all(wasm) {
         match payload.expect("the module parses") {
             Payload::ImportSection(r) => {
@@ -334,34 +406,46 @@ fn called_by_init(wasm: &[u8]) -> (Vec<u32>, u32) {
             }
             Payload::CodeSectionEntry(body) => {
                 let mut callees = Vec::new();
+                let mut indirect = false;
                 let mut ops = body.get_operators_reader().expect("a body");
                 while !ops.eof() {
-                    if let Operator::Call { function_index }
-                    | Operator::ReturnCall { function_index } = ops.read().expect("an operator")
-                    {
-                        callees.push(function_index);
+                    match ops.read().expect("an operator") {
+                        Operator::Call { function_index }
+                        | Operator::ReturnCall { function_index } => callees.push(function_index),
+                        Operator::CallIndirect { .. }
+                        | Operator::ReturnCallIndirect { .. }
+                        | Operator::CallRef { .. }
+                        | Operator::ReturnCallRef { .. } => indirect = true,
+                        _ => {}
                     }
                 }
-                calls.push(callees);
+                calls.push((callees, indirect));
             }
             _ => {}
         }
     }
-    let mut reached = Vec::new();
+    let mut reached = Reached {
+        functions: Vec::new(),
+        imported,
+        indirect: Vec::new(),
+    };
     let mut next: Vec<u32> = init.into_iter().collect();
     while let Some(index) = next.pop() {
-        if reached.contains(&index) {
+        if reached.functions.contains(&index) {
             continue;
         }
-        reached.push(index);
-        if let Some(callees) = index
+        reached.functions.push(index);
+        if let Some((callees, indirect)) = index
             .checked_sub(imported)
             .and_then(|at| calls.get(at as usize))
         {
             next.extend(callees);
+            if *indirect {
+                reached.indirect.push(index);
+            }
         }
     }
-    (reached, imported)
+    reached
 }
 
 /// `init` calls no import, so a new instance's `init` makes no handle and
@@ -375,12 +459,17 @@ fn init_calls_no_import(mut with_db: db::RootDatabase) {
     );
     let (_, wasm) =
         compile_to_mir_and_wasm_as_built_with_libraries(&mut with_db, STD_CONSOLE, &source);
-    let (reached, imported) = called_by_init(&wasm);
-    assert!(reached.len() > 1, "`init` calls `__init`");
-    assert!(imported > 0, "the module has imports");
+    let reached = called_by_init(&wasm);
+    assert!(reached.functions.len() > 1, "`init` calls `__init`");
+    assert!(reached.imported > 0, "the module has imports");
     assert_eq!(
-        reached.iter().filter(|&&index| index < imported).count(),
+        reached
+            .functions
+            .iter()
+            .filter(|&&index| index < reached.imported)
+            .count(),
         0,
-        "imports reached from `__init`"
+        "imports reached from `init`"
     );
+    assert_eq!(reached.indirect, Vec::<u32>::new(), "indirect calls");
 }
