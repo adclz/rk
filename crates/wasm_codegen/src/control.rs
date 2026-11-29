@@ -556,18 +556,65 @@ impl WasmGen<'_> {
         f
     }
 
-    /// `restore-retain`: the bytes copied into the retain band, as much of
-    /// them as it holds.
+    /// `restore-retain`: the retained values given back, each run of the
+    /// retain map's ranges copied from its place in the list, as much of it
+    /// as the list holds. The rest of the band keeps the value `init` gave
+    /// it: what a retained instance holds that is not retained starts over
+    /// at a warm start, a call's handle in an async block's instance among
+    /// it, which went with the instance that made it.
     fn control_restore_retain(&self, area: &ControlArea, arena: u32) -> Function {
-        let mut f = Function::new([]);
+        // Params: the list's address 0 and its length 1. Locals: the place
+        // in the table 2, then the run's start 3 and end 4.
+        let (ptr, len, at, from, to) = (0, 1, 2, 3, 4);
+        let mut f = Function::new([(3, ValType::I32)]);
         start_over(&mut f, area, arena);
-        copy_in(
-            &mut f,
-            self.module.retain_base,
-            self.module.retain_size,
-            0,
-            1,
-        );
+        let table = self.module.retain_runs_at;
+        let end = 8 * self.module.retain_runs.len() as u32;
+        if end > 0 {
+            f.instruction(&Instruction::Block(BlockType::Empty));
+            f.instruction(&Instruction::Loop(BlockType::Empty));
+            f.instruction(&Instruction::LocalGet(at));
+            f.instruction(&Instruction::I32Const(end as i32));
+            f.instruction(&Instruction::I32GeU);
+            f.instruction(&Instruction::BrIf(1));
+            f.instruction(&Instruction::LocalGet(at));
+            f.instruction(&Instruction::I32Load(mem_arg(u64::from(table), 2)));
+            f.instruction(&Instruction::LocalSet(from));
+            // The run's end, or the list's when the list ends first.
+            f.instruction(&Instruction::LocalGet(at));
+            f.instruction(&Instruction::I32Load(mem_arg(u64::from(table) + 4, 2)));
+            f.instruction(&Instruction::LocalTee(to));
+            f.instruction(&Instruction::LocalGet(len));
+            f.instruction(&Instruction::LocalGet(to));
+            f.instruction(&Instruction::LocalGet(len));
+            f.instruction(&Instruction::I32LtU);
+            f.instruction(&Instruction::Select);
+            f.instruction(&Instruction::LocalTee(to));
+            f.instruction(&Instruction::LocalGet(from));
+            f.instruction(&Instruction::I32GtU);
+            f.instruction(&Instruction::If(BlockType::Empty));
+            f.instruction(&Instruction::I32Const(self.module.retain_base as i32));
+            f.instruction(&Instruction::LocalGet(from));
+            f.instruction(&Instruction::I32Add);
+            f.instruction(&Instruction::LocalGet(ptr));
+            f.instruction(&Instruction::LocalGet(from));
+            f.instruction(&Instruction::I32Add);
+            f.instruction(&Instruction::LocalGet(to));
+            f.instruction(&Instruction::LocalGet(from));
+            f.instruction(&Instruction::I32Sub);
+            f.instruction(&Instruction::MemoryCopy {
+                src_mem: 0,
+                dst_mem: 0,
+            });
+            f.instruction(&Instruction::End);
+            f.instruction(&Instruction::LocalGet(at));
+            f.instruction(&Instruction::I32Const(8));
+            f.instruction(&Instruction::I32Add);
+            f.instruction(&Instruction::LocalSet(at));
+            f.instruction(&Instruction::Br(0));
+            f.instruction(&Instruction::End);
+            f.instruction(&Instruction::End);
+        }
         f.instruction(&Instruction::End);
         f
     }
