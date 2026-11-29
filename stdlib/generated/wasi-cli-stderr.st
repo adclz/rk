@@ -2,6 +2,15 @@
 NAMESPACE INTERNAL Wasi
 	NAMESPACE Cli
 		NAMESPACE Stderr
+			/* The reading end of a stream of `u8`. */
+			TYPE {transient} BYTES_STREAM_READABLE : UDINT; END_TYPE
+
+			/* The writing end of a stream of `u8`. */
+			TYPE {transient} BYTES_STREAM_WRITABLE : UDINT; END_TYPE
+
+			/* The reading end of a future of `result<_, error-code>`. */
+			TYPE {transient} RESULT_FUTURE_READABLE : UDINT; END_TYPE
+
 			/* Write the given stream to stderr.
 
 			   If the stream's writable end is dropped this function will either return
@@ -11,9 +20,9 @@ NAMESPACE INTERNAL Wasi
 			   Otherwise if there is an error the readable end of the stream will be
 			   dropped and this function will return an error-code. */
 			{extern 'wasi:cli/stderr@0.3.0' 'write-via-stream'}
-			FUNCTION WRITE_VIA_STREAM : UDINT
+			FUNCTION WRITE_VIA_STREAM : RESULT_FUTURE_READABLE
 			VAR_INPUT
-				data : UDINT;
+				data : BYTES_STREAM_READABLE;
 			END_VAR
 			END_FUNCTION
 
@@ -21,8 +30,8 @@ NAMESPACE INTERNAL Wasi
 			{extern 'wasi:cli/stderr@0.3.0' '[stream-new-0]write-via-stream'}
 			FUNCTION BYTES_STREAM_NEW
 			VAR_OUTPUT
-				readable : UDINT;
-				writable : UDINT;
+				readable : BYTES_STREAM_READABLE;
+				writable : BYTES_STREAM_WRITABLE;
 			END_VAR
 			END_FUNCTION
 
@@ -31,7 +40,7 @@ NAMESPACE INTERNAL Wasi
 			{extern async 'wasi:cli/stderr@0.3.0' '[stream-write-0]write-via-stream'}
 			FUNCTION_BLOCK BYTES_STREAM_WRITE
 			VAR_INPUT
-				stream : UDINT;
+				stream : BYTES_STREAM_WRITABLE;
 				data : STRING[4096];
 			END_VAR
 			VAR_OUTPUT
@@ -48,7 +57,7 @@ NAMESPACE INTERNAL Wasi
 			{extern async 'wasi:cli/stderr@0.3.0' '[stream-write-0]write-via-stream'}
 			FUNCTION_BLOCK BYTES_STREAM_WRITE_ARRAY
 			VAR_INPUT
-				stream : UDINT;
+				stream : BYTES_STREAM_WRITABLE;
 				data : REF_TO BYTE;
 				count : UDINT;
 			END_VAR
@@ -63,7 +72,7 @@ NAMESPACE INTERNAL Wasi
 			{extern 'wasi:cli/stderr@0.3.0' '[stream-drop-readable-0]write-via-stream'}
 			FUNCTION BYTES_STREAM_DROP_READABLE
 			VAR_INPUT
-				stream : UDINT;
+				stream : BYTES_STREAM_READABLE;
 			END_VAR
 			END_FUNCTION
 
@@ -71,7 +80,7 @@ NAMESPACE INTERNAL Wasi
 			{extern 'wasi:cli/stderr@0.3.0' '[stream-drop-writable-0]write-via-stream'}
 			FUNCTION BYTES_STREAM_DROP_WRITABLE
 			VAR_INPUT
-				stream : UDINT;
+				stream : BYTES_STREAM_WRITABLE;
 			END_VAR
 			END_FUNCTION
 
@@ -110,7 +119,7 @@ NAMESPACE INTERNAL Wasi
 			VAR_OUTPUT
 				/* The stream's reading end, to hand to the function that reads it. A new
 				   instance of the component makes a new one, to hand over again. */
-				{transient} readable : UDINT;
+				readable : BYTES_STREAM_READABLE;
 				/* TRUE while the reader has not taken all of `IN`. */
 				BUSY : BOOL;
 				/* TRUE in the call where the reader has taken all of `IN`, at once for an
@@ -123,7 +132,7 @@ NAMESPACE INTERNAL Wasi
 				ERROR : BOOL;
 			END_VAR
 			VAR
-				{transient} writable : UDINT;
+				writable : BYTES_STREAM_WRITABLE;
 				requested : BOOL;
 				closing : BOOL;
 				shut : BOOL;
@@ -251,7 +260,7 @@ NAMESPACE INTERNAL Wasi
 			VAR_OUTPUT
 				/* The stream's reading end, to hand to the function that reads it. A new
 				   instance of the component makes a new one, to hand over again. */
-				{transient} readable : UDINT;
+				readable : BYTES_STREAM_READABLE;
 				/* TRUE while the reader has not taken all `COUNT` bytes. */
 				BUSY : BOOL;
 				/* TRUE in the call where the reader has taken all `COUNT` bytes, at once
@@ -264,7 +273,7 @@ NAMESPACE INTERNAL Wasi
 				ERROR : BOOL;
 			END_VAR
 			VAR
-				{transient} writable : UDINT;
+				writable : BYTES_STREAM_WRITABLE;
 				requested : BOOL;
 				closing : BOOL;
 				shut : BOOL;
@@ -357,7 +366,7 @@ NAMESPACE INTERNAL Wasi
 			{extern async 'wasi:cli/stderr@0.3.0' '[future-read-1]write-via-stream'}
 			FUNCTION_BLOCK RESULT_FUTURE_READ
 			VAR_INPUT
-				future : UDINT;
+				future : RESULT_FUTURE_READABLE;
 			END_VAR
 			VAR_OUTPUT
 				DONE : BOOL;
@@ -370,7 +379,7 @@ NAMESPACE INTERNAL Wasi
 			{extern 'wasi:cli/stderr@0.3.0' '[future-drop-readable-1]write-via-stream'}
 			FUNCTION RESULT_FUTURE_DROP_READABLE
 			VAR_INPUT
-				future : UDINT;
+				future : RESULT_FUTURE_READABLE;
 			END_VAR
 			END_FUNCTION
 
@@ -379,7 +388,7 @@ NAMESPACE INTERNAL Wasi
 			   call with `future` 0 does nothing. */
 			FUNCTION_BLOCK RESULT_FUTURE_GET
 			VAR_IN_OUT
-				future : UDINT;
+				future : RESULT_FUTURE_READABLE;
 			END_VAR
 			VAR_OUTPUT
 				DONE : BOOL;
@@ -437,7 +446,7 @@ NAMESPACE INTERNAL Wasi
 				requested : BOOL;
 				closed : BOOL;
 				stream : BYTES_STREAM_WRITER;
-				{transient} future : UDINT;
+				future : RESULT_FUTURE_READABLE;
 				{transient} answer : RESULT_FUTURE_GET;
 			END_VAR
 				// A new instance of the component cut the request under way: the
@@ -514,7 +523,7 @@ NAMESPACE INTERNAL Wasi
 				requested : BOOL;
 				closed : BOOL;
 				stream : BYTES_STREAM_ARRAY_WRITER;
-				{transient} future : UDINT;
+				future : RESULT_FUTURE_READABLE;
 				{transient} answer : RESULT_FUTURE_GET;
 			END_VAR
 				// A new instance of the component cut the request under way: the

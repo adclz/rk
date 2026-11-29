@@ -2,6 +2,12 @@
 NAMESPACE INTERNAL Wasi
 	NAMESPACE Cli
 		NAMESPACE Stdin
+			/* The reading end of a stream of `u8`. */
+			TYPE {transient} BYTES_STREAM_READABLE : UDINT; END_TYPE
+
+			/* The reading end of a future of `result<_, error-code>`. */
+			TYPE {transient} RESULT_FUTURE_READABLE : UDINT; END_TYPE
+
 			/* Return a stream for reading from stdin.
 
 			   This function returns a stream which provides data read from stdin,
@@ -18,8 +24,8 @@ NAMESPACE INTERNAL Wasi
 			{extern 'wasi:cli/stdin@0.3.0' 'read-via-stream'}
 			FUNCTION READ_VIA_STREAM
 			VAR_OUTPUT
-				item0 : UDINT;
-				item1 : UDINT;
+				item0 : BYTES_STREAM_READABLE;
+				item1 : RESULT_FUTURE_READABLE;
 			END_VAR
 			END_FUNCTION
 
@@ -29,7 +35,7 @@ NAMESPACE INTERNAL Wasi
 			{extern async 'wasi:cli/stdin@0.3.0' '[stream-read-0]read-via-stream'}
 			FUNCTION_BLOCK BYTES_STREAM_READ
 			VAR_INPUT
-				stream : UDINT;
+				stream : BYTES_STREAM_READABLE;
 			END_VAR
 			VAR_OUTPUT
 				DONE : BOOL;
@@ -45,7 +51,7 @@ NAMESPACE INTERNAL Wasi
 			{extern async 'wasi:cli/stdin@0.3.0' '[stream-read-0]read-via-stream'}
 			FUNCTION_BLOCK BYTES_STREAM_READ_ARRAY
 			VAR_INPUT
-				stream : UDINT;
+				stream : BYTES_STREAM_READABLE;
 			END_VAR
 			VAR_OUTPUT
 				DONE : BOOL;
@@ -59,7 +65,7 @@ NAMESPACE INTERNAL Wasi
 			{extern 'wasi:cli/stdin@0.3.0' '[stream-drop-readable-0]read-via-stream'}
 			FUNCTION BYTES_STREAM_DROP_READABLE
 			VAR_INPUT
-				stream : UDINT;
+				stream : BYTES_STREAM_READABLE;
 			END_VAR
 			END_FUNCTION
 
@@ -67,7 +73,7 @@ NAMESPACE INTERNAL Wasi
 			{extern async 'wasi:cli/stdin@0.3.0' '[future-read-1]read-via-stream'}
 			FUNCTION_BLOCK RESULT_FUTURE_READ
 			VAR_INPUT
-				future : UDINT;
+				future : RESULT_FUTURE_READABLE;
 			END_VAR
 			VAR_OUTPUT
 				DONE : BOOL;
@@ -80,7 +86,7 @@ NAMESPACE INTERNAL Wasi
 			{extern 'wasi:cli/stdin@0.3.0' '[future-drop-readable-1]read-via-stream'}
 			FUNCTION RESULT_FUTURE_DROP_READABLE
 			VAR_INPUT
-				future : UDINT;
+				future : RESULT_FUTURE_READABLE;
 			END_VAR
 			END_FUNCTION
 
@@ -89,7 +95,7 @@ NAMESPACE INTERNAL Wasi
 			   call with `future` 0 does nothing. */
 			FUNCTION_BLOCK RESULT_FUTURE_GET
 			VAR_IN_OUT
-				future : UDINT;
+				future : RESULT_FUTURE_READABLE;
 			END_VAR
 			VAR_OUTPUT
 				DONE : BOOL;
@@ -148,8 +154,8 @@ NAMESPACE INTERNAL Wasi
 				closing : BOOL;
 				shut : BOOL;
 				closed : BOOL;
-				{transient} stream : UDINT;
-				{transient} future : UDINT;
+				stream : BYTES_STREAM_READABLE;
+				future : RESULT_FUTURE_READABLE;
 				read : BYTES_STREAM_READ;
 				{transient} answer : RESULT_FUTURE_GET;
 				{transient} came : BOOL;
@@ -260,8 +266,8 @@ NAMESPACE INTERNAL Wasi
 				closing : BOOL;
 				shut : BOOL;
 				closed : BOOL;
-				{transient} stream : UDINT;
-				{transient} future : UDINT;
+				stream : BYTES_STREAM_READABLE;
+				future : RESULT_FUTURE_READABLE;
 				read : BYTES_STREAM_READ_ARRAY;
 				{transient} answer : RESULT_FUTURE_GET;
 				{transient} came : BOOL;
