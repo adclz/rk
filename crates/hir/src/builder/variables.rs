@@ -642,7 +642,7 @@ impl<'db> ParseVarSection<'db> for ast::generated::ExternalVarDecls {
                                     Qualifier::CONSTANT
                                 } else {
                                     Qualifier::empty()
-                                },
+                                } | transient_mark(&child.transient),
                                 false,
                                 result.spec,
                                 result.init,
@@ -667,7 +667,7 @@ impl<'db> ParseVarSection<'db> for ast::generated::ExternalVarDecls {
                                     Qualifier::CONSTANT
                                 } else {
                                     Qualifier::empty()
-                                },
+                                } | transient_mark(&child.transient),
                                 false,
                                 spec,
                                 None,

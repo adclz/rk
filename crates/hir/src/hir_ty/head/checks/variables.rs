@@ -964,15 +964,22 @@ impl<'db> InitInference<'db> {
                         .to_diagnostic(db, self.scope.file(db)),
                 );
             }
-            // A transient value is one an instance keeps between scans: a
-            // call's frame is gone when the call returns, and a VAR_IN_OUT
-            // is its caller's variable (E1518). A TYPE marked `{transient}`
-            // is no fault there: its values are transient wherever they are.
+            // A transient value is one a variable keeps between scans until
+            // the next start (E1518): a FUNCTION's or a METHOD's variable is
+            // gone when the call returns, a VAR_TEMP starts over at each
+            // call, a VAR_IN_OUT and a VAR_EXTERNAL name a variable declared
+            // elsewhere, the one to mark, and a constant keeps the build's
+            // value. A TYPE marked `{transient}` is no fault there: its
+            // values are transient wherever they are.
             if var.qualifier(db).contains(crate::Qualifier::TRANSIENT) {
                 use crate::check::errors::e15_pragma::TransientPlace;
                 use crate::hir_def::pous::variable::VariableKind;
                 let place = match (var.kind(db), stateless_pou) {
                     (VariableKind::InOut, _) => Some(TransientPlace::InOut),
+                    (VariableKind::External, _) => Some(TransientPlace::External),
+                    _ if var.qualifier(db).contains(crate::Qualifier::CONSTANT) => {
+                        Some(TransientPlace::Constant)
+                    }
                     (_, Some("FUNCTION")) => Some(TransientPlace::Function),
                     (_, Some(_)) => Some(TransientPlace::Method),
                     (VariableKind::Temp, None) => Some(TransientPlace::Temp),
@@ -980,7 +987,7 @@ impl<'db> InitInference<'db> {
                 };
                 if let Some(place) = place {
                     self.errors.push(
-                        PragmaError::TransientInFrame { var: *var, place }
+                        PragmaError::CannotBeTransient { var: *var, place }
                             .to_diagnostic(db, self.scope.file(db)),
                     );
                 }
