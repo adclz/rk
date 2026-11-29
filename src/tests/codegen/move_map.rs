@@ -44,6 +44,7 @@ const KINDS: &str = r#"
         writer : Writer;
         writers : ARRAY[1..2] OF Writer;
         count : DINT;
+        none : BOOL;
     END_VAR
     VAR RETAIN kept : DINT; END_VAR
     VAR CONSTANT STEP : DINT := 3; END_VAR
@@ -51,14 +52,11 @@ const KINDS: &str = r#"
         IF count > MAX * 10 THEN count := 0; END_IF;
         kept := kept + 1;
         handle := handle + 1;
-        socket := socket + 1;
-        sockets[0] := sockets[0] + 1;
-        link.socket := link.socket + 1;
+        none := socket = 0 AND sockets[0] = 0 AND link.socket = 0 AND listener = 0;
         link.sent := link.sent + 1;
         writer(go := TRUE);
         writers[1](go := FALSE);
         writers[2](go := TRUE);
-        listener := listener + 1;
         total := total + 1;
         port := port + 1;
     END_PROGRAM
@@ -175,8 +173,11 @@ fn moved(old: &TestPlc, new: &mut TestPlc, map: &MoveMap) {
 
 /// A move as a host makes it: a new instance, its `init`, then each kept
 /// range written into it from the old one. The program goes on from where
-/// it was, and what is transient starts from its starting value. An edge
-/// input still TRUE does not rise again: its memory came over with it.
+/// it was, and what is transient starts from its starting value: what the
+/// program counts, and the handles a host gave, here forced as a debugger
+/// forces them, since a value of a TYPE marked `{transient}` takes no
+/// number from the program. An edge input still TRUE does not rise again:
+/// its memory came over with it.
 #[rstest]
 fn a_new_instance_goes_on_from_where_the_old_one_was(mut with_db: db::RootDatabase) {
     let (mir, wasm) = compile_to_mir_and_wasm(&mut with_db, KINDS);
@@ -184,6 +185,10 @@ fn a_new_instance_goes_on_from_where_the_old_one_was(mut with_db: db::RootDataba
     let mut old = TestPlc::load(&wasm).expect("the module loads");
     old.scan().expect("a scan");
     old.scan().expect("a scan");
+    for path in ["P1.socket", "P1.sockets[0]", "P1.link.socket", "listener"] {
+        old.write_var(&info, path, VarValue::U32(7))
+            .expect("a handle forced");
+    }
 
     let mut new = TestPlc::load(&wasm).expect("the module loads");
     moved(&old, &mut new, &mir.move_map);
@@ -196,6 +201,7 @@ fn a_new_instance_goes_on_from_where_the_old_one_was(mut with_db: db::RootDataba
         ("total", VarValue::I32(2)),
         ("P1.handle", VarValue::U32(0)),
         ("P1.socket", VarValue::U32(0)),
+        ("P1.sockets[0]", VarValue::U32(0)),
         ("P1.link.socket", VarValue::U32(0)),
         ("P1.writer.writable", VarValue::U32(0)),
         ("listener", VarValue::U32(0)),
