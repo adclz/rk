@@ -1782,6 +1782,13 @@ impl<'a> WasmGen<'a> {
             self.stack.map(|stack| stack.sp_global),
         );
 
+        // Where `rk.forget` walks the cells of a handle's TYPE.
+        let forget_scratch = crate::emit_stmt::alloc_forget_scratch(
+            &func.body,
+            params.len() as u32,
+            &mut extra_locals,
+        );
+
         let frame_size = frame_base.map(|_| frame_bytes(func));
 
         // Emit function body
@@ -1877,6 +1884,10 @@ impl<'a> WasmGen<'a> {
             crate::emit_stmt::Catching {
                 scratch: try_scratch,
                 block_type_idx: self.test_catch_block_type_idx,
+            },
+            crate::emit_stmt::Forgetting {
+                cells: &self.module.handle_cells,
+                scratch: forget_scratch,
             },
         );
         if !lines.is_empty() {
@@ -2014,6 +2025,9 @@ impl<'a> WasmGen<'a> {
             &mut extra_locals,
             self.stack.map(|stack| stack.sp_global),
         );
+        // Where `rk.forget` walks the cells of a handle's TYPE.
+        let forget_scratch =
+            crate::emit_stmt::alloc_forget_scratch(&func.body, 0, &mut extra_locals);
         let mut wasm_func = wasm_encoder::Function::new(extra_locals);
         self.emit_entry(&mut wasm_func, func, frame_base, frame_size);
 
@@ -2065,6 +2079,10 @@ impl<'a> WasmGen<'a> {
             crate::emit_stmt::Catching {
                 scratch: try_scratch,
                 block_type_idx: self.test_catch_block_type_idx,
+            },
+            crate::emit_stmt::Forgetting {
+                cells: &self.module.handle_cells,
+                scratch: forget_scratch,
             },
         );
         if !lines.is_empty() {
