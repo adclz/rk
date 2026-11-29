@@ -41,6 +41,10 @@ pub struct Var {
     /// The value it starts with, for an input a call may leave out: what
     /// is only passed with its case.
     pub start: Option<&'static str>,
+    /// Declared `{transient}`: the value belongs to the instance of the
+    /// component that made it, a handle or what a block knows of one, which
+    /// a new instance starts over.
+    pub transient: bool,
 }
 
 /// What a function gives back.
@@ -241,6 +245,7 @@ pub fn single(
         ty: st,
         flat,
         start: None,
+        transient: false,
     })
 }
 
@@ -265,6 +270,7 @@ pub fn result(
                 ty: st,
                 flat: 1,
                 start: None,
+                transient: false,
             })
             .ok_or_else(|| what(resolve, ty))
     };
@@ -275,6 +281,7 @@ pub fn result(
                 ty: st,
                 flat: 1,
                 start: None,
+                transient: false,
             }]),
             false => Shape::Return(st),
         });
@@ -284,6 +291,7 @@ pub fn result(
         ty: "BOOL".to_string(),
         flat: 1,
         start: None,
+        transient: false,
     };
     // A value of a STRUCT comes back whole, read by the generated code
     // ([`crate::lift`]).

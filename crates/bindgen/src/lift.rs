@@ -465,6 +465,7 @@ impl Lifted {
                     ty: st,
                     flat: 1,
                     start: None,
+                    transient: false,
                 };
                 (output, target.to_string())
             })
@@ -480,6 +481,7 @@ impl Lifted {
                 ty: "LWORD".to_string(),
                 flat: 1,
                 start: None,
+                transient: false,
             })
             .collect()
     }
@@ -677,6 +679,7 @@ impl Walk<'_> {
             ty,
             flat: 1,
             start: None,
+            transient: false,
         });
         name
     }
@@ -747,6 +750,7 @@ impl Walk<'_> {
                             ty,
                             flat: 0,
                             start: None,
+                            transient: false,
                         },
                         source,
                         cut: self.in_text,
@@ -777,6 +781,7 @@ impl Walk<'_> {
                                 ty: st,
                                 flat: 1,
                                 start: None,
+                                transient: false,
                             });
                             name
                         }
@@ -817,6 +822,7 @@ impl Walk<'_> {
                             ty: format!("ARRAY[*] OF {element}"),
                             flat: 0,
                             start: None,
+                            transient: false,
                         },
                         source: None,
                         cut: false,

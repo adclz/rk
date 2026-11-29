@@ -545,9 +545,10 @@ impl Out {
     }
 
     fn declaration(&mut self, var: &Var) {
+        let mark = if var.transient { "{transient} " } else { "" };
         match var.start {
-            Some(start) => self.line(&format!("{} : {} := {start};", var.name, var.ty)),
-            None => self.line(&format!("{} : {};", var.name, var.ty)),
+            Some(start) => self.line(&format!("{mark}{} : {} := {start};", var.name, var.ty)),
+            None => self.line(&format!("{mark}{} : {};", var.name, var.ty)),
         }
     }
 }
@@ -947,10 +948,12 @@ impl Generator<'_> {
                 }
                 // A handle of the resource: its own name for a UDINT, which
                 // says what a declaration takes and passes as any UDINT does.
+                // Transient: a handle names something in the instance of the
+                // component the host gave it to, which a new one starts over.
                 TypeDefKind::Resource => {
                     let st_name = names::upper(name);
                     out.docs(&def.docs);
-                    out.line(&format!("TYPE {st_name} : UDINT; END_TYPE"));
+                    out.line(&format!("TYPE {{transient}} {st_name} : UDINT; END_TYPE"));
                     out.line("");
                     let drop = own(
                         &mut taken,
@@ -969,6 +972,7 @@ impl Generator<'_> {
                             ty: st_name,
                             flat: 1,
                             start: None,
+                            transient: false,
                         }],
                     );
                     out.line("END_FUNCTION");
@@ -1507,6 +1511,7 @@ impl Generator<'_> {
                     ty: import.clone(),
                     flat: 1,
                     start: None,
+                    transient: false,
                 });
                 out.vars("VAR", &locals);
                 out.depth += 1;
@@ -1619,6 +1624,7 @@ fn reader(out: &mut Out, raw: &str, passed: &str, lifted: &lift::Lifted, copied:
             ty: raw.to_string(),
             flat: 1,
             start: None,
+            transient: false,
         }],
     );
     out.depth += 1;
@@ -1658,6 +1664,7 @@ fn future_get(out: &mut Out, get: &str, read: &str, drop: &str, end: &str, outpu
         ty: ty.to_string(),
         flat: 1,
         start: None,
+        transient: false,
     };
     out.prose(&format!(
         "Reads the value the future holds, which comes back after `DONE`, then lets go of the future's reading end: `{end}` is 0 from then on, and a call with `{end}` 0 does nothing."
@@ -1800,12 +1807,39 @@ fn function_writer(
     let mut held = Held::new(
         match form {
             Form::Text => &[
-                "REQ", "IN", "CLOSE", "BUSY", "DONE", "ERROR", "ERRORID", "ENDED", "open",
-                "future", "stream", "answer", "call",
+                "REQ",
+                "IN",
+                "CLOSE",
+                "BUSY",
+                "DONE",
+                "ERROR",
+                "ERRORID",
+                "ENDED",
+                "open",
+                "requested",
+                "closed",
+                "future",
+                "stream",
+                "answer",
+                "call",
             ],
             Form::Array => &[
-                "REQ", "IN", "COUNT", "CLOSE", "BUSY", "DONE", "ERROR", "ERRORID", "ENDED", "open",
-                "future", "stream", "answer", "call",
+                "REQ",
+                "IN",
+                "COUNT",
+                "CLOSE",
+                "BUSY",
+                "DONE",
+                "ERROR",
+                "ERRORID",
+                "ENDED",
+                "open",
+                "requested",
+                "closed",
+                "future",
+                "stream",
+                "answer",
+                "call",
             ],
         },
         "writer",
@@ -1815,6 +1849,7 @@ fn function_writer(
         ty: ty.to_string(),
         flat: 1,
         start: None,
+        transient: false,
     };
     let inputs = passed_inputs(resolve, declared, function, Some(at), &shown, &mut held);
     // What the block keeps of the answer, where it reads each value, and
@@ -1905,7 +1940,9 @@ fn function_writer(
             var("ERROR", "BOOL"),
             error_doc(
                 resolve,
-                Some("TRUE once a write finds the reader gone, a request comes after `CLOSE`"),
+                Some(
+                    "TRUE once a write finds the reader gone, a request comes after `CLOSE`, a new instance of the component cut the request under way",
+                ),
                 result,
                 &shown,
             )
@@ -1941,13 +1978,26 @@ fn function_writer(
             .map(|(var, _, doc)| documented(var.clone(), doc.clone())),
     );
     out.documented_vars("VAR_OUTPUT", &outputs);
-    let mut locals = vec![var("open", "BOOL"), var("stream", &writer)];
+    // What the block knows of the stream and of the function's answer
+    // belongs to the instance of the component that opened them: a new one
+    // starts it over, and the block opens the stream again. What the
+    // program asked for, its requests and its `CLOSE`, stays.
+    let transient = |var: Var| Var {
+        transient: true,
+        ..var
+    };
+    let mut locals = vec![
+        transient(var("open", "BOOL")),
+        var("requested", "BOOL"),
+        var("closed", "BOOL"),
+        var("stream", &writer),
+    ];
     match &answer {
         Answer::Future(get, _) => {
-            locals.push(var("future", "UDINT"));
-            locals.push(var("answer", get));
+            locals.push(transient(var("future", "UDINT")));
+            locals.push(transient(var("answer", get)));
         }
-        Answer::Call(_) => locals.push(var("call", pou)),
+        Answer::Call(_) => locals.push(transient(var("call", pou))),
         Answer::Nothing | Answer::Unread(_) => {}
     }
     out.vars("VAR", &locals);
@@ -1966,11 +2016,26 @@ fn function_writer(
         }
         out.line("ENDED := TRUE;");
     };
+    out.line("// A new instance of the component cut the request under way: the");
+    out.line("// stream went with the old one, and the request ends with ERROR.");
+    out.line("IF BUSY AND NOT open THEN");
+    out.depth += 1;
+    out.line("BUSY := FALSE;");
+    out.line("ERROR := TRUE;");
+    out.depth -= 1;
+    out.line("END_IF;");
     match answer {
-        Answer::Call(_) => out.line("// The stream, made at the first request."),
-        _ => out.line("// The stream, made at the first request and handed to the function."),
+        Answer::Call(_) => {
+            out.line("// The stream, made at the first request, and again at the first");
+            out.line("// request a new instance of the component sees, unless CLOSE ended it.");
+        }
+        _ => {
+            out.line("// The stream, made at the first request and handed to the function,");
+            out.line("// and again at the first request a new instance of the component");
+            out.line("// sees, unless CLOSE ended it.");
+        }
     }
-    out.line("IF REQ AND NOT open THEN");
+    out.line("IF REQ AND NOT requested AND NOT open AND NOT closed THEN");
     out.depth += 1;
     // Every input passed, none requested yet: the call only makes the
     // stream.
@@ -1984,16 +2049,25 @@ fn function_writer(
         Answer::Future(..) => out.line(&format!("future := {pou}({arguments});")),
         Answer::Call(_) => {}
     }
+    if let Answer::Future(..) | Answer::Call(_) = answer {
+        out.line("ENDED := FALSE;");
+    }
     out.line("open := TRUE;");
     out.depth -= 1;
     out.line("END_IF;");
-    out.line("IF open THEN");
+    out.line("requested := REQ;");
+    out.line("IF open OR closed THEN");
     out.depth += 1;
+    out.line("IF CLOSE THEN");
+    out.depth += 1;
+    out.line("closed := TRUE;");
+    out.depth -= 1;
+    out.line("END_IF;");
     if let Answer::Call(_) = answer {
         // A call of the block once it has returned would start another.
         out.line("// The call, started with the stream's reading end at the first");
         out.line("// request and followed to its end, once.");
-        out.line("IF NOT ENDED THEN");
+        out.line("IF open AND NOT ENDED THEN");
         out.depth += 1;
         out.line(&format!("call({arguments});"));
         out.line("IF call.DONE THEN");
@@ -2357,6 +2431,7 @@ fn function_reader(
             "requested",
             "closing",
             "shut",
+            "closed",
             "came",
             "stream",
             "future",
@@ -2370,6 +2445,7 @@ fn function_reader(
         ty: ty.to_string(),
         flat: 1,
         start: None,
+        transient: false,
     };
     let inputs = passed_inputs(resolve, declared, function, None, &shown, &mut held);
     let (kept, answered): (&[Var], Option<Type>) = match &answer {
@@ -2437,10 +2513,12 @@ fn function_reader(
             ));
         }
     }
-    // A result's error, the one the reader reports.
-    if let Some(doc) = error_doc(resolve, None, result, &shown) {
-        outputs.push(documented(var("ERROR", "BOOL"), doc));
-    }
+    // A read a new instance of the component cut, and a result's error.
+    let cut = "TRUE once a new instance of the component cut the read under way";
+    outputs.push(documented(
+        var("ERROR", "BOOL"),
+        error_doc(resolve, Some(cut), result, &shown).unwrap_or_else(|| format!("{cut}.")),
+    ));
     // `ERRORID` beside `ERROR`, the answer's other values after `ENDED`.
     let (errorid, values_after): (Vec<_>, Vec<_>) =
         values.iter().partition(|(var, ..)| var.name == "ERRORID");
@@ -2468,20 +2546,29 @@ fn function_reader(
             .map(|(var, _, doc)| documented(var.clone(), doc.clone())),
     );
     out.documented_vars("VAR_OUTPUT", &outputs);
+    // What the block knows of the stream and of the function's answer
+    // belongs to the instance of the component that opened them: a new one
+    // starts it over, and the block opens the stream again. What the
+    // program asked for, its requests and its `CLOSE`, stays.
+    let transient = |var: Var| Var {
+        transient: true,
+        ..var
+    };
     let mut locals = vec![
-        var("open", "BOOL"),
+        transient(var("open", "BOOL")),
         var("requested", "BOOL"),
         var("closing", "BOOL"),
         var("shut", "BOOL"),
-        var("stream", "UDINT"),
+        var("closed", "BOOL"),
+        transient(var("stream", "UDINT")),
     ];
     if call_gives.is_some() {
-        locals.push(var("future", "UDINT"));
+        locals.push(transient(var("future", "UDINT")));
     }
     locals.push(var("read", &read));
     if let Answer::Future(get, _) = &answer {
-        locals.push(var("answer", get));
-        locals.push(var("came", "BOOL"));
+        locals.push(transient(var("answer", get)));
+        locals.push(transient(var("came", "BOOL")));
     }
     out.vars("VAR", &locals);
     out.depth += 1;
@@ -2490,8 +2577,18 @@ fn function_reader(
         .map(|(var, field, _)| format!("{field} := {}", var.name))
         .collect();
     out.line("DONE := FALSE;");
-    out.line("// The stream, given by the function at the first request.");
-    out.line("IF REQ AND NOT open THEN");
+    out.line("// A new instance of the component cut the read under way: the");
+    out.line("// stream went with the old one, and the request ends with ERROR.");
+    out.line("IF BUSY AND NOT open THEN");
+    out.depth += 1;
+    out.line("BUSY := FALSE;");
+    out.line("ERROR := TRUE;");
+    out.depth -= 1;
+    out.line("END_IF;");
+    out.line("// The stream, given by the function at the first request, and again");
+    out.line("// at the first request a new instance of the component sees, unless");
+    out.line("// CLOSE ended it.");
+    out.line("IF REQ AND NOT requested AND NOT open AND NOT closed THEN");
     out.depth += 1;
     match &call_gives {
         None => out.line(&format!("stream := {pou}({});", arguments.join(", "))),
@@ -2505,10 +2602,12 @@ fn function_reader(
         out.line("// No read gives the future's value back: it goes unread.");
         out.line(&format!("{drop}(future := future);"));
     }
+    out.line("ENDED := FALSE;");
+    out.line("ERROR := FALSE;");
     out.line("open := TRUE;");
     out.depth -= 1;
     out.line("END_IF;");
-    out.line("IF open THEN");
+    out.line("IF open OR closed THEN");
     out.depth += 1;
     let lines = [
         (0, "// An edge while BUSY is ignored."),
@@ -2527,7 +2626,6 @@ fn function_reader(
         (2, "DONE := TRUE;"),
         (1, "END_IF;"),
         (0, "END_IF;"),
-        (0, "requested := REQ;"),
         (0, "IF BUSY THEN"),
         (1, "// Starts the read, or checks the one running."),
         (1, "read(stream := stream);"),
@@ -2579,11 +2677,21 @@ fn function_reader(
     out.line(&format!("{drop}(stream := stream);"));
     out.line("stream := 0;");
     out.depth -= 2;
-    for (depth, line) in [(1, "END_IF;"), (1, "shut := FALSE;"), (0, "END_IF;")] {
+    for (depth, line) in [
+        (1, "END_IF;"),
+        (1, "shut := FALSE;"),
+        (1, "closed := TRUE;"),
+        (0, "END_IF;"),
+    ] {
         out.depth += depth;
         out.line(line);
         out.depth -= depth;
     }
+    // What the stream's end says, while the instance of the component that
+    // opened it runs: after a new one, a stream CLOSE ended keeps what it
+    // said.
+    out.line("IF open THEN");
+    out.depth += 1;
     if let Answer::Future(..) = answer {
         out.line("// The answer, read once it comes, and kept.");
         out.line("answer(future := future);");
@@ -2605,6 +2713,9 @@ fn function_reader(
     out.depth -= 1;
     out.line("END_IF;");
     out.depth -= 1;
+    out.line("END_IF;");
+    out.line("requested := REQ;");
+    out.depth -= 1;
     out.line("END_FUNCTION_BLOCK");
     out.line("");
 }
@@ -2616,7 +2727,7 @@ const WRITER_CLOSE: &str = "A rising edge ends the stream, once no write is unde
 const WRITER_BUSY: &str = "TRUE while the reader has not taken all of `IN`.";
 const WRITER_DONE: &str =
     "TRUE in the call where the reader has taken all of `IN`, at once for an empty text.";
-const WRITER_ERROR: &str = "TRUE once a write finds the reader gone, or a request comes after `CLOSE`: the stream does not open again.";
+const WRITER_ERROR: &str = "TRUE once a write finds the reader gone, a request comes after `CLOSE`, or a new instance of the component cut the write under way. The stream does not open again after `CLOSE`, nor in the same instance of the component once the reader went.";
 
 /// What `ty` is defined as, past its aliases; `None` for a primitive type.
 fn defined(resolve: &Resolve, ty: Type) -> Option<&TypeDefKind> {
@@ -2705,6 +2816,7 @@ fn stream_writer(out: &mut Out, names: &Writer) {
         ty: ty.to_string(),
         flat: 1,
         start: None,
+        transient: false,
     };
     let text = format!("STRING[{STRING_LIMIT}]");
 
@@ -2759,10 +2871,12 @@ fn stream_writer(out: &mut Out, names: &Writer) {
     out.documented_vars(
         "VAR_OUTPUT",
         &[
-            documented(
-                "readable",
-                "UDINT",
-                "The stream's reading end, to hand to the function that reads it.",
+            (
+                Var {
+                    transient: true,
+                    ..var("readable", "UDINT")
+                },
+                WRITER_READABLE.to_string(),
             ),
             documented("BUSY", "BOOL", WRITER_BUSY),
             documented("DONE", "BOOL", WRITER_DONE),
@@ -2772,18 +2886,40 @@ fn stream_writer(out: &mut Out, names: &Writer) {
     out.vars(
         "VAR",
         &[
-            var("writable", "UDINT"),
+            Var {
+                transient: true,
+                ..var("writable", "UDINT")
+            },
             var("requested", "BOOL"),
             var("closing", "BOOL"),
             var("shut", "BOOL"),
             var("closed", "BOOL"),
+            Var {
+                transient: true,
+                ..var("gone", "BOOL")
+            },
             var("rest", &text),
             var("write", write),
         ],
     );
     out.vars("VAR_TEMP", &[var("again", "BOOL")]);
     let body = [
-        (0, "IF writable = 0 AND NOT closed THEN".to_string()),
+        (
+            0,
+            "// A new instance of the component cut the write under way: the".to_string(),
+        ),
+        (
+            0,
+            "// stream went with the old one, and the request ends with ERROR.".to_string(),
+        ),
+        (0, "IF BUSY AND writable = 0 THEN".to_string()),
+        (1, "BUSY := FALSE;".to_string()),
+        (1, "ERROR := TRUE;".to_string()),
+        (0, "END_IF;".to_string()),
+        (
+            0,
+            "IF writable = 0 AND NOT closed AND NOT gone THEN".to_string(),
+        ),
         (
             1,
             format!("{new}(readable => readable, writable => writable);"),
@@ -2792,8 +2928,8 @@ fn stream_writer(out: &mut Out, names: &Writer) {
         (0, "DONE := FALSE;".to_string()),
         (0, "// An edge while BUSY is ignored.".to_string()),
         (0, "IF REQ AND NOT requested AND NOT BUSY THEN".to_string()),
-        (1, "ERROR := closed;".to_string()),
-        (1, "IF NOT closed THEN".to_string()),
+        (1, "ERROR := closed OR gone;".to_string()),
+        (1, "IF NOT (closed OR gone) THEN".to_string()),
         (
             2,
             "// A write of no bytes asks the reader whether it is ready,".to_string(),
@@ -2832,7 +2968,7 @@ fn stream_writer(out: &mut Out, names: &Writer) {
         ),
         (4, format!("{drop}(stream := writable);")),
         (4, "writable := 0;".to_string()),
-        (4, "closed := TRUE;".to_string()),
+        (4, "gone := TRUE;".to_string()),
         (4, "BUSY := FALSE;".to_string()),
         (4, "ERROR := TRUE;".to_string()),
         (3, format!("ELSIF write.written < {len}(rest) THEN")),
@@ -2877,6 +3013,9 @@ fn stream_writer(out: &mut Out, names: &Writer) {
     out.line("END_FUNCTION_BLOCK");
     out.line("");
 }
+
+/// What a writer's `readable` says, the reading end of the stream it makes.
+const WRITER_READABLE: &str = "The stream's reading end, to hand to the function that reads it. A new instance of the component makes a new one, to hand over again.";
 
 /// What the inputs and outputs of a writer of bytes from an array say
 /// beside the text writer's.
@@ -2929,6 +3068,7 @@ fn stream_array_writer(out: &mut Out, names: &ArrayWriter) {
         ty: ty.to_string(),
         flat: 1,
         start: None,
+        transient: false,
     };
     let array = "ARRAY[*] OF BYTE";
     // The bounds as LINTs, which hold any bound and the length: a bound
@@ -2990,10 +3130,12 @@ fn stream_array_writer(out: &mut Out, names: &ArrayWriter) {
     out.documented_vars(
         "VAR_OUTPUT",
         &[
-            documented(
-                "readable",
-                "UDINT",
-                "The stream's reading end, to hand to the function that reads it.",
+            (
+                Var {
+                    transient: true,
+                    ..var("readable", "UDINT")
+                },
+                WRITER_READABLE.to_string(),
             ),
             documented("BUSY", "BOOL", WRITER_ARRAY_BUSY),
             documented("DONE", "BOOL", WRITER_ARRAY_DONE),
@@ -3003,11 +3145,18 @@ fn stream_array_writer(out: &mut Out, names: &ArrayWriter) {
     out.vars(
         "VAR",
         &[
-            var("writable", "UDINT"),
+            Var {
+                transient: true,
+                ..var("writable", "UDINT")
+            },
             var("requested", "BOOL"),
             var("closing", "BOOL"),
             var("shut", "BOOL"),
             var("closed", "BOOL"),
+            Var {
+                transient: true,
+                ..var("gone", "BOOL")
+            },
             var("total", "UDINT"),
             var("sent", "UDINT"),
             var("base", "LINT"),
@@ -3016,7 +3165,22 @@ fn stream_array_writer(out: &mut Out, names: &ArrayWriter) {
     );
     out.vars("VAR_TEMP", &[var("again", "BOOL"), var("offset", "LINT")]);
     let body = [
-        (0, "IF writable = 0 AND NOT closed THEN".to_string()),
+        (
+            0,
+            "// A new instance of the component cut the write under way: the".to_string(),
+        ),
+        (
+            0,
+            "// stream went with the old one, and the request ends with ERROR.".to_string(),
+        ),
+        (0, "IF BUSY AND writable = 0 THEN".to_string()),
+        (1, "BUSY := FALSE;".to_string()),
+        (1, "ERROR := TRUE;".to_string()),
+        (0, "END_IF;".to_string()),
+        (
+            0,
+            "IF writable = 0 AND NOT closed AND NOT gone THEN".to_string(),
+        ),
         (
             1,
             format!("{new}(readable => readable, writable => writable);"),
@@ -3025,8 +3189,8 @@ fn stream_array_writer(out: &mut Out, names: &ArrayWriter) {
         (0, "DONE := FALSE;".to_string()),
         (0, "// An edge while BUSY is ignored.".to_string()),
         (0, "IF REQ AND NOT requested AND NOT BUSY THEN".to_string()),
-        (1, "ERROR := closed;".to_string()),
-        (1, "IF NOT closed THEN".to_string()),
+        (1, "ERROR := closed OR gone;".to_string()),
+        (1, "IF NOT (closed OR gone) THEN".to_string()),
         (
             2,
             "// A write of no bytes asks the reader whether it is ready,".to_string(),
@@ -3075,7 +3239,7 @@ fn stream_array_writer(out: &mut Out, names: &ArrayWriter) {
         ),
         (4, format!("{drop}(stream := writable);")),
         (4, "writable := 0;".to_string()),
-        (4, "closed := TRUE;".to_string()),
+        (4, "gone := TRUE;".to_string()),
         (4, "BUSY := FALSE;".to_string()),
         (4, "ERROR := TRUE;".to_string()),
         (3, "ELSIF write.written < total - sent THEN".to_string()),
@@ -3196,6 +3360,7 @@ fn done() -> Var {
         ty: "BOOL".to_string(),
         flat: 1,
         start: None,
+        transient: false,
     }
 }
 
@@ -3506,6 +3671,7 @@ fn built_in_set(
         ty: "UDINT".to_string(),
         flat: 1,
         start: None,
+        transient: false,
     };
     let kind = match carrier {
         Carrier::Stream => "stream",
@@ -3539,6 +3705,7 @@ fn built_in_set(
         ty: "BOOL".to_string(),
         flat: 1,
         start: None,
+        transient: false,
     };
     // A future's read: its outputs past its `DONE`, which `_GET` gives too.
     let mut read_outputs: Option<Vec<Var>> = None;
@@ -3569,6 +3736,7 @@ fn built_in_set(
                             ty: data,
                             flat: 1,
                             start: None,
+                            transient: false,
                         },
                         handle("read"),
                         closed(),
@@ -3594,6 +3762,7 @@ fn built_in_set(
                             ty: format!("STRING[{STRING_LIMIT}]"),
                             flat: 2,
                             start: None,
+                            transient: false,
                         },
                     ],
                 );
@@ -3618,6 +3787,7 @@ fn built_in_set(
                             ty: "REF_TO BYTE".to_string(),
                             flat: 1,
                             start: None,
+                            transient: false,
                         },
                         handle("count"),
                     ],
@@ -3654,6 +3824,7 @@ fn built_in_set(
                             ty: format!("ARRAY[0..{}] OF {element}", HANDLES_AT_ONCE - 1),
                             flat: 1,
                             start: None,
+                            transient: false,
                         },
                         handle("read"),
                         closed(),

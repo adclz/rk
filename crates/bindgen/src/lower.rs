@@ -65,6 +65,7 @@ impl Slot {
             ty: self.ty().to_string(),
             flat: 1,
             start: None,
+            transient: false,
         }
     }
 
@@ -275,6 +276,7 @@ pub fn lower(
                 ty: ty.to_string(),
                 flat: 1,
                 start: None,
+                transient: false,
             };
             lowered.params.push(var(&array, "REF_TO BYTE"));
             lowered.params.push(var(LIST_COUNT, "UDINT"));
@@ -325,6 +327,7 @@ pub fn lower(
                         ty: shapes::type_name(resolve, id, here),
                         flat: 1,
                         start: None,
+                        transient: false,
                     });
                     lowered
                         .sources
@@ -548,6 +551,7 @@ impl Walk<'_> {
             ty,
             flat: 1,
             start: inside.then(|| kind.zero()),
+            transient: false,
         });
         name
     }
@@ -606,6 +610,7 @@ impl Walk<'_> {
                         ty: shapes::type_name(resolve, id, self.here),
                         flat: 1,
                         start: None,
+                        transient: false,
                     });
                     name
                 }
