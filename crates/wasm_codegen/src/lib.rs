@@ -2504,6 +2504,14 @@ impl<'a> WasmGen<'a> {
             });
         }
 
+        // What a new instance takes over from the one it replaces, in every
+        // build, empty or not: a module without it is one a host cannot move
+        // a program out of.
+        module.section(&wasm_encoder::CustomSection {
+            name: std::borrow::Cow::Borrowed(debug_format::MOVE_MAP_SECTION),
+            data: std::borrow::Cow::Owned(self.module.move_map.to_msgpack()),
+        });
+
         // Which located variable is which cell. Load-bearing: without it the
         // band exports give a host three ranges and no way to bind a channel
         // to one variable inside them.
