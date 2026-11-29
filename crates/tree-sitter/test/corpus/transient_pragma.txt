@@ -1,0 +1,105 @@
+================================================================================
+Transient pragma before the names of a declaration
+================================================================================
+
+FUNCTION_BLOCK Writer
+VAR
+  {transient} writable : UDINT;
+  rest : STRING;
+END_VAR
+VAR RETAIN
+  {transient} readable, future : UDINT;
+END_VAR
+END_FUNCTION_BLOCK
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (fb_decl
+    name: (identifier)
+    variables: (var_decls
+      (var_decl_init_list
+        variables: (variable_list
+          transient: (transient_pragma)
+          (identifier))
+        type: (var_decl_init
+          spec: (simple_type_spec
+            (numeric_type_name
+              (int_type_name
+                (unsign_int_type_name
+                  (udint_name)))))))
+      (var_decl_init_list
+        variables: (variable_list
+          (identifier))
+        type: (var_decl_init
+          spec: (simple_type_spec
+            (string_type_name
+              (string_name))))))
+    variables: (retain_var_decls
+      (var_decl_init_list
+        variables: (variable_list
+          transient: (transient_pragma)
+          (identifier)
+          (identifier))
+        type: (var_decl_init
+          spec: (simple_type_spec
+            (numeric_type_name
+              (int_type_name
+                (unsign_int_type_name
+                  (udint_name))))))))))
+
+================================================================================
+Transient pragma before a TYPE's name
+================================================================================
+
+TYPE
+  {transient} TCP_SOCKET : UDINT;
+  PORT : UINT;
+END_TYPE
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (data_type_decl
+    (type_decl
+      transient: (transient_pragma)
+      name: (identifier)
+      spec: (simple_type_spec
+        (numeric_type_name
+          (int_type_name
+            (unsign_int_type_name
+              (udint_name))))))
+    (type_decl
+      name: (identifier)
+      spec: (simple_type_spec
+        (numeric_type_name
+          (int_type_name
+            (unsign_int_type_name
+              (uint_name))))))))
+
+================================================================================
+Transient pragma before a global's name
+================================================================================
+
+CONFIGURATION Cfg
+VAR_GLOBAL
+  {transient} listener : UDINT;
+END_VAR
+END_CONFIGURATION
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (config_decl
+    name: (identifier)
+    global_variables: (global_var_decls
+      (global_var_decl
+        spec: (global_var_spec
+          transient: (transient_pragma)
+          name: (identifier))
+        type: (loc_var_spec_init
+          spec: (simple_type_spec
+            (numeric_type_name
+              (int_type_name
+                (unsign_int_type_name
+                  (udint_name))))))))))

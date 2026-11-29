@@ -660,6 +660,12 @@ module.exports = grammar({
     // {must_call}
     must_call_pragma: (_) => prec(1, token(seq("{", "must_call", "}"))),
 
+    // Transient pragma - before the names of a declaration, or a TYPE's
+    // name: the value belongs to the instance of the component that runs
+    // the program, which a new one starts over. Never retained.
+    // {transient}
+    transient_pragma: (_) => prec(1, token(seq("{", "transient", "}"))),
+
     // Export pragma - the annotated FUNCTION is a function a host calls,
     // under the WIT name its own name gives, or under the one given.
     // {export} or {export 'name'}
@@ -994,6 +1000,7 @@ module.exports = grammar({
     //  Str_Type_Decl | Ref_Type_Decl;
     type_decl: ($) =>
       seq(
+        field("transient", optional($.transient_pragma)),
         field("name", $.identifier),
         useSpecInit(
           ["simple", "subrange", "enum", "array", "struct", "ref"],
@@ -1345,7 +1352,9 @@ module.exports = grammar({
         ],
       )($),
 
-    variable_list: ($) => commaSep1($.identifier),
+    // A `{transient}` before the names marks each of them.
+    variable_list: ($) =>
+      seq(field("transient", optional($.transient_pragma)), commaSep1($.identifier)),
 
     // One `*` per dimension, whose bounds each call gives. With no `OF`, a
     // single `*` is an array of any type and any number of dimensions.
@@ -1551,7 +1560,10 @@ module.exports = grammar({
     // Global_Var_Spec : ( Global_Var_Name ( ',' Global_Var_Name )* ) | ( Global_Var_Name Located_At );
     global_var_spec: ($) =>
       choice(
-        seq(commaSep1(field("name", $.identifier))),
+        seq(
+          field("transient", optional($.transient_pragma)),
+          commaSep1(field("name", $.identifier)),
+        ),
         seq(field("name", $.identifier), $.located_at),
       ),
 

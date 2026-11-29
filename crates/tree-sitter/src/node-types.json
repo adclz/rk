@@ -4154,6 +4154,16 @@
             "named": true
           }
         ]
+      },
+      "transient": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "transient_pragma",
+            "named": true
+          }
+        ]
       }
     },
     "children": {
@@ -7293,6 +7303,11 @@
     }
   },
   {
+    "type": "transient_pragma",
+    "named": true,
+    "fields": {}
+  },
+  {
     "type": "transition",
     "named": true,
     "fields": {},
@@ -7455,6 +7470,16 @@
           },
           {
             "type": "subrange_type_spec",
+            "named": true
+          }
+        ]
+      },
+      "transient": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "transient_pragma",
             "named": true
           }
         ]
@@ -7785,7 +7810,18 @@
   {
     "type": "variable_list",
     "named": true,
-    "fields": {},
+    "fields": {
+      "transient": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "transient_pragma",
+            "named": true
+          }
+        ]
+      }
+    },
     "children": {
       "multiple": true,
       "required": true,
