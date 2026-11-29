@@ -136,6 +136,18 @@ impl Plc {
         P: wasmtime::component::ComponentNamedList + wasmtime::component::Lower + Send + Sync,
         (Result<T, E>,): wasmtime::component::ComponentNamedList + wasmtime::component::Lift,
     {
+        let typed = self.function::<P, (Result<T, E>,)>(name);
+        block_on(typed.call_async(&mut self.store, params))
+            .map(|(result,)| result)
+            .map_err(|trap| format!("{trap:#}"))
+    }
+
+    /// The control interface's function `name`, typed.
+    fn function<P, R>(&mut self, name: &str) -> wasmtime::component::TypedFunc<P, R>
+    where
+        P: wasmtime::component::ComponentNamedList + wasmtime::component::Lower,
+        R: wasmtime::component::ComponentNamedList + wasmtime::component::Lift,
+    {
         let control = self
             .instance
             .get_export_index(&mut self.store, None, CONTROL)
@@ -144,13 +156,24 @@ impl Plc {
             .instance
             .get_export_index(&mut self.store, Some(&control), name)
             .unwrap_or_else(|| panic!("the interface has `{name}`"));
-        let typed = self
-            .instance
-            .get_typed_func::<P, (Result<T, E>,)>(&mut self.store, &function)
-            .unwrap_or_else(|e| panic!("`{name}`: {e}"));
-        block_on(typed.call_async(&mut self.store, params))
-            .map(|(result,)| result)
-            .map_err(|trap| format!("{trap:#}"))
+        self.instance
+            .get_typed_func::<P, R>(&mut self.store, &function)
+            .unwrap_or_else(|e| panic!("`{name}`: {e}"))
+    }
+
+    /// The retain area, as `save-retain` gives it.
+    pub(crate) fn save_retain(&mut self) -> Vec<u8> {
+        let save = self.function::<(), (Vec<u8>,)>("save-retain");
+        block_on(save.call_async(&mut self.store, ()))
+            .expect("save-retain returns")
+            .0
+    }
+
+    /// `retained` given back with `restore-retain`, as a warm start does
+    /// after `init`.
+    pub(crate) fn restore_retain(&mut self, retained: &[u8]) {
+        let restore = self.function::<(&[u8],), ()>("restore-retain");
+        block_on(restore.call_async(&mut self.store, (retained,))).expect("restore-retain returns");
     }
 
     /// A scan with `input`, and the task's output.

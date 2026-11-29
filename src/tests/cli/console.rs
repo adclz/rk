@@ -202,6 +202,66 @@ fn a_scan_writes_to_the_host_s_outputs(mut with_db: db::RootDatabase) {
     );
 }
 
+/// [`WRITER`] with a count that a power cycle keeps: the program's instance
+/// lies in the retain band, its two blocks in it, which are not retained.
+const WARM_WRITER: &str = r#"
+    USING Std.Console;
+
+    PROGRAM P
+    VAR_EXTERNAL input : DINT; output : DINT; END_VAR
+    VAR out : STDOUT; err : STDERR; END_VAR
+    VAR RETAIN scans : DINT; END_VAR
+        scans := scans + 1;
+        out(REQ := input = 1 OR input = 3, IN := 'pump started$N');
+        err(REQ := input = 2 OR input = 3, IN := 'pressure is high$N');
+        output := 0;
+        IF out.DONE THEN output := output + 1; END_IF;
+        IF err.DONE THEN output := output + 16; END_IF;
+    END_PROGRAM
+
+    CONFIGURATION Cfg
+    VAR_GLOBAL
+        input AT %ID0 : DINT;
+        output AT %QD0 : DINT;
+    END_VAR
+        RESOURCE Res ON CPU
+            TASK T(INTERVAL := T#10ms, PRIORITY := 1);
+            PROGRAM Main WITH T : P;
+        END_RESOURCE
+    END_CONFIGURATION
+"#;
+
+/// A warm start gives back what is `RETAIN` and nothing else. A block that
+/// wrote before it, and is not retained, starts over in the new instance:
+/// what it held of the old one's streams went with it. Once the other
+/// block has opened a stream of its own there first, the text still comes
+/// out on the block's own output.
+#[rstest]
+fn a_writer_starts_over_after_a_warm_start(mut with_db: db::RootDatabase) {
+    let bytes = component(&mut with_db, WARM_WRITER).bytes;
+    let written = Written::default();
+    let mut plc = load(&bytes, ready("out", &written), ready("err", &written));
+    assert_eq!(plc.scan(1), OUT_DONE);
+    assert_eq!(plc.scan(0), 0);
+    let retained = plc.save_retain();
+
+    let mut warm = load(&bytes, ready("out", &written), ready("err", &written));
+    warm.restore_retain(&retained);
+    let seen: Vec<i32> = [2, 0, 1]
+        .into_iter()
+        .map(|input| warm.scan(input))
+        .collect();
+    assert_eq!(seen, [ERR_DONE, 0, OUT_DONE]);
+    assert_eq!(
+        text(&written),
+        [
+            ("out", "pump started\n".to_string()),
+            ("err", "pressure is high\n".to_string()),
+            ("out", "pump started\n".to_string()),
+        ]
+    );
+}
+
 /// A host may take a text a few bytes at a time: the block hands over the
 /// rest until it has it all.
 #[rstest]
