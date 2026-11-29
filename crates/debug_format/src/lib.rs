@@ -908,20 +908,28 @@ pub const MOVE_MAP_SECTION: &str = "move-map";
 /// On-wire format version for [`MoveMap`].
 pub const MOVE_MAP_VERSION: u16 = 1;
 
+/// The longest a [`KeptRange`] is, half a page: the scratch area a host's
+/// lists land in holds a page at least, so one call of `read-memory`, with
+/// its range, and one of `write-memory` take any range whole.
+pub const MOVE_RANGE_MAX: u32 = 32 * 1024;
+
 /// What a new instance of the component takes over from the one it
-/// replaces, which a host moves a running program with: after the new
-/// instance's `init`, each range of [`Self::kept`] is written into it from
-/// the old one's memory, at the same address. What no range covers keeps
-/// the value `init` gave it: what is `{transient}` (a handle, which names
-/// something in the instance the host gave it to), what the compiler keeps
-/// of a call, and the constants. A move is made at a scan where every word
-/// of [`Self::in_flight`] is 0.
+/// replaces, an instance of the same build, which a host moves a running
+/// program with: after the new instance's `init`, each range of
+/// [`Self::kept`] is written into it from the old one's memory, at the same
+/// address. What no range covers keeps the value `init` gave it: what is
+/// `{transient}` (a handle, which names something in the instance the host
+/// gave it to), what the compiler keeps of a call, and the constants. A
+/// move is made at a scan where every word of [`Self::in_flight`] is 0, and
+/// the new instance reads the old one's monotonic clock: a timer that is
+/// timing keeps the reading it started from.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MoveMap {
     pub version: u16,
-    /// Sorted by address; no two overlap or touch. Each lies among the
-    /// variables, and none holds a byte of a constant, which `write-memory`
-    /// refuses.
+    /// Sorted by address; no two overlap, and none is longer than
+    /// [`MOVE_RANGE_MAX`], a longer run of variables being split in ranges
+    /// that touch. Each lies among the variables, and none holds a byte of
+    /// a constant, which `write-memory` refuses.
     pub kept: Vec<KeptRange>,
     /// The calls of the host's functions and the copies on streams and
     /// futures that a move would cut, sorted by address: a call kept in a
@@ -934,7 +942,7 @@ pub struct MoveMap {
 pub struct KeptRange {
     /// Absolute address in linear memory.
     pub addr: u32,
-    /// Size in bytes.
+    /// Size in bytes, [`MOVE_RANGE_MAX`] at most.
     pub size: u32,
 }
 
@@ -951,8 +959,20 @@ pub struct InFlight {
 }
 
 impl MoveMap {
-    /// Build from the ranges and the words, sorted by address.
-    pub fn new(mut kept: Vec<KeptRange>, mut in_flight: Vec<InFlight>) -> Self {
+    /// Build from the ranges and the words, sorted by address, a range
+    /// longer than [`MOVE_RANGE_MAX`] split.
+    pub fn new(kept: Vec<KeptRange>, mut in_flight: Vec<InFlight>) -> Self {
+        let mut kept: Vec<KeptRange> = kept
+            .into_iter()
+            .flat_map(|range| {
+                (range.addr..range.addr + range.size)
+                    .step_by(MOVE_RANGE_MAX as usize)
+                    .map(move |addr| KeptRange {
+                        addr,
+                        size: (range.addr + range.size - addr).min(MOVE_RANGE_MAX),
+                    })
+            })
+            .collect();
         kept.sort_unstable_by_key(|range| range.addr);
         in_flight.sort_unstable_by_key(|word| word.addr);
         MoveMap {
