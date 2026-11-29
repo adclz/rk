@@ -618,14 +618,18 @@ END_FUNCTION_BLOCK"#;
     ");
 }
 
-/// `{transient}` marks a value an instance keeps between scans: a FUNCTION's
-/// and a METHOD's variables and a VAR_TEMP are gone when the call returns,
-/// and a VAR_IN_OUT is its caller's variable. A variable of a TYPE marked
-/// transient is no fault there.
+/// `{transient}` marks the variable that keeps a value between scans: a
+/// FUNCTION's and a METHOD's variables are gone when the call returns, a
+/// VAR_TEMP starts over at each call, a VAR_IN_OUT and a VAR_EXTERNAL name a
+/// variable declared elsewhere, and a constant keeps the build's value, in a
+/// POU, a namespace or a configuration. A variable of a TYPE marked transient
+/// is no fault there.
 #[rstest]
-fn invalid_transient_in_a_frame(mut with_db: RootDatabase) {
+fn invalid_transient_without_a_value_of_its_own(mut with_db: RootDatabase) {
     let source = r#"
 TYPE {transient} SOCKET : UDINT; END_TYPE
+
+VAR_CONSTANT {transient} PORT : UINT := 502; END_VAR
 
 FUNCTION Pause
 VAR {transient} handle : UDINT; socket : SOCKET; END_VAR
@@ -637,52 +641,110 @@ VAR_IN_OUT {transient} shared : UDINT; END_VAR
 METHOD Stop
 VAR {transient} again : UDINT; END_VAR
 END_METHOD
-END_FUNCTION_BLOCK"#;
+END_FUNCTION_BLOCK
+
+PROGRAM Main
+VAR_EXTERNAL {transient} listener : UDINT; END_VAR
+VAR CONSTANT {transient} LIMIT : UDINT := 8; END_VAR
+END_PROGRAM
+
+CONFIGURATION Cfg
+VAR_GLOBAL listener : UDINT; END_VAR
+VAR_GLOBAL CONSTANT {transient} TIMEOUT : TIME := T#1s; END_VAR
+    RESOURCE Res ON CPU
+        TASK T(INTERVAL := T#10ms, PRIORITY := 1);
+        PROGRAM P1 WITH T : Main;
+    END_RESOURCE
+END_CONFIGURATION"#;
 
     assert_snapshot!(test_diagnostics(&mut with_db, &[source]), @r"
-    [E1518] Error: transient variable in a call's frame
-       ,-[ file:///test0.st:5:17 ]
+    [E1518] Error: variable that cannot be transient
+       ,-[ file:///test0.st:4:26 ]
        |
-     5 | VAR {transient} handle : UDINT; socket : SOCKET; END_VAR
+     4 | VAR_CONSTANT {transient} PORT : UINT := 502; END_VAR
+       |                          ^^|^
+       |                            `--- 'PORT' is a constant
+       |
+       | Help: leave `{transient}` out
+       |
+       | Note: a constant holds the value the program was built with, which no start changes
+    ---'
+    [E1518] Error: variable that cannot be transient
+       ,-[ file:///test0.st:7:17 ]
+       |
+     7 | VAR {transient} handle : UDINT; socket : SOCKET; END_VAR
        |                 ^^^|^^
-       |                    `---- 'handle' cannot be transient in a FUNCTION's frame
+       |                    `---- 'handle' is gone when the FUNCTION returns
        |
        | Help: declare it in a PROGRAM, a FUNCTION_BLOCK or a VAR_GLOBAL, or leave `{transient}` out
        |
-       | Note: a transient value is one the program keeps between scans, until a new instance of the component starts it over
+       | Note: a transient value is kept between scans until the next start, warm or cold
     ---'
-    [E1518] Error: transient variable in a call's frame
-       ,-[ file:///test0.st:9:22 ]
-       |
-     9 | VAR_TEMP {transient} scratch : UDINT; END_VAR
-       |                      ^^^|^^^
-       |                         `----- 'scratch' cannot be transient as a VAR_TEMP
-       |
-       | Help: declare it in VAR, or leave `{transient}` out
-       |
-       | Note: a transient value is one the program keeps between scans, until a new instance of the component starts it over
-    ---'
-    [E1518] Error: transient variable in a call's frame
-        ,-[ file:///test0.st:10:24 ]
+    [E1518] Error: variable that cannot be transient
+        ,-[ file:///test0.st:11:22 ]
         |
-     10 | VAR_IN_OUT {transient} shared : UDINT; END_VAR
+     11 | VAR_TEMP {transient} scratch : UDINT; END_VAR
+        |                      ^^^|^^^
+        |                         `----- 'scratch' starts over at each call
+        |
+        | Help: declare it in VAR, or leave `{transient}` out
+        |
+        | Note: a transient value is kept between scans until the next start, warm or cold
+    ----'
+    [E1518] Error: variable that cannot be transient
+        ,-[ file:///test0.st:12:24 ]
+        |
+     12 | VAR_IN_OUT {transient} shared : UDINT; END_VAR
         |                        ^^^|^^
-        |                           `---- 'shared' cannot be transient as a VAR_IN_OUT
+        |                           `---- 'shared' is bound to its caller's variable at each call
         |
         | Help: mark the variable it is bound to
         |
-        | Note: a VAR_IN_OUT is bound to its caller's variable at each call
+        | Note: `{transient}` marks the variable that holds the value
     ----'
-    [E1518] Error: transient variable in a call's frame
-        ,-[ file:///test0.st:12:17 ]
+    [E1518] Error: variable that cannot be transient
+        ,-[ file:///test0.st:14:17 ]
         |
-     12 | VAR {transient} again : UDINT; END_VAR
+     14 | VAR {transient} again : UDINT; END_VAR
         |                 ^^|^^
-        |                   `---- 'again' cannot be transient in a METHOD's frame
+        |                   `---- 'again' is gone when the METHOD returns
         |
         | Help: declare it in a PROGRAM, a FUNCTION_BLOCK or a VAR_GLOBAL, or leave `{transient}` out
         |
-        | Note: a transient value is one the program keeps between scans, until a new instance of the component starts it over
+        | Note: a transient value is kept between scans until the next start, warm or cold
+    ----'
+    [E1518] Error: variable that cannot be transient
+        ,-[ file:///test0.st:19:26 ]
+        |
+     19 | VAR_EXTERNAL {transient} listener : UDINT; END_VAR
+        |                          ^^^^|^^^
+        |                              `----- 'listener' names a global declared elsewhere
+        |
+        | Help: mark the global where it is declared
+        |
+        | Note: `{transient}` marks the variable that holds the value
+    ----'
+    [E1518] Error: variable that cannot be transient
+        ,-[ file:///test0.st:20:26 ]
+        |
+     20 | VAR CONSTANT {transient} LIMIT : UDINT := 8; END_VAR
+        |                          ^^|^^
+        |                            `---- 'LIMIT' is a constant
+        |
+        | Help: leave `{transient}` out
+        |
+        | Note: a constant holds the value the program was built with, which no start changes
+    ----'
+    [E1518] Error: variable that cannot be transient
+        ,-[ file:///test0.st:25:33 ]
+        |
+     25 | VAR_GLOBAL CONSTANT {transient} TIMEOUT : TIME := T#1s; END_VAR
+        |                                 ^^^|^^^
+        |                                    `----- 'TIMEOUT' is a constant
+        |
+        | Help: leave `{transient}` out
+        |
+        | Note: a constant holds the value the program was built with, which no start changes
     ----'
     ");
 }
