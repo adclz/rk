@@ -265,6 +265,7 @@ pub const HEADERS: &[(&str, &str)] = &[
     ("E1515", "async import in a call's frame"),
     ("E1516", "built-in that does not fit its declaration"),
     ("E1517", "test FUNCTION_BLOCK without its DONE"),
+    ("E1518", "transient variable in a call's frame"),
     ("L0001", "{info} notice"),
     ("L0002", "{warn} notice"),
     ("L0003", "pragma without effect on the POU"),
