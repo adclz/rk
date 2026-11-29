@@ -39,11 +39,16 @@ A host reads the message as text, so one that is not UTF-8, like a `STRING` cut 
 
 The WIT of the interface, with each case explained, is [crates/debug_format/wit/rk-plc/control.wit](../crates/debug_format/wit/rk-plc/control.wit).
 
-A host can move a running program to a new instance of the component with these functions alone.
+A host can move a running program to a new instance of the same build with these functions alone.
 It makes the new instance and calls its `init`, which calls no host function and makes no handle.
 Then, for each range of the module's `move-map` section, it reads the bytes from the old instance with `read-memory` and writes them into the new one with `write-memory`, at the same address.
+A range is 32 KiB at most, which one call of each takes whole.
 What no range covers keeps its starting value: what is `{transient}`, such as a stream's ends, which name something in the old instance only, what the compiler keeps of a call of the host, and the constants.
 No range holds a byte of a constant, which `write-memory` refuses: one write over all the variables is refused as soon as the program declares a constant.
+
+The ranges are the addresses of the build that has the section: written into an instance of another build, they would land on other variables.
+The new instance must read the same monotonic clock as the old one: a timer that is timing keeps the reading it started from, and on a clock that started over it would end late, by as long as the old clock had run.
+A host keeps one monotonic clock for all the instances it moves a program between, not one for each instance.
 
 The section also gives a word for each call of the host and each copy on a stream or a future that a move would cut, with the path of the block that makes it, and a host moves the program at a scan where every word is 0.
 A call kept in a `{transient}` variable is not listed: it belongs to the old instance, and the new one starts it over, as a writer does with its read of the answer that comes when its stream ends.
