@@ -520,7 +520,7 @@ fn a_future_of_each_scalar_crosses() {
         (String::new(), String::new(), String::new(), Vec::new());
     for (ty, _, read, value) in SCALARS {
         vars.push_str(&format!(
-            "    h_{ty} : UDINT;\n    r_{ty} : Acme.Values.Values.{read}_FUTURE_READ;\n    \
+            "    h_{ty} : Acme.Values.Values.{read}_FUTURE_READABLE;\n    r_{ty} : Acme.Values.Values.{read}_FUTURE_READ;\n    \
              ok_{ty} : BOOL;\n"
         ));
         starts.push_str(&format!(
@@ -974,8 +974,8 @@ FUNCTION_BLOCK test_feed
 VAR_OUTPUT DONE : BOOL; END_VAR
 VAR
     started : BOOL;
-    tail : UDINT;
-    later : UDINT;
+    tail : Acme.Feed.Feed.BYTES_STREAM_READABLE;
+    later : Acme.Feed.Feed.U32_FUTURE_READABLE;
     bytes : Acme.Feed.Feed.BYTES_STREAM_READ_ARRAY;
     value : Acme.Feed.Feed.U32_FUTURE_READ;
     received : ARRAY[0..15] OF BYTE;
@@ -984,7 +984,7 @@ VAR
     counted : BOOL;
     closing : BOOL;
     ended : BOOL;
-    ready : UDINT;
+    ready : Acme.Feed.Feed.UNIT_FUTURE_READABLE;
     signal : Acme.Feed.Feed.UNIT_FUTURE_READ;
     signalled : BOOL;
 END_VAR
@@ -1045,8 +1045,8 @@ FUNCTION_BLOCK test_sink
 VAR_OUTPUT DONE : BOOL; END_VAR
 VAR
     started : BOOL;
-    readable : UDINT;
-    writable : UDINT;
+    readable : Acme.Feed.Feed.BYTES_STREAM_READABLE;
+    writable : Acme.Feed.Feed.BYTES_STREAM_WRITABLE;
     write : Acme.Feed.Feed.BYTES_STREAM_WRITE;
     written : BOOL;
 END_VAR
@@ -1206,8 +1206,8 @@ FUNCTION_BLOCK test_cancelled_read
 VAR_OUTPUT DONE : BOOL; END_VAR
 VAR
     started : BOOL;
-    readable : UDINT;
-    writable : UDINT;
+    readable : Acme.Wait.Wait.BYTES_STREAM_READABLE;
+    writable : Acme.Wait.Wait.BYTES_STREAM_WRITABLE;
     stop : Acme.Wait.Wait.STOP_LISTENING;
 END_VAR
     IF NOT started THEN
@@ -1229,7 +1229,7 @@ FUNCTION_BLOCK test_cancelled_write
 VAR_OUTPUT DONE : BOOL; END_VAR
 VAR
     started : BOOL;
-    unread : UDINT;
+    unread : Acme.Wait.Wait.BYTES_STREAM_READABLE;
     stop : Acme.Wait.Wait.STOP_FLOODING;
 END_VAR
     IF NOT started THEN
@@ -1253,7 +1253,7 @@ FUNCTION_BLOCK test_reader_left
 VAR_OUTPUT DONE : BOOL; END_VAR
 VAR
     opened : BOOL;
-    unread : UDINT;
+    unread : Acme.Wait.Wait.BYTES_STREAM_READABLE;
 END_VAR
     IF NOT opened THEN
         unread := Acme.Wait.Wait.OPEN();
@@ -1298,8 +1298,8 @@ FUNCTION_BLOCK test_get_reads_once
 VAR_OUTPUT DONE : BOOL; END_VAR
 VAR
     started : BOOL;
-    later : UDINT;
-    ready : UDINT;
+    later : Acme.Feed.Feed.U32_FUTURE_READABLE;
+    ready : Acme.Feed.Feed.UNIT_FUTURE_READABLE;
     value : Acme.Feed.Feed.U32_FUTURE_GET;
     signal : Acme.Feed.Feed.UNIT_FUTURE_GET;
     got : BOOL;
@@ -1336,8 +1336,8 @@ FUNCTION_BLOCK test_get_lets_go
 VAR_OUTPUT DONE : BOOL; END_VAR
 VAR
     started : BOOL;
-    later : UDINT;
-    kept : UDINT;
+    later : Acme.Feed.Feed.U32_FUTURE_READABLE;
+    kept : Acme.Feed.Feed.U32_FUTURE_READABLE;
     value : Acme.Feed.Feed.U32_FUTURE_GET;
 END_VAR
     IF NOT started THEN
@@ -1357,7 +1357,7 @@ FUNCTION_BLOCK test_read_keeps
 VAR_OUTPUT DONE : BOOL; END_VAR
 VAR
     started : BOOL;
-    later : UDINT;
+    later : Acme.Feed.Feed.U32_FUTURE_READABLE;
     value : Acme.Feed.Feed.U32_FUTURE_READ;
 END_VAR
     IF NOT started THEN
@@ -1449,7 +1449,8 @@ FUNCTION_BLOCK test_reader_lets_go_when_its_writer_left
 VAR_OUTPUT DONE : BOOL; END_VAR
 VAR
     step : INT;
-    status, held : UDINT;
+    status : UDINT;
+    held : Acme.Feed.Feed.BYTES_STREAM_READABLE;
     r : Acme.Feed.Feed.TAIL_READER;
 END_VAR
     CASE step OF
@@ -1478,7 +1479,7 @@ FUNCTION_BLOCK test_reader_lets_go_on_close
 VAR_OUTPUT DONE : BOOL; END_VAR
 VAR
     step : INT;
-    held : UDINT;
+    held : Acme.Feed.Feed.BYTES_STREAM_READABLE;
     r : Acme.Feed.Feed.TAIL_READER;
 END_VAR
     CASE step OF
@@ -1919,7 +1920,7 @@ FUNCTION_BLOCK test_writer_lets_go_when_its_reader_left
 VAR_OUTPUT DONE : BOOL; END_VAR
 VAR
     started : BOOL;
-    held : UDINT;
+    held : Acme.Drain.Drain.BYTES_STREAM_WRITABLE;
     w : Acme.Drain.Drain.BYTES_STREAM_WRITER;
 END_VAR
     IF NOT started THEN
