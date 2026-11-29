@@ -353,7 +353,8 @@ impl<'db> ToIdeDiagnostic<'db> for TypeError<'db> {
                     .call();
 
                 base_target.with_location(db, &mut diag);
-                let transient = explain_transient(db, *target, *value, &mut diag);
+                let transient =
+                    explain_transient(db, *target, *value, *base_target, false, &mut diag);
                 if *suggest_cast && !transient {
                     explicit_cast_suggestion(db, *target, *value, *expr, &mut diag);
                 }
@@ -405,7 +406,7 @@ impl<'db> ToIdeDiagnostic<'db> for TypeError<'db> {
                     .call();
 
                 base_target.with_location(db, &mut diag);
-                let transient = explain_transient(db, *lhs, *rhs, &mut diag);
+                let transient = explain_transient(db, *lhs, *rhs, *base_target, true, &mut diag);
                 if !transient
                     && !adjustment
                         .as_ref()
@@ -492,6 +493,13 @@ impl<'db> ToIdeDiagnostic<'db> for TypeError<'db> {
                 // `<>` are what it has.
                 if matches!(typ.normalize(db), Type::RefTo(_) | Type::Null) {
                     diag.with_note("references can only be compared with '=' or '<>'".to_string());
+                }
+                if typ.transient_identity(db).is_some() {
+                    diag.with_note(
+                        "a value of a TYPE marked `{transient}` is a handle, which has no \
+                         arithmetic: it is compared, with 0 or with its own TYPE"
+                            .to_string(),
+                    );
                 }
                 diag
             }
@@ -1133,12 +1141,16 @@ pub(crate) fn explain_struct_in_place<'db>(
 
 /// A value of a TYPE marked `{transient}` that meets another type, or the
 /// other way round ([`Type::transient_identity`]): the rule, and what to
-/// write instead. A cast, which [`explicit_cast_suggestion`] would give,
-/// makes a handle no less stale where a new instance finds it.
+/// change. `target` is where the value goes, which declared of the TYPE
+/// would take it, and `comparing` says the two meet in a comparison. A
+/// cast, which [`explicit_cast_suggestion`] would give, makes a handle no
+/// less stale where a new instance finds it.
 pub(crate) fn explain_transient<'db>(
     db: &'db dyn WorkspaceDataBase,
     expected: Type<'db>,
     actual: Type<'db>,
+    target: Type<'db>,
+    comparing: bool,
     diag: &mut IdeDiagnostic,
 ) -> bool {
     let (wanted, given) = (
@@ -1152,12 +1164,31 @@ pub(crate) fn explain_transient<'db>(
         "a TYPE marked `{transient}` converts to no other type, and no other type to it"
             .to_string(),
     );
-    let name = |data_type: crate::hir_def::pous::data_type::DataType<'db>| {
-        data_type.name_with_case(db).text(db).to_string()
+    let arrays = [expected, actual]
+        .iter()
+        .any(|ty| matches!(ty.normalize(db), Type::Array(_)));
+    let of = |data_type: crate::hir_def::pous::data_type::DataType<'db>| {
+        let name = data_type.name_with_case(db).text(db).to_string();
+        match arrays {
+            true => format!("an array of {name}"),
+            false => name,
+        }
+    };
+    let named = match target {
+        Type::Variable((var, None)) => Some(var.name_with_case(db).text(db).to_string()),
+        Type::StructElement(element) => Some(element.name_with_case(db).text(db).to_string()),
+        _ => None,
     };
     diag.with_help(match (wanted, given) {
-        (Some(wanted), _) => format!("give it a value of {}, or 0 for none", name(wanted)),
-        (None, Some(given)) => format!("keep it in a variable of {}", name(given)),
+        (Some(wanted), _) | (None, Some(wanted)) if comparing => {
+            format!("compare it with a {}, or with 0", of(wanted))
+        }
+        (Some(wanted), _) if arrays => format!("give it {}", of(wanted)),
+        (Some(wanted), _) => format!("give it a value of {}, or 0 for none", of(wanted)),
+        (None, Some(given)) => match named {
+            Some(named) => format!("declare '{named}' {}", of(given)),
+            None => format!("keep it in a variable of {}", of(given)),
+        },
         (None, None) => unreachable!("the two TYPEs differ"),
     });
     true

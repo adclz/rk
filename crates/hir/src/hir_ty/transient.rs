@@ -7,6 +7,12 @@
 //! the component model gave that instance does: in another instance the
 //! same number names nothing, or another handle. So it is never retained,
 //! and keeps the value `init` gives it after a warm start.
+//!
+//! A value of a TYPE so marked converts to and from no other type, has no
+//! parts and no arithmetic ([`Type::transient_identity`]): it takes the
+//! literal 0, no handle, and compares with 0 and with its own type. A
+//! `{wasm}` body is the one way its bits cross, which rk-bindgen's helpers
+//! take to move a handle through the words of a result.
 
 use db::WorkspaceDataBase;
 
