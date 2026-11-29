@@ -21,6 +21,135 @@ use super::{checked, hosted};
 use crate::tests::cli::component_host::Host;
 use crate::tests::utils::with_db;
 
+/// A handle in a variant's case, passed to the host and given back: packed
+/// into the words the import takes and read out of the words it gives, by
+/// the helpers the interface writes for the handle's TYPE, which converts
+/// to no other type and has no parts.
+#[rstest]
+fn a_handle_in_a_variant_crosses_its_word_through_its_helpers(mut with_db: RootDatabase) {
+    assert_snapshot!(checked(&mut with_db, r#"
+        package acme:example@0.3.0;
+
+        interface doors {
+            resource door;
+            variant way {
+                through(door),
+                around(u32),
+            }
+            go: func(how: way);
+            pick: func() -> way;
+        }
+
+        world example {
+            import doors;
+        }
+    "#), @r"
+    // acme-example-doors.st
+    NAMESPACE INTERNAL Acme
+    	NAMESPACE Example
+    		NAMESPACE Doors
+    			USING Std.Convert;
+
+    			TYPE {transient} DOOR : UDINT; END_TYPE
+
+    			/* Lets go of `handle`, a handle of `door` the host gave. */
+    			{extern 'acme:example/doors@0.3.0' '[resource-drop]door'}
+    			FUNCTION DOOR_DROP
+    			VAR_INPUT
+    				handle : DOOR;
+    			END_VAR
+    			END_FUNCTION
+
+    			/* The cases of `way`. */
+    			TYPE WAY_KIND : USINT (
+    				THROUGH := 0,
+    				AROUND := 1
+    			); END_TYPE
+
+    			TYPE WAY : STRUCT
+    				kind : WAY_KIND;
+    				through : DOOR;
+    				around : UDINT;
+    			END_STRUCT END_TYPE
+
+    			/* `go` as the host takes it: its parameters as the canonical ABI passes
+    			   them, which `GO` packs. */
+    			{extern 'acme:example/doors@0.3.0' 'go'}
+    			FUNCTION PRIVATE GO_RAW
+    			VAR_INPUT
+    				a0 : DWORD;
+    				a1 : DWORD;
+    			END_VAR
+    			END_FUNCTION
+
+    			FUNCTION GO
+    			VAR_INPUT
+    				how : WAY;
+    			END_VAR
+    			VAR
+    				a0 : DWORD;
+    				a1 : DWORD;
+    			END_VAR
+    				a0 := 0;
+    				a1 := 0;
+    				a0.%B0 := USINT_TO_BYTE(how.kind);
+    				CASE how.kind OF
+    					WAY_KIND#THROUGH:
+    						a1 := DOOR_TO_DWORD(how.through);
+    					WAY_KIND#AROUND:
+    						a1 := UDINT_TO_DWORD(how.around);
+    				END_CASE;
+    				GO_RAW(a0 := a0, a1 := a1);
+    			END_FUNCTION
+
+    			/* `pick` as the host gives it: its result in words of 8 bytes, as the
+    			   canonical ABI lays it out, which `PICK` reads. */
+    			{extern 'acme:example/doors@0.3.0' 'pick'}
+    			FUNCTION PRIVATE PICK_RAW
+    			VAR_OUTPUT
+    				w0 : LWORD;
+    				w1 : LWORD;
+    			END_VAR
+    			END_FUNCTION
+
+    			FUNCTION PICK : WAY
+    			VAR
+    				w0 : LWORD;
+    				w1 : LWORD;
+    			END_VAR
+    				PICK_RAW(w0 => w0, w1 => w1);
+    				PICK.through := 0;
+    				PICK.around := 0;
+    				PICK.kind := BYTE_TO_USINT(w0.%B0);
+    				CASE PICK.kind OF
+    					WAY_KIND#THROUGH:
+    						PICK.through := DWORD_TO_DOOR(w0.%D1);
+    					WAY_KIND#AROUND:
+    						PICK.around := DWORD_TO_UDINT(w0.%D1);
+    				END_CASE;
+    			END_FUNCTION
+
+    			/* The `DOOR` whose 4 bytes `bits` are, as a word holds a handle. */
+    			FUNCTION PRIVATE DWORD_TO_DOOR : DOOR
+    			VAR_INPUT
+    				bits : DWORD;
+    			END_VAR
+    				{wasm 'nop' (params bits) (result DWORD_TO_DOOR)}
+    			END_FUNCTION
+
+    			/* The 4 bytes of `handle`, a `DOOR`, as a word holds a handle. */
+    			FUNCTION PRIVATE DOOR_TO_DWORD : DWORD
+    			VAR_INPUT
+    				handle : DOOR;
+    			END_VAR
+    				{wasm 'nop' (params handle) (result DOOR_TO_DWORD)}
+    			END_FUNCTION
+    		END_NAMESPACE
+    	END_NAMESPACE
+    END_NAMESPACE
+    ");
+}
+
 /// A result with a value and an error.
 #[rstest]
 fn a_result_with_a_value_and_an_error_is_read_out_of_words(mut with_db: RootDatabase) {
@@ -247,8 +376,16 @@ fn a_result_with_a_value_and_an_error_is_read_out_of_words(mut with_db: RootData
     							error.other_is_some := w1.%X0;
     					END_CASE;
     				ELSE
-    					value.%D0 := w0.%D1;
+    					value := DWORD_TO_SOCKET(w0.%D1);
     				END_IF;
+    			END_FUNCTION
+
+    			/* The `SOCKET` whose 4 bytes `bits` are, as a word holds a handle. */
+    			FUNCTION PRIVATE DWORD_TO_SOCKET : SOCKET
+    			VAR_INPUT
+    				bits : DWORD;
+    			END_VAR
+    				{wasm 'nop' (params bits) (result DWORD_TO_SOCKET)}
     			END_FUNCTION
     		END_NAMESPACE
     	END_NAMESPACE
