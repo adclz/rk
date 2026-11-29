@@ -208,9 +208,10 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				   empty text. */
     				DONE : BOOL;
     				/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
-    				   or a new instance of the component cut the write under way. The stream
-    				   does not open again after `CLOSE`, nor in the same instance of the
-    				   component once the reader went. */
+    				   or a new instance of the component cut the write under way, and until
+    				   the next request. The stream does not open again after `CLOSE`, nor in
+    				   the same instance of the component once the reader went, and a request
+    				   then turns it TRUE again. */
     				ERROR : BOOL;
     			END_VAR
     			VAR
@@ -349,9 +350,10 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				   for none. */
     				DONE : BOOL;
     				/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
-    				   or a new instance of the component cut the write under way. The stream
-    				   does not open again after `CLOSE`, nor in the same instance of the
-    				   component once the reader went. */
+    				   or a new instance of the component cut the write under way, and until
+    				   the next request. The stream does not open again after `CLOSE`, nor in
+    				   the same instance of the component once the reader went, and a request
+    				   then turns it TRUE again. */
     				ERROR : BOOL;
     			END_VAR
     			VAR
@@ -522,7 +524,9 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
     				   a new instance of the component cut the request under way, or the
     				   `result<_, error-code>` from `send` is an error, whose `error-code` is
-    				   in `ERRORID`. */
+    				   in `ERRORID`. It stays TRUE until the next request, which turns it TRUE
+    				   again after `CLOSE`, and in the same instance of the component once the
+    				   reader went or the `result<_, error-code>` was an error. */
     				ERROR : BOOL;
     				/* The `error-code` of the `result<_, error-code>` from `send`, when it is
     				   an error, which turns `ERROR` TRUE. */
@@ -538,6 +542,7 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				future : RESULT_FUTURE_READABLE;
     				{transient} answer : RESULT_FUTURE_GET;
     			END_VAR
+    				DONE := FALSE;
     				// A new instance of the component cut the request under way: the
     				// stream went with the old one, and the request ends with ERROR.
     				IF BUSY AND NOT open THEN
@@ -597,7 +602,9 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
     				   a new instance of the component cut the request under way, or the
     				   `result<_, error-code>` from `send` is an error, whose `error-code` is
-    				   in `ERRORID`. */
+    				   in `ERRORID`. It stays TRUE until the next request, which turns it TRUE
+    				   again after `CLOSE`, and in the same instance of the component once the
+    				   reader went or the `result<_, error-code>` was an error. */
     				ERROR : BOOL;
     				/* The `error-code` of the `result<_, error-code>` from `send`, when it is
     				   an error, which turns `ERROR` TRUE. */
@@ -613,6 +620,7 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				future : RESULT_FUTURE_READABLE;
     				{transient} answer : RESULT_FUTURE_GET;
     			END_VAR
+    				DONE := FALSE;
     				// A new instance of the component cut the request under way: the
     				// stream went with the old one, and the request ends with ERROR.
     				IF BUSY AND NOT open THEN
@@ -667,7 +675,9 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				OUT : STRING[4096];
     				/* TRUE once a new instance of the component cut the read under way, or the
     				   `result<_, error-code>` from `receive` is an error, whose `error-code`
-    				   is in `ERRORID`. */
+    				   is in `ERRORID`. A cut read leaves it TRUE until a request opens the
+    				   stream again, and an error of the `result<_, error-code>` keeps it TRUE
+    				   in the same instance of the component. */
     				ERROR : BOOL;
     				/* The `error-code` of the `result<_, error-code>` from `receive`, when it
     				   is an error, which turns `ERROR` TRUE. */
@@ -779,7 +789,9 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				COUNT : UDINT;
     				/* TRUE once a new instance of the component cut the read under way, or the
     				   `result<_, error-code>` from `receive` is an error, whose `error-code`
-    				   is in `ERRORID`. */
+    				   is in `ERRORID`. A cut read leaves it TRUE until a request opens the
+    				   stream again, and an error of the `result<_, error-code>` keeps it TRUE
+    				   in the same instance of the component. */
     				ERROR : BOOL;
     				/* The `error-code` of the `result<_, error-code>` from `receive`, when it
     				   is an error, which turns `ERROR` TRUE. */
@@ -872,9 +884,11 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     	END_NAMESPACE
     END_NAMESPACE
     /* Not generated:
-       - `BYTES_STREAM_CANCEL_READ` and `BYTES_STREAM_CANCEL_WRITE`: a cancel
-         blocks the scan.
-       - `RESULT_FUTURE_CANCEL_READ`: a cancel blocks the scan. */
+       - `BYTES_STREAM_CANCEL_READ` and `BYTES_STREAM_CANCEL_WRITE`: rk has no
+         asynchronous cancel yet, and a synchronous one traps on an end a copy
+         waits on.
+       - `RESULT_FUTURE_CANCEL_READ`: rk has no asynchronous cancel yet, and a
+         synchronous one traps on an end a copy waits on. */
 
     // acme-example-other.st
     NAMESPACE INTERNAL Acme
@@ -996,9 +1010,10 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				   empty text. */
     				DONE : BOOL;
     				/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
-    				   or a new instance of the component cut the write under way. The stream
-    				   does not open again after `CLOSE`, nor in the same instance of the
-    				   component once the reader went. */
+    				   or a new instance of the component cut the write under way, and until
+    				   the next request. The stream does not open again after `CLOSE`, nor in
+    				   the same instance of the component once the reader went, and a request
+    				   then turns it TRUE again. */
     				ERROR : BOOL;
     			END_VAR
     			VAR
@@ -1137,9 +1152,10 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				   for none. */
     				DONE : BOOL;
     				/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
-    				   or a new instance of the component cut the write under way. The stream
-    				   does not open again after `CLOSE`, nor in the same instance of the
-    				   component once the reader went. */
+    				   or a new instance of the component cut the write under way, and until
+    				   the next request. The stream does not open again after `CLOSE`, nor in
+    				   the same instance of the component once the reader went, and a request
+    				   then turns it TRUE again. */
     				ERROR : BOOL;
     			END_VAR
     			VAR
@@ -1302,7 +1318,9 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
     				   a new instance of the component cut the request under way, or the
     				   `result<_, error-code>` from `relay` is an error, whose `error-code` is
-    				   in `ERRORID`. */
+    				   in `ERRORID`. It stays TRUE until the next request, which turns it TRUE
+    				   again after `CLOSE`, and in the same instance of the component once the
+    				   reader went or the `result<_, error-code>` was an error. */
     				ERROR : BOOL;
     				/* The `error-code` of the `result<_, error-code>` from `relay`, when it is
     				   an error, which turns `ERROR` TRUE. */
@@ -1319,6 +1337,7 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				future : RESULT_FUTURE_READABLE;
     				{transient} answer : RESULT_FUTURE_GET;
     			END_VAR
+    				DONE := FALSE;
     				// A new instance of the component cut the request under way: the
     				// stream went with the old one, and the request ends with ERROR.
     				IF BUSY AND NOT open THEN
@@ -1378,7 +1397,9 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
     				   a new instance of the component cut the request under way, or the
     				   `result<_, error-code>` from `relay` is an error, whose `error-code` is
-    				   in `ERRORID`. */
+    				   in `ERRORID`. It stays TRUE until the next request, which turns it TRUE
+    				   again after `CLOSE`, and in the same instance of the component once the
+    				   reader went or the `result<_, error-code>` was an error. */
     				ERROR : BOOL;
     				/* The `error-code` of the `result<_, error-code>` from `relay`, when it is
     				   an error, which turns `ERROR` TRUE. */
@@ -1395,6 +1416,7 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				future : RESULT_FUTURE_READABLE;
     				{transient} answer : RESULT_FUTURE_GET;
     			END_VAR
+    				DONE := FALSE;
     				// A new instance of the component cut the request under way: the
     				// stream went with the old one, and the request ends with ERROR.
     				IF BUSY AND NOT open THEN
@@ -1431,8 +1453,10 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     	END_NAMESPACE
     END_NAMESPACE
     /* Not generated:
-       - `BYTES_STREAM_CANCEL_WRITE`: a cancel blocks the scan.
-       - `RESULT_FUTURE_CANCEL_READ`: a cancel blocks the scan. */
+       - `BYTES_STREAM_CANCEL_WRITE`: rk has no asynchronous cancel yet, and a
+         synchronous one traps on an end a copy waits on.
+       - `RESULT_FUTURE_CANCEL_READ`: rk has no asynchronous cancel yet, and a
+         synchronous one traps on an end a copy waits on. */
     ");
 }
 
@@ -1615,9 +1639,10 @@ fn the_place_counts_streams_and_futures_together(mut with_db: RootDatabase) {
     				   empty text. */
     				DONE : BOOL;
     				/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
-    				   or a new instance of the component cut the write under way. The stream
-    				   does not open again after `CLOSE`, nor in the same instance of the
-    				   component once the reader went. */
+    				   or a new instance of the component cut the write under way, and until
+    				   the next request. The stream does not open again after `CLOSE`, nor in
+    				   the same instance of the component once the reader went, and a request
+    				   then turns it TRUE again. */
     				ERROR : BOOL;
     			END_VAR
     			VAR
@@ -1756,9 +1781,10 @@ fn the_place_counts_streams_and_futures_together(mut with_db: RootDatabase) {
     				   for none. */
     				DONE : BOOL;
     				/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
-    				   or a new instance of the component cut the write under way. The stream
-    				   does not open again after `CLOSE`, nor in the same instance of the
-    				   component once the reader went. */
+    				   or a new instance of the component cut the write under way, and until
+    				   the next request. The stream does not open again after `CLOSE`, nor in
+    				   the same instance of the component once the reader went, and a request
+    				   then turns it TRUE again. */
     				ERROR : BOOL;
     			END_VAR
     			VAR
@@ -1855,8 +1881,10 @@ fn the_place_counts_streams_and_futures_together(mut with_db: RootDatabase) {
     END_NAMESPACE
     /* Not generated:
        - `U32_FUTURE_WRITE`: a future's write is not imported yet.
-       - `U32_FUTURE_CANCEL_WRITE`: a cancel blocks the scan.
-       - `BYTES_STREAM_CANCEL_WRITE`: a cancel blocks the scan. */
+       - `U32_FUTURE_CANCEL_WRITE`: rk has no asynchronous cancel yet, and a
+         synchronous one traps on an end a copy waits on.
+       - `BYTES_STREAM_CANCEL_WRITE`: rk has no asynchronous cancel yet, and a
+         synchronous one traps on an end a copy waits on. */
     ");
 }
 
@@ -1930,7 +1958,8 @@ fn a_stream_of_handles_is_read_into_an_array(mut with_db: RootDatabase) {
     	END_NAMESPACE
     END_NAMESPACE
     /* Not generated:
-       - `CONNECTION_STREAM_CANCEL_READ`: a cancel blocks the scan. */
+       - `CONNECTION_STREAM_CANCEL_READ`: rk has no asynchronous cancel yet,
+         and a synchronous one traps on an end a copy waits on. */
     ");
 }
 
@@ -2159,12 +2188,14 @@ fn a_stream_of_anything_else_is_made_and_dropped(mut with_db: RootDatabase) {
     /* Not generated:
        - `U32_STREAM_READ`: a stream's read moves bytes or handles only.
        - `U32_STREAM_WRITE`: a stream's write moves bytes only.
-       - `U32_STREAM_CANCEL_READ` and `U32_STREAM_CANCEL_WRITE`: a cancel
-         blocks the scan.
+       - `U32_STREAM_CANCEL_READ` and `U32_STREAM_CANCEL_WRITE`: rk has no
+         asynchronous cancel yet, and a synchronous one traps on an end a copy
+         waits on.
        - `EVENT_STREAM_READ`: a stream's read moves bytes or handles only.
        - `EVENT_STREAM_WRITE`: a stream's write moves bytes only.
-       - `EVENT_STREAM_CANCEL_READ` and `EVENT_STREAM_CANCEL_WRITE`: a cancel
-         blocks the scan. */
+       - `EVENT_STREAM_CANCEL_READ` and `EVENT_STREAM_CANCEL_WRITE`: rk has no
+         asynchronous cancel yet, and a synchronous one traps on an end a copy
+         waits on. */
     ");
 }
 
@@ -2203,12 +2234,12 @@ fn a_write_left_out_says_why(mut with_db: RootDatabase) {
     assert_snapshot!(summary(&bindings.files), @r"
     acme-example-hand.st: CONNECTION_STREAM_READABLE, CONNECTION_STREAM_WRITABLE, U32_FUTURE_READABLE, U32_FUTURE_WRITABLE, CONNECTION, CONNECTION_DROP, ACCEPT, CONNECTION_STREAM_NEW, CONNECTION_STREAM_READ, CONNECTION_STREAM_DROP_READABLE, CONNECTION_STREAM_DROP_WRITABLE, HAND_OVER, LATER, U32_FUTURE_NEW, U32_FUTURE_READ, U32_FUTURE_DROP_READABLE, U32_FUTURE_DROP_WRITABLE, U32_FUTURE_GET, GIVE
         left out `CONNECTION_STREAM_WRITE`: a stream's write moves bytes only
-        left out `CONNECTION_STREAM_CANCEL_READ` and `CONNECTION_STREAM_CANCEL_WRITE`: a cancel blocks the scan
+        left out `CONNECTION_STREAM_CANCEL_READ` and `CONNECTION_STREAM_CANCEL_WRITE`: rk has no asynchronous cancel yet, and a synchronous one traps on an end a copy waits on
         left out `U32_FUTURE_WRITE`: a future's write is not imported yet
-        left out `U32_FUTURE_CANCEL_READ` and `U32_FUTURE_CANCEL_WRITE`: a cancel blocks the scan
+        left out `U32_FUTURE_CANCEL_READ` and `U32_FUTURE_CANCEL_WRITE`: rk has no asynchronous cancel yet, and a synchronous one traps on an end a copy waits on
     acme-example-keep.st: CONNECTION_STREAM_READABLE, U32_FUTURE_READABLE, CONNECTION, CONNECTION_DROP, ACCEPT, CONNECTION_STREAM_READ, CONNECTION_STREAM_DROP_READABLE, LATER, U32_FUTURE_READ, U32_FUTURE_DROP_READABLE, U32_FUTURE_GET
-        left out `CONNECTION_STREAM_CANCEL_READ`: a cancel blocks the scan
-        left out `U32_FUTURE_CANCEL_READ`: a cancel blocks the scan
+        left out `CONNECTION_STREAM_CANCEL_READ`: rk has no asynchronous cancel yet, and a synchronous one traps on an end a copy waits on
+        left out `U32_FUTURE_CANCEL_READ`: rk has no asynchronous cancel yet, and a synchronous one traps on an end a copy waits on
     ");
 }
 
@@ -2290,9 +2321,10 @@ fn a_function_that_takes_a_stream_has_a_writer(mut with_db: RootDatabase) {
     	   empty text. */
     	DONE : BOOL;
     	/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
-    	   or a new instance of the component cut the write under way. The stream
-    	   does not open again after `CLOSE`, nor in the same instance of the
-    	   component once the reader went. */
+    	   or a new instance of the component cut the write under way, and until
+    	   the next request. The stream does not open again after `CLOSE`, nor in
+    	   the same instance of the component once the reader went, and a request
+    	   then turns it TRUE again. */
     	ERROR : BOOL;
     END_VAR
     VAR
@@ -2301,6 +2333,7 @@ fn a_function_that_takes_a_stream_has_a_writer(mut with_db: RootDatabase) {
     	closed : BOOL;
     	stream : BYTES_STREAM_WRITER;
     END_VAR
+    	DONE := FALSE;
     	// A new instance of the component cut the request under way: the
     	// stream went with the old one, and the request ends with ERROR.
     	IF BUSY AND NOT open THEN
@@ -2346,9 +2379,10 @@ fn a_function_that_takes_a_stream_has_a_writer(mut with_db: RootDatabase) {
     	   empty text. */
     	DONE : BOOL;
     	/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
-    	   or a new instance of the component cut the write under way. The stream
-    	   does not open again after `CLOSE`, nor in the same instance of the
-    	   component once the reader went. */
+    	   or a new instance of the component cut the write under way, and until
+    	   the next request. The stream does not open again after `CLOSE`, nor in
+    	   the same instance of the component once the reader went, and a request
+    	   then turns it TRUE again. */
     	ERROR : BOOL;
     	/* TRUE once the `future<u32>` from `post` has its value. */
     	ENDED : BOOL;
@@ -2363,6 +2397,7 @@ fn a_function_that_takes_a_stream_has_a_writer(mut with_db: RootDatabase) {
     	future : U32_FUTURE_READABLE;
     	{transient} answer : U32_FUTURE_GET;
     END_VAR
+    	DONE := FALSE;
     	// A new instance of the component cut the request under way: the
     	// stream went with the old one, and the request ends with ERROR.
     	IF BUSY AND NOT open THEN
@@ -2415,9 +2450,10 @@ fn a_function_that_takes_a_stream_has_a_writer(mut with_db: RootDatabase) {
     	   empty text. */
     	DONE : BOOL;
     	/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
-    	   or a new instance of the component cut the write under way. The stream
-    	   does not open again after `CLOSE`, nor in the same instance of the
-    	   component once the reader went. */
+    	   or a new instance of the component cut the write under way, and until
+    	   the next request. The stream does not open again after `CLOSE`, nor in
+    	   the same instance of the component once the reader went, and a request
+    	   then turns it TRUE again. */
     	ERROR : BOOL;
     END_VAR
     VAR
@@ -2426,6 +2462,7 @@ fn a_function_that_takes_a_stream_has_a_writer(mut with_db: RootDatabase) {
     	closed : BOOL;
     	stream : BYTES_STREAM_WRITER;
     END_VAR
+    	DONE := FALSE;
     	// A new instance of the component cut the request under way: the
     	// stream went with the old one, and the request ends with ERROR.
     	IF BUSY AND NOT open THEN
@@ -2471,9 +2508,10 @@ fn a_function_that_takes_a_stream_has_a_writer(mut with_db: RootDatabase) {
     	   empty text. */
     	DONE : BOOL;
     	/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
-    	   or a new instance of the component cut the write under way. The stream
-    	   does not open again after `CLOSE`, nor in the same instance of the
-    	   component once the reader went. */
+    	   or a new instance of the component cut the write under way, and until
+    	   the next request. The stream does not open again after `CLOSE`, nor in
+    	   the same instance of the component once the reader went, and a request
+    	   then turns it TRUE again. */
     	ERROR : BOOL;
     END_VAR
     VAR
@@ -2482,6 +2520,7 @@ fn a_function_that_takes_a_stream_has_a_writer(mut with_db: RootDatabase) {
     	closed : BOOL;
     	stream : BYTES_STREAM_WRITER;
     END_VAR
+    	DONE := FALSE;
     	// A new instance of the component cut the request under way: the
     	// stream went with the old one, and the request ends with ERROR.
     	IF BUSY AND NOT open THEN
@@ -2530,9 +2569,10 @@ fn a_function_that_takes_a_stream_has_a_writer(mut with_db: RootDatabase) {
     	   empty text. `done_` is a parameter of `upload`. */
     	DONE : BOOL;
     	/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
-    	   or a new instance of the component cut the write under way. The stream
-    	   does not open again after `CLOSE`, nor in the same instance of the
-    	   component once the reader went. */
+    	   or a new instance of the component cut the write under way, and until
+    	   the next request. The stream does not open again after `CLOSE`, nor in
+    	   the same instance of the component once the reader went, and a request
+    	   then turns it TRUE again. */
     	ERROR : BOOL;
     	/* TRUE once `upload` has returned. */
     	ENDED : BOOL;
@@ -2546,6 +2586,7 @@ fn a_function_that_takes_a_stream_has_a_writer(mut with_db: RootDatabase) {
     	stream : BYTES_STREAM_WRITER;
     	{transient} call : Acme.Example.Pipe.UPLOAD;
     END_VAR
+    	DONE := FALSE;
     	// A new instance of the component cut the request under way: the
     	// stream went with the old one, and the request ends with ERROR.
     	IF BUSY AND NOT open THEN
@@ -2599,9 +2640,10 @@ fn a_function_that_takes_a_stream_has_a_writer(mut with_db: RootDatabase) {
     	   empty text. */
     	DONE : BOOL;
     	/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
-    	   or a new instance of the component cut the write under way. The stream
-    	   does not open again after `CLOSE`, nor in the same instance of the
-    	   component once the reader went. */
+    	   or a new instance of the component cut the write under way, and until
+    	   the next request. The stream does not open again after `CLOSE`, nor in
+    	   the same instance of the component once the reader went, and a request
+    	   then turns it TRUE again. */
     	ERROR : BOOL;
     	/* TRUE once `push` has returned. */
     	ENDED : BOOL;
@@ -2613,6 +2655,7 @@ fn a_function_that_takes_a_stream_has_a_writer(mut with_db: RootDatabase) {
     	stream : BYTES_STREAM_WRITER;
     	{transient} call : Acme.Example.Pipe.PUSH;
     END_VAR
+    	DONE := FALSE;
     	// A new instance of the component cut the request under way: the
     	// stream went with the old one, and the request ends with ERROR.
     	IF BUSY AND NOT open THEN
@@ -2703,7 +2746,10 @@ fn a_writer_s_outputs_say_what_they_hold_in_wit(mut with_db: RootDatabase) {
     	DONE : BOOL;
     	/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
     	   a new instance of the component cut the request under way, or the
-    	   `result<u32>` from `measure` is an error. */
+    	   `result<u32>` from `measure` is an error. It stays TRUE until the next
+    	   request, which turns it TRUE again after `CLOSE`, and in the same
+    	   instance of the component once the reader went or the `result<u32>` was
+    	   an error. */
     	ERROR : BOOL;
     	/* TRUE once the `future<result<u32>>` from `measure` has its value. */
     	ENDED : BOOL;
@@ -2717,9 +2763,10 @@ fn a_writer_s_outputs_say_what_they_hold_in_wit(mut with_db: RootDatabase) {
     	   empty text. */
     	DONE : BOOL;
     	/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
-    	   or a new instance of the component cut the write under way. The stream
-    	   does not open again after `CLOSE`, nor in the same instance of the
-    	   component once the reader went. */
+    	   or a new instance of the component cut the write under way, and until
+    	   the next request. The stream does not open again after `CLOSE`, nor in
+    	   the same instance of the component once the reader went, and a request
+    	   then turns it TRUE again. */
     	ERROR : BOOL;
     	/* TRUE once the `future<option<u32>>` from `maybe` has its value. */
     	ENDED : BOOL;
@@ -2735,9 +2782,10 @@ fn a_writer_s_outputs_say_what_they_hold_in_wit(mut with_db: RootDatabase) {
     	   empty text. */
     	DONE : BOOL;
     	/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
-    	   or a new instance of the component cut the write under way. The stream
-    	   does not open again after `CLOSE`, nor in the same instance of the
-    	   component once the reader went. */
+    	   or a new instance of the component cut the write under way, and until
+    	   the next request. The stream does not open again after `CLOSE`, nor in
+    	   the same instance of the component once the reader went, and a request
+    	   then turns it TRUE again. */
     	ERROR : BOOL;
     	/* TRUE once the `future<tuple<u32, u8>>` from `pair` has its value. */
     	ENDED : BOOL;
@@ -2755,7 +2803,9 @@ fn a_writer_s_outputs_say_what_they_hold_in_wit(mut with_db: RootDatabase) {
     	/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
     	   a new instance of the component cut the request under way, or the
     	   `result<u64, error-code>` from `sized` is an error, whose `error-code`
-    	   is in `ERRORID`. */
+    	   is in `ERRORID`. It stays TRUE until the next request, which turns it
+    	   TRUE again after `CLOSE`, and in the same instance of the component once
+    	   the reader went or the `result<u64, error-code>` was an error. */
     	ERROR : BOOL;
     	/* The `error-code` of the `result<u64, error-code>` from `sized`, when it
     	   is an error, which turns `ERROR` TRUE. */
@@ -2835,7 +2885,8 @@ fn a_function_that_gives_a_stream_has_a_reader(mut with_db: RootDatabase) {
     	/* What the last read gave: empty once the stream has ended, nothing more
     	   coming. */
     	OUT : STRING[4096];
-    	/* TRUE once a new instance of the component cut the read under way. */
+    	/* TRUE once a new instance of the component cut the read under way. A cut
+    	   read leaves it TRUE until a request opens the stream again. */
     	ERROR : BOOL;
     	/* TRUE once the stream has ended: the writer let go, or `CLOSE`. */
     	ENDED : BOOL;
@@ -2934,7 +2985,9 @@ fn a_function_that_gives_a_stream_has_a_reader(mut with_db: RootDatabase) {
     	OUT : STRING[4096];
     	/* TRUE once a new instance of the component cut the read under way, or the
     	   `result<_, error-code>` from `read-via-stream` is an error, whose
-    	   `error-code` is in `ERRORID`. */
+    	   `error-code` is in `ERRORID`. A cut read leaves it TRUE until a request
+    	   opens the stream again, and an error of the `result<_, error-code>`
+    	   keeps it TRUE in the same instance of the component. */
     	ERROR : BOOL;
     	/* The `error-code` of the `result<_, error-code>` from `read-via-stream`,
     	   when it is an error, which turns `ERROR` TRUE. */
@@ -3041,7 +3094,8 @@ fn a_function_that_gives_a_stream_has_a_reader(mut with_db: RootDatabase) {
     	/* What the last read gave: empty once the stream has ended, nothing more
     	   coming. */
     	OUT : STRING[4096];
-    	/* TRUE once a new instance of the component cut the read under way. */
+    	/* TRUE once a new instance of the component cut the read under way. A cut
+    	   read leaves it TRUE until a request opens the stream again. */
     	ERROR : BOOL;
     	/* TRUE once the stream has ended: the writer let go, or `CLOSE`. */
     	ENDED : BOOL;
@@ -3134,7 +3188,8 @@ fn a_function_that_gives_a_stream_has_a_reader(mut with_db: RootDatabase) {
     	/* What the last read gave: empty once the stream has ended, nothing more
     	   coming. */
     	OUT : STRING[4096];
-    	/* TRUE once a new instance of the component cut the read under way. */
+    	/* TRUE once a new instance of the component cut the read under way. A cut
+    	   read leaves it TRUE until a request opens the stream again. */
     	ERROR : BOOL;
     	/* TRUE once the stream has ended: the writer let go, or `CLOSE`. */
     	ENDED : BOOL;
@@ -3229,7 +3284,8 @@ fn a_function_that_gives_a_stream_has_a_reader(mut with_db: RootDatabase) {
     	/* What the last read gave: empty once the stream has ended, nothing more
     	   coming. */
     	OUT : STRING[4096];
-    	/* TRUE once a new instance of the component cut the read under way. */
+    	/* TRUE once a new instance of the component cut the read under way. A cut
+    	   read leaves it TRUE until a request opens the stream again. */
     	ERROR : BOOL;
     	/* TRUE once the stream has ended and the `future<u32>` from `fetch` has
     	   its value. */
@@ -3419,9 +3475,10 @@ fn a_writer_and_a_reader_have_an_array_form(mut with_db: RootDatabase) {
     	   for none. */
     	DONE : BOOL;
     	/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
-    	   or a new instance of the component cut the write under way. The stream
-    	   does not open again after `CLOSE`, nor in the same instance of the
-    	   component once the reader went. */
+    	   or a new instance of the component cut the write under way, and until
+    	   the next request. The stream does not open again after `CLOSE`, nor in
+    	   the same instance of the component once the reader went, and a request
+    	   then turns it TRUE again. */
     	ERROR : BOOL;
     END_VAR
     VAR
@@ -3538,9 +3595,10 @@ fn a_writer_and_a_reader_have_an_array_form(mut with_db: RootDatabase) {
     	   for none. */
     	DONE : BOOL;
     	/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
-    	   or a new instance of the component cut the write under way. The stream
-    	   does not open again after `CLOSE`, nor in the same instance of the
-    	   component once the reader went. */
+    	   or a new instance of the component cut the write under way, and until
+    	   the next request. The stream does not open again after `CLOSE`, nor in
+    	   the same instance of the component once the reader went, and a request
+    	   then turns it TRUE again. */
     	ERROR : BOOL;
     	/* TRUE once the `future<u32>` from `post` has its value. */
     	ENDED : BOOL;
@@ -3555,6 +3613,7 @@ fn a_writer_and_a_reader_have_an_array_form(mut with_db: RootDatabase) {
     	future : U32_FUTURE_READABLE;
     	{transient} answer : U32_FUTURE_GET;
     END_VAR
+    	DONE := FALSE;
     	// A new instance of the component cut the request under way: the
     	// stream went with the old one, and the request ends with ERROR.
     	IF BUSY AND NOT open THEN
@@ -3609,7 +3668,8 @@ fn a_writer_and_a_reader_have_an_array_form(mut with_db: RootDatabase) {
     	/* How many bytes the last read gave: 0 once the stream has ended, nothing
     	   more coming. */
     	COUNT : UDINT;
-    	/* TRUE once a new instance of the component cut the read under way. */
+    	/* TRUE once a new instance of the component cut the read under way. A cut
+    	   read leaves it TRUE until a request opens the stream again. */
     	ERROR : BOOL;
     	/* TRUE once the stream has ended: the writer let go, or `CLOSE`. */
     	ENDED : BOOL;
@@ -4123,15 +4183,22 @@ fn a_future_s_value_comes_back_as_outputs(mut with_db: RootDatabase) {
     	END_NAMESPACE
     END_NAMESPACE
     /* Not generated:
-       - `UNIT_FUTURE_CANCEL_READ`: a cancel blocks the scan.
-       - `U32_FUTURE_CANCEL_READ`: a cancel blocks the scan.
-       - `RESULT_FUTURE_CANCEL_READ`: a cancel blocks the scan.
-       - `OPTION_S64_FUTURE_CANCEL_READ`: a cancel blocks the scan.
-       - `POINT_FUTURE_CANCEL_READ`: a cancel blocks the scan.
+       - `UNIT_FUTURE_CANCEL_READ`: rk has no asynchronous cancel yet, and a
+         synchronous one traps on an end a copy waits on.
+       - `U32_FUTURE_CANCEL_READ`: rk has no asynchronous cancel yet, and a
+         synchronous one traps on an end a copy waits on.
+       - `RESULT_FUTURE_CANCEL_READ`: rk has no asynchronous cancel yet, and a
+         synchronous one traps on an end a copy waits on.
+       - `OPTION_S64_FUTURE_CANCEL_READ`: rk has no asynchronous cancel yet,
+         and a synchronous one traps on an end a copy waits on.
+       - `POINT_FUTURE_CANCEL_READ`: rk has no asynchronous cancel yet, and a
+         synchronous one traps on an end a copy waits on.
        - `STRING_FUTURE_READ`: its value holds a string, which a read cannot
          give back yet.
-       - `STRING_FUTURE_CANCEL_READ`: a cancel blocks the scan.
-       - `RESULT_U64_FUTURE_CANCEL_READ`: a cancel blocks the scan. */
+       - `STRING_FUTURE_CANCEL_READ`: rk has no asynchronous cancel yet, and a
+         synchronous one traps on an end a copy waits on.
+       - `RESULT_U64_FUTURE_CANCEL_READ`: rk has no asynchronous cancel yet,
+         and a synchronous one traps on an end a copy waits on. */
     ");
 }
 
@@ -4160,7 +4227,7 @@ fn a_built_in_named_like_a_function_gives_way(mut with_db: RootDatabase) {
     assert_snapshot!(summary(&bindings.files), @r"
     acme-example-feeds.st: EVENT_STREAM_READABLE, EVENT, EVENT_STREAM_DROP_READABLE, FEED, EVENT_STREAM_DROP_READABLE_
         left out `EVENT_STREAM_READ`: a stream's read moves bytes or handles only
-        left out `EVENT_STREAM_CANCEL_READ`: a cancel blocks the scan
+        left out `EVENT_STREAM_CANCEL_READ`: rk has no asynchronous cancel yet, and a synchronous one traps on an end a copy waits on
     ");
 }
 
@@ -4373,8 +4440,10 @@ fn a_future_s_value_keeps_away_from_its_block_s_names(mut with_db: RootDatabase)
     	END_NAMESPACE
     END_NAMESPACE
     /* Not generated:
-       - `STATE_FUTURE_CANCEL_READ`: a cancel blocks the scan.
-       - `REPORT_FUTURE_CANCEL_READ`: a cancel blocks the scan. */
+       - `STATE_FUTURE_CANCEL_READ`: rk has no asynchronous cancel yet, and a
+         synchronous one traps on an end a copy waits on.
+       - `REPORT_FUTURE_CANCEL_READ`: rk has no asynchronous cancel yet, and a
+         synchronous one traps on an end a copy waits on. */
     ");
 }
 
@@ -4518,9 +4587,10 @@ fn std_s_built_ins() {
     				   empty text. */
     				DONE : BOOL;
     				/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
-    				   or a new instance of the component cut the write under way. The stream
-    				   does not open again after `CLOSE`, nor in the same instance of the
-    				   component once the reader went. */
+    				   or a new instance of the component cut the write under way, and until
+    				   the next request. The stream does not open again after `CLOSE`, nor in
+    				   the same instance of the component once the reader went, and a request
+    				   then turns it TRUE again. */
     				ERROR : BOOL;
     			END_VAR
     			VAR
@@ -4659,9 +4729,10 @@ fn std_s_built_ins() {
     				   for none. */
     				DONE : BOOL;
     				/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
-    				   or a new instance of the component cut the write under way. The stream
-    				   does not open again after `CLOSE`, nor in the same instance of the
-    				   component once the reader went. */
+    				   or a new instance of the component cut the write under way, and until
+    				   the next request. The stream does not open again after `CLOSE`, nor in
+    				   the same instance of the component once the reader went, and a request
+    				   then turns it TRUE again. */
     				ERROR : BOOL;
     			END_VAR
     			VAR
@@ -4824,7 +4895,10 @@ fn std_s_built_ins() {
     				/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
     				   a new instance of the component cut the request under way, or the
     				   `result<_, error-code>` from `write-via-stream` is an error, whose
-    				   `error-code` is in `ERRORID`. */
+    				   `error-code` is in `ERRORID`. It stays TRUE until the next request,
+    				   which turns it TRUE again after `CLOSE`, and in the same instance of the
+    				   component once the reader went or the `result<_, error-code>` was an
+    				   error. */
     				ERROR : BOOL;
     				/* The `error-code` of the `result<_, error-code>` from `write-via-stream`,
     				   when it is an error, which turns `ERROR` TRUE. */
@@ -4841,6 +4915,7 @@ fn std_s_built_ins() {
     				future : RESULT_FUTURE_READABLE;
     				{transient} answer : RESULT_FUTURE_GET;
     			END_VAR
+    				DONE := FALSE;
     				// A new instance of the component cut the request under way: the
     				// stream went with the old one, and the request ends with ERROR.
     				IF BUSY AND NOT open THEN
@@ -4901,7 +4976,10 @@ fn std_s_built_ins() {
     				/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
     				   a new instance of the component cut the request under way, or the
     				   `result<_, error-code>` from `write-via-stream` is an error, whose
-    				   `error-code` is in `ERRORID`. */
+    				   `error-code` is in `ERRORID`. It stays TRUE until the next request,
+    				   which turns it TRUE again after `CLOSE`, and in the same instance of the
+    				   component once the reader went or the `result<_, error-code>` was an
+    				   error. */
     				ERROR : BOOL;
     				/* The `error-code` of the `result<_, error-code>` from `write-via-stream`,
     				   when it is an error, which turns `ERROR` TRUE. */
@@ -4918,6 +4996,7 @@ fn std_s_built_ins() {
     				future : RESULT_FUTURE_READABLE;
     				{transient} answer : RESULT_FUTURE_GET;
     			END_VAR
+    				DONE := FALSE;
     				// A new instance of the component cut the request under way: the
     				// stream went with the old one, and the request ends with ERROR.
     				IF BUSY AND NOT open THEN
@@ -4954,7 +5033,9 @@ fn std_s_built_ins() {
     	END_NAMESPACE
     END_NAMESPACE
     /* Not generated:
-       - `BYTES_STREAM_CANCEL_WRITE`: a cancel blocks the scan.
-       - `RESULT_FUTURE_CANCEL_READ`: a cancel blocks the scan. */
+       - `BYTES_STREAM_CANCEL_WRITE`: rk has no asynchronous cancel yet, and a
+         synchronous one traps on an end a copy waits on.
+       - `RESULT_FUTURE_CANCEL_READ`: rk has no asynchronous cancel yet, and a
+         synchronous one traps on an end a copy waits on. */
     ");
 }
