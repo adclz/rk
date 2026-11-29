@@ -2,22 +2,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! A TYPE marked `{transient}`: a handle of the running instance, which
-//! converts to and from no other type, and has no parts and no arithmetic.
-//! It takes the literal 0, no handle, and compares with 0 and with its own
-//! type. A `{wasm}` body is the one way its bits cross.
+//! converts to and from no other type, has no parts and takes no operator
+//! but a comparison. It takes the literal 0, no handle, and compares with 0
+//! and with its own type. A `{wasm}` body is the one way its bits cross.
 
 use db::RootDatabase;
 use insta::assert_snapshot;
 use rstest::rstest;
 
-use crate::tests::utils::{test_diagnostics, with_db};
+use crate::tests::utils::{test_diagnostics, test_diagnostics_with_library, with_db};
 
 /// Every way a handle could cross into another type, or another type's
 /// value into a handle: an assignment either way, a comparison, an input
 /// either way, a literal other than 0, a VAR_IN_OUT, a reference, an array,
 /// a partial access, which would read its bits out or write them in,
-/// arithmetic, which two handles would make a number with, and an
-/// overloaded FUNCTION, as `MAX` is, whose overloads take no handle.
+/// arithmetic and bit operations, which would make a number of a handle,
+/// and an overloaded FUNCTION, as `MAX` is, whose overloads take no handle.
 #[rstest]
 fn invalid_a_transient_type_converts_to_no_other(mut with_db: RootDatabase) {
     let source = r#"
@@ -69,6 +69,8 @@ END_VAR
     socket.%D0 := bits;
     kept := socket + socket;
     socket := socket + 1;
+    bits := socket AND 1;
+    bits := NOT socket;
     kept := Pick(x := socket);
 END_PROGRAM"#;
     assert_snapshot!(test_diagnostics(&mut with_db, &[source]), @r"
@@ -244,7 +246,7 @@ END_PROGRAM"#;
         |             ^^^^^^^|^^^^^^^
         |                    `--------- operator '+' cannot be applied to type 'SOCKET'
         |
-        | Note: a value of a TYPE marked `{transient}` is a handle, which has no arithmetic: it is compared, with 0 or with its own TYPE
+        | Note: a value of a TYPE marked `{transient}` is a handle, which takes no operator but a comparison, with 0 or with its own TYPE
     ----'
     [E0305] Error: operator not supported by the type
         ,-[ file:///test0.st:49:15 ]
@@ -257,10 +259,36 @@ END_PROGRAM"#;
         |               ^^^^^|^^^^
         |                    `------ operator '+' cannot be applied to type 'SOCKET'
         |
-        | Note: a value of a TYPE marked `{transient}` is a handle, which has no arithmetic: it is compared, with 0 or with its own TYPE
+        | Note: a value of a TYPE marked `{transient}` is a handle, which takes no operator but a comparison, with 0 or with its own TYPE
+    ----'
+    [E0305] Error: operator not supported by the type
+        ,-[ file:///test0.st:50:13 ]
+        |
+      2 | TYPE {transient} SOCKET : UDINT; END_TYPE
+        |                  ^^^|^^
+        |                     `---- 'SOCKET' is declared here
+        |
+     50 |     bits := socket AND 1;
+        |             ^^^^^^|^^^^^
+        |                   `------- operator 'AND' cannot be applied to type 'SOCKET'
+        |
+        | Note: a value of a TYPE marked `{transient}` is a handle, which takes no operator but a comparison, with 0 or with its own TYPE
+    ----'
+    [E0305] Error: operator not supported by the type
+        ,-[ file:///test0.st:51:13 ]
+        |
+      2 | TYPE {transient} SOCKET : UDINT; END_TYPE
+        |                  ^^^|^^
+        |                     `---- 'SOCKET' is declared here
+        |
+     51 |     bits := NOT socket;
+        |             ^^^^^|^^^^
+        |                  `------ operator 'NOT' cannot be applied to type 'SOCKET'
+        |
+        | Note: a value of a TYPE marked `{transient}` is a handle, which takes no operator but a comparison, with 0 or with its own TYPE
     ----'
     [E0810] Error: no matching overload
-        ,-[ file:///test0.st:50:13 ]
+        ,-[ file:///test0.st:52:13 ]
         |
      12 | FUNCTION Pick : UDINT
         |          ^^|^
@@ -270,9 +298,106 @@ END_PROGRAM"#;
         |          ^^|^
         |            `--- overload accepting (INT)
         |
-     50 |     kept := Pick(x := socket);
+     52 |     kept := Pick(x := socket);
         |             ^^|^
         |               `--- no overload of 'Pick' accepts (SOCKET)
+        |
+        | Note: a TYPE marked `{transient}` converts to no other type, and no other type to it
+    ----'
+    ");
+}
+
+/// A handle passed to a library's conversion, as Std's `UDINT_TO_DINT`:
+/// the rule, and no advice to declare the parameter, which is the
+/// library's and no place its reader changes.
+#[rstest]
+fn invalid_a_handle_passed_to_a_library_s_conversion(mut with_db: RootDatabase) {
+    let library = r#"
+FUNCTION UDINT_TO_DINT : DINT
+VAR_INPUT IN : UDINT; END_VAR
+    {wasm 'nop' (params IN) (result UDINT_TO_DINT)}
+END_FUNCTION"#;
+    let source = r#"
+TYPE {transient} SOCKET : UDINT; END_TYPE
+
+PROGRAM P
+VAR socket : SOCKET; n : DINT; END_VAR
+    n := UDINT_TO_DINT(socket);
+END_PROGRAM"#;
+    assert_snapshot!(test_diagnostics_with_library(&mut with_db, &[library], &[source]), @r"
+    [E0301] Error: type mismatch
+       ,-[ file:///test0.st:6:24 ]
+       |
+     6 |     n := UDINT_TO_DINT(socket);
+       |                        ^^^|^^
+       |                           `---- expected 'UDINT', got 'SOCKET'
+       |
+       |-[ file:///lib0.st:3:11 ]
+       |
+     3 | VAR_INPUT IN : UDINT; END_VAR
+       |           ^|
+       |            `-- 'IN' is declared here
+       |
+       | Note: a TYPE marked `{transient}` converts to no other type, and no other type to it
+    ---'
+    ");
+}
+
+/// An overload set that takes the handle's TYPE, as its labels say though
+/// the TYPE is declared `: UDINT`: a call that fails on another argument
+/// needs no rule, one that gives it a number does.
+#[rstest]
+fn invalid_an_overload_set_that_takes_the_type(mut with_db: RootDatabase) {
+    let source = r#"
+TYPE {transient} SOCKET : UDINT; END_TYPE
+
+FUNCTION Close : BOOL
+VAR_INPUT socket : SOCKET; code : INT; END_VAR
+    Close := TRUE;
+END_FUNCTION
+
+FUNCTION Close : BOOL
+VAR_INPUT socket : SOCKET; code : REAL; END_VAR
+    Close := TRUE;
+END_FUNCTION
+
+PROGRAM P
+VAR socket : SOCKET; number : UDINT; closed : BOOL; END_VAR
+    closed := Close(socket := socket, code := 'now');
+    closed := Close(socket := number, code := 1);
+END_PROGRAM"#;
+    assert_snapshot!(test_diagnostics(&mut with_db, &[source]), @r"
+    [E0810] Error: no matching overload
+        ,-[ file:///test0.st:16:15 ]
+        |
+      4 | FUNCTION Close : BOOL
+        |          ^^|^^
+        |            `---- overload accepting (SOCKET, INT)
+        |
+      9 | FUNCTION Close : BOOL
+        |          ^^|^^
+        |            `---- overload accepting (SOCKET, REAL)
+        |
+     16 |     closed := Close(socket := socket, code := 'now');
+        |               ^^|^^
+        |                 `---- no overload of 'Close' accepts (SOCKET, STRING)
+    ----'
+    [E0810] Error: no matching overload
+        ,-[ file:///test0.st:17:15 ]
+        |
+      4 | FUNCTION Close : BOOL
+        |          ^^|^^
+        |            `---- overload accepting (SOCKET, INT)
+        |
+      9 | FUNCTION Close : BOOL
+        |          ^^|^^
+        |            `---- overload accepting (SOCKET, REAL)
+        |
+     17 |     closed := Close(socket := number, code := 1);
+        |               ^^|^^
+        |                 `---- no overload of 'Close' accepts (UDINT, INT)
+        |
+        | Note: a TYPE marked `{transient}` converts to no other type, and no other type to it
     ----'
     ");
 }
