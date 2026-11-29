@@ -176,6 +176,34 @@ impl Plc {
         block_on(restore.call_async(&mut self.store, (retained,))).expect("restore-retain returns");
     }
 
+    /// The bytes of `ranges`, one after the other, as `read-memory` gives
+    /// them.
+    pub(crate) fn read_memory(
+        &mut self,
+        ranges: &[rk::control::Range],
+    ) -> Result<Vec<u8>, rk::control::MemoryError> {
+        let read = self
+            .function::<(&[rk::control::Range],), (Result<Vec<u8>, rk::control::MemoryError>,)>(
+                "read-memory",
+            );
+        block_on(read.call_async(&mut self.store, (ranges,)))
+            .expect("read-memory returns")
+            .0
+    }
+
+    /// `bytes` written at `address`, as `write-memory` writes them.
+    pub(crate) fn write_memory(
+        &mut self,
+        address: u32,
+        bytes: &[u8],
+    ) -> Result<(), rk::control::MemoryError> {
+        let write =
+            self.function::<(u32, &[u8]), (Result<(), rk::control::MemoryError>,)>("write-memory");
+        block_on(write.call_async(&mut self.store, (address, bytes)))
+            .expect("write-memory returns")
+            .0
+    }
+
     /// A scan with `input`, and the task's output.
     pub(crate) fn scan(&mut self, input: i32) -> i32 {
         self.try_scan(input)
