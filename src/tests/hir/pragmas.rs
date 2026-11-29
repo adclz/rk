@@ -618,6 +618,107 @@ END_FUNCTION_BLOCK"#;
     ");
 }
 
+/// `{transient}` marks a value an instance keeps between scans: a FUNCTION's
+/// and a METHOD's variables and a VAR_TEMP are gone when the call returns,
+/// and a VAR_IN_OUT is its caller's variable. A variable of a TYPE marked
+/// transient is no fault there.
+#[rstest]
+fn invalid_transient_in_a_frame(mut with_db: RootDatabase) {
+    let source = r#"
+TYPE {transient} SOCKET : UDINT; END_TYPE
+
+FUNCTION Pause
+VAR {transient} handle : UDINT; socket : SOCKET; END_VAR
+END_FUNCTION
+
+FUNCTION_BLOCK Machine
+VAR_TEMP {transient} scratch : UDINT; END_VAR
+VAR_IN_OUT {transient} shared : UDINT; END_VAR
+METHOD Stop
+VAR {transient} again : UDINT; END_VAR
+END_METHOD
+END_FUNCTION_BLOCK"#;
+
+    assert_snapshot!(test_diagnostics(&mut with_db, &[source]), @r"
+    [E1518] Error: transient variable in a call's frame
+       ,-[ file:///test0.st:5:17 ]
+       |
+     5 | VAR {transient} handle : UDINT; socket : SOCKET; END_VAR
+       |                 ^^^|^^
+       |                    `---- 'handle' cannot be transient in a FUNCTION's frame
+       |
+       | Help: declare it in a PROGRAM, a FUNCTION_BLOCK or a VAR_GLOBAL, or leave `{transient}` out
+       |
+       | Note: a transient value is one the program keeps between scans, until a new instance of the component starts it over
+    ---'
+    [E1518] Error: transient variable in a call's frame
+       ,-[ file:///test0.st:9:22 ]
+       |
+     9 | VAR_TEMP {transient} scratch : UDINT; END_VAR
+       |                      ^^^|^^^
+       |                         `----- 'scratch' cannot be transient as a VAR_TEMP
+       |
+       | Help: declare it in VAR, or leave `{transient}` out
+       |
+       | Note: a transient value is one the program keeps between scans, until a new instance of the component starts it over
+    ---'
+    [E1518] Error: transient variable in a call's frame
+        ,-[ file:///test0.st:10:24 ]
+        |
+     10 | VAR_IN_OUT {transient} shared : UDINT; END_VAR
+        |                        ^^^|^^
+        |                           `---- 'shared' cannot be transient as a VAR_IN_OUT
+        |
+        | Help: mark the variable it is bound to
+        |
+        | Note: a VAR_IN_OUT is bound to its caller's variable at each call
+    ----'
+    [E1518] Error: transient variable in a call's frame
+        ,-[ file:///test0.st:12:17 ]
+        |
+     12 | VAR {transient} again : UDINT; END_VAR
+        |                 ^^|^^
+        |                   `---- 'again' cannot be transient in a METHOD's frame
+        |
+        | Help: declare it in a PROGRAM, a FUNCTION_BLOCK or a VAR_GLOBAL, or leave `{transient}` out
+        |
+        | Note: a transient value is one the program keeps between scans, until a new instance of the component starts it over
+    ----'
+    ");
+}
+
+/// A PROGRAM's, a FUNCTION_BLOCK's and a global's variables are kept from
+/// one scan to the next, retained or not, and may be transient: marked
+/// themselves, or of a TYPE marked transient.
+#[rstest]
+fn valid_transient_in_instances_and_globals(mut with_db: RootDatabase) {
+    let source = r#"
+TYPE {transient} SOCKET : UDINT; END_TYPE
+
+FUNCTION_BLOCK Writer
+VAR_INPUT {transient} stream : UDINT; END_VAR
+VAR_OUTPUT {transient} readable : UDINT; END_VAR
+VAR {transient} writable, future : UDINT; socket : SOCKET; END_VAR
+VAR RETAIN {transient} opened : BOOL; END_VAR
+END_FUNCTION_BLOCK
+
+PROGRAM Main
+VAR {transient} handle : UDINT; writer : Writer; END_VAR
+VAR RETAIN {transient} kept : UDINT; sockets : ARRAY[0..3] OF SOCKET; END_VAR
+    writer();
+END_PROGRAM
+
+CONFIGURATION Cfg
+VAR_GLOBAL {transient} listener : UDINT; END_VAR
+    RESOURCE Res ON CPU
+        TASK T(INTERVAL := T#10ms, PRIORITY := 1);
+        PROGRAM P1 WITH T : Main;
+    END_RESOURCE
+END_CONFIGURATION"#;
+
+    assert_snapshot!(test_diagnostics(&mut with_db, &[source]), @r"");
+}
+
 /// The host writes an async call's result into its instance at a later
 /// scan: a FUNCTION's and a METHOD's variables and a VAR_TEMP are gone by
 /// then, and an instance holding an async import's is refused there too. A
