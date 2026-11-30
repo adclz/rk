@@ -104,17 +104,56 @@ pub fn overload_set<'db>(
     // A TRUE duplicate (same params, same return) is E0102 at the
     // declaration; the call resolves against the surviving first as if the
     // twin did not exist — one error, not ambiguity noise on every call.
-    let mut seen: Vec<FunctionSignature<'db>> = Vec::new();
+    let mut seen: Vec<Function<'db>> = Vec::new();
     functions.retain(|f| {
-        let key = function_signature(db, *f);
-        if seen.iter().any(|s| s.same_as(db, &key)) {
+        if seen.iter().any(|s| same_overload(db, *s, *f)) {
             false
         } else {
-            seen.push(key);
+            seen.push(*f);
             true
         }
     });
     functions
+}
+
+/// Whether two FUNCTIONs of one name are one overload: the same signature
+/// ([`FunctionSignature::same_as`]), and the same handles place by place.
+/// A TYPE marked `{transient}` converts to no other type, so a call tells
+/// `SOCKET` apart from the `UDINT` it is declared of, and an overload for
+/// each is two; another name of one TYPE is that TYPE, and an array of
+/// handles is its element's ([`Type::transient_identity`]).
+pub fn same_overload<'db>(
+    db: &'db dyn WorkspaceDataBase,
+    a: Function<'db>,
+    b: Function<'db>,
+) -> bool {
+    if !function_signature(db, a).same_as(db, &function_signature(db, b)) {
+        return false;
+    }
+    let (a, b) = (declared_types(db, a), declared_types(db, b));
+    handles(db, &a.params) == handles(db, &b.params)
+        && handles(db, &a.outputs) == handles(db, &b.outputs)
+        && a.ret.and_then(|ty| ty.transient_identity(db))
+            == b.ret.and_then(|ty| ty.transient_identity(db))
+}
+
+/// Whether two FUNCTIONs take the same parameters, a handle's TYPE told
+/// apart from its base ([`same_overload`]).
+pub fn same_parameters<'db>(
+    db: &'db dyn WorkspaceDataBase,
+    a: Function<'db>,
+    b: Function<'db>,
+) -> bool {
+    function_signature(db, a).same_params(db, &function_signature(db, b))
+        && handles(db, &declared_types(db, a).params) == handles(db, &declared_types(db, b).params)
+}
+
+/// The TYPE marked `{transient}` each of `types` is a handle of, if any.
+fn handles<'db>(
+    db: &'db dyn WorkspaceDataBase,
+    types: &[Type<'db>],
+) -> Vec<Option<crate::hir_def::pous::data_type::DataType<'db>>> {
+    types.iter().map(|ty| ty.transient_identity(db)).collect()
 }
 
 /// The [`FunctionSignature`] of `f`. It reads the already-inferred head types

@@ -42,6 +42,12 @@ pub enum Ambiguity<'db> {
     /// An output widens into the variable the call writes it into, from
     /// each of them.
     OutputWidening,
+    /// 0, which a TYPE marked `{transient}` takes for no handle, and the
+    /// type it is declared of for a number: `handle` and `number`.
+    NoHandle {
+        handle: Type<'db>,
+        number: Type<'db>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, salsa::Update)]
@@ -604,6 +610,18 @@ impl<'db> ToIdeDiagnostic<'db> for CallError<'db> {
                             instance.type_name(db)
                         ),
                         None,
+                    ),
+                    Ambiguity::NoHandle { handle, number } => (
+                        format!(
+                            "0 is no handle of '{}' and a number of '{}', and an overload takes each",
+                            handle.type_name(db),
+                            number.type_name(db)
+                        ),
+                        Some(format!(
+                            "pass `{}#0` for the number, or a variable of '{}' for no handle",
+                            number.type_name(db),
+                            handle.type_name(db)
+                        )),
                     ),
                     Ambiguity::Widening => (
                         "an argument widens to each overload".to_string(),
