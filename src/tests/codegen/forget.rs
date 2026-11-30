@@ -274,10 +274,11 @@ fn a_handle_of_any_width_is_forgotten_at_its_own(mut with_db: db::RootDatabase) 
 
 /// What a `{wasm 'rk.forget'}` reads its handle from, and when: once, from
 /// a VAR_IN_OUT through its pointer, from a VAR_EXTERNAL at its global,
-/// before any cell is cleared, so that a cell the variable is among stops
-/// nothing; and a handle forgotten before the call that answers with its
-/// number, as rk-bindgen's FUNCTIONs do, leaves that answer in the
-/// caller's variable. An output reads 0, no handle.
+/// before any cell is cleared, so that clearing the variable's own cell
+/// does not hide the number from the cells after it; and a handle
+/// forgotten before the call that answers with its number, as rk-bindgen's
+/// FUNCTIONs do, leaves that answer in the caller's variable. An output
+/// reads 0, no handle.
 const FORMS: &str = r#"
     TYPE {transient} SOCKET : UDINT; END_TYPE
 
