@@ -325,7 +325,9 @@ A host that implements an async function asynchronously runs the component throu
 
 An import from a package's interface may be a resource's function, under the name WIT gives it: the constructor `[constructor]R`, a method `[method]R.f`, whose first parameter is the handle it is called on, and a static function `[static]R.f`.
 A handle is a `UDINT`, and `[resource-drop]R`, an `{extern}` FUNCTION taking one, lets go of a handle the host gave (`E1516` otherwise).
-`rk bindgen` names one type per resource, an alias of `UDINT`, `TYPE TCP_SOCKET : UDINT; END_TYPE`, and declares each handle with it: a declaration says which resource it takes or gives, and a handle passes as the `UDINT` it is.
+`rk bindgen` names one type per resource, `TYPE {transient} TCP_SOCKET : UDINT; END_TYPE`, and declares each handle with it: a declaration says which resource it takes or gives.
+Its drop, `TCP_SOCKET_DROP`, sets each variable of `TCP_SOCKET` kept between scans that holds the handle to 0 (`rk.forget`, see [Pragmas](pragmas.md)), then lets go of it through a `PRIVATE` import, `TCP_SOCKET_DROP_RAW`: the instance gives a number it got back to the next handle it makes, which a variable still holding it would name.
+A function that gives the host a handle to own does the same before its call, which its `FUNCTION` makes through a `PRIVATE` import: an `own<R>` parameter, or the reading end of a stream or a future, as `write-via-stream` takes one. Before, since what the call gives back, an output written into the caller's variable, may take the number it frees. A `borrow<R>`, a method's `self` among them, stays the program's and is not forgotten. An `async func`'s call does not forget yet.
 Only a package's interfaces have resources: a plain module's WIT is written from its declarations, which make none (`E1512`).
 The build checks that the package's WIT declares the function, or the resource a drop names.
 

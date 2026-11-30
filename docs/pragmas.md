@@ -24,4 +24,4 @@ A known pragma where it has no place, such as `{export}` inside a `VAR` section,
 - `{extern async 'module' 'name'}` declares a `FUNCTION_BLOCK` as a WASM import lowered async, what a scan does not wait for: the call of an `async func`, a stream's read or write, or a future's read. Each call of the block takes it one step, until `DONE`, see [WASM ABI](wasm-abi.md).
 
 
-- `{wasm 'instruction' (params a b) (result r)}` is a statement that emits one WASM instruction on the named operands.
+- `{wasm 'instruction' (params a b) (result r)}` is a statement that emits one WASM instruction on the named operands. `{wasm 'rk.forget' (params handle)}` is rk's own: `handle` is an integer value of a `TYPE` marked `{transient}`, read once, and each variable of that `TYPE` kept between scans that holds the same number is set to 0. `rk bindgen`'s drop of a resource does it before letting go of the handle, and a function before the call that gives the host one (`E1507` for any other operand).
