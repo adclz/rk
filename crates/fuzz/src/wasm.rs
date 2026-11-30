@@ -238,6 +238,34 @@ pub(crate) fn decode_sections(wasm: &[u8]) -> Result<Sections, Finding> {
                 format!("the word of `{}` is among the kept ranges", word.path),
             ));
         }
+        // A resource's cells take the new instance's own handles: none is
+        // among what is taken over, and the runs come in address order.
+        for handed in &m.resources {
+            if handed
+                .runs
+                .windows(2)
+                .any(|pair| pair[0].addr > pair[1].addr)
+            {
+                return Err(bad(
+                    debug_format::MOVE_MAP_SECTION,
+                    format!("the runs of `{}` are out of order", handed.ty),
+                ));
+            }
+            for run in &handed.runs {
+                for k in 0..run.count {
+                    let at = run.addr + k * run.stride;
+                    if m.kept
+                        .iter()
+                        .any(|range| at < range.addr + range.size && range.addr < at + 4)
+                    {
+                        return Err(bad(
+                            debug_format::MOVE_MAP_SECTION,
+                            format!("a cell of `{}` at {at} is among the kept ranges", handed.ty),
+                        ));
+                    }
+                }
+            }
+        }
     }
 
     macro_rules! decodes {
