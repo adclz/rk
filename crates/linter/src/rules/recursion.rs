@@ -47,7 +47,7 @@ pub fn check<'db>(
         return;
     }
     let file = scope.file(db);
-    let mut sites: Vec<_> = calls(db, node)
+    let mut sites: Vec<_> = calls(db, node, false)
         .into_iter()
         .filter_map(|call| {
             // The first body the call may run that leads back here.

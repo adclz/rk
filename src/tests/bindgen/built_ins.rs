@@ -23,7 +23,7 @@ use wasmtime::component::{
     VecBuffer,
 };
 
-use super::{assert_abi, built, checked, generated, generated_std, hosted, summary};
+use super::{assert_abi, built, checked, generated, generated_std, hosted, reported, summary};
 use crate::tests::cli::component_host::Host;
 use crate::tests::utils::with_db;
 
@@ -4088,6 +4088,86 @@ fn a_writer_and_a_reader_have_an_array_form(mut with_db: RootDatabase) {
 /// in its STRUCT, whose fields the import gives as its outputs; a result
 /// with both sides in words, which its read is read out of. A string is
 /// not read yet.
+/// The host reads an array writer's `IN` where it is, over the scans its
+/// write takes: the writer keeps it past its call, through its stream's
+/// writer and the asynchronous write. A call's own array, which the next
+/// call reuses, cannot be lent there (E0903); a PROGRAM's VAR can.
+#[rstest]
+fn a_call_s_own_array_lent_to_a_writer_is_refused(mut with_db: RootDatabase) {
+    let bindings = generated(
+        r#"
+        package acme:example@0.3.0;
+
+        interface pipe {
+            post: func(data: stream<u8>) -> future<u32>;
+        }
+
+        world example {
+            import pipe;
+        }
+    "#,
+    );
+    let program = r#"
+USING Acme.Example.Pipe;
+
+FUNCTION send_scratch
+VAR_IN_OUT w : POST_ARRAY_WRITER; END_VAR
+VAR buf : ARRAY[0..15] OF BYTE; END_VAR
+    w(REQ := TRUE, COUNT := 4, IN := buf);
+END_FUNCTION
+
+PROGRAM main
+VAR w : POST_ARRAY_WRITER; kept : ARRAY[0..15] OF BYTE; END_VAR
+VAR_TEMP scratch : ARRAY[0..15] OF BYTE; END_VAR
+    w(REQ := TRUE, COUNT := 4, IN := kept);
+    w(REQ := TRUE, COUNT := 4, IN := scratch);
+END_PROGRAM
+"#;
+    assert_snapshot!(reported(&mut with_db, &bindings.files, &[program]), @r"
+    [E0903] Error: reference outlives its storage
+         ,-[ file:///test1.st:7:38 ]
+         |
+       6 | VAR buf : ARRAY[0..15] OF BYTE; END_VAR
+         |     ^|^
+         |      `--- 'buf' is per-call storage, declared here
+       7 |     w(REQ := TRUE, COUNT := 4, IN := buf);
+         |                                      ^|^
+         |                                       `--- reference to 'buf' outlives the call that owns it
+         |
+         |-[ file:///test0.st:597:63 ]
+         |
+     597 |               stream(REQ := REQ, COUNT := COUNT, CLOSE := CLOSE, IN := IN);
+         |                                                                        ^|
+         |                                                                         `-- 'IN' is lent on here, to a call that keeps it
+         |
+         | Help: bind a global, or take 'buf' as a VAR_IN_OUT, which the caller lends
+         |
+         | Note: an asynchronous call reads what it is lent until it ends, over the scans that follow
+    -----'
+    [E0903] Error: reference outlives its storage
+         ,-[ file:///test1.st:14:38 ]
+         |
+      12 | VAR_TEMP scratch : ARRAY[0..15] OF BYTE; END_VAR
+         |          ^^^|^^^
+         |             `----- 'scratch' is per-call storage, declared here
+         |
+      14 |     w(REQ := TRUE, COUNT := 4, IN := scratch);
+         |                                      ^^^|^^^
+         |                                         `----- reference to 'scratch' outlives the call that owns it
+         |
+         |-[ file:///test0.st:597:63 ]
+         |
+     597 |               stream(REQ := REQ, COUNT := COUNT, CLOSE := CLOSE, IN := IN);
+         |                                                                        ^|
+         |                                                                         `-- 'IN' is lent on here, to a call that keeps it
+         |
+         | Help: declare 'scratch' in VAR, which lasts between calls
+         |
+         | Note: an asynchronous call reads what it is lent until it ends, over the scans that follow
+    -----'
+    ");
+}
+
 #[rstest]
 fn a_future_s_value_comes_back_as_outputs(mut with_db: RootDatabase) {
     assert_snapshot!(checked(&mut with_db, r#"

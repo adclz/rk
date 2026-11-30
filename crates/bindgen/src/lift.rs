@@ -207,7 +207,7 @@ impl Read {
 
 /// A statement of the code that reads a result or packs a parameter: what
 /// is done with one value, or what a flag or a case decides.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) enum Step<L> {
     /// One value, read or packed.
     Leaf(L),
@@ -251,6 +251,37 @@ impl<L> Step<L> {
             },
         }
     }
+}
+
+/// `steps` with each value `None` left out, and each flag or case that then
+/// decides nothing.
+pub(crate) fn prune<L>(steps: Vec<Step<Option<L>>>) -> Vec<Step<L>> {
+    steps
+        .into_iter()
+        .filter_map(|step| match step {
+            Step::Leaf(value) => value.map(Step::Leaf),
+            Step::Either {
+                flag,
+                then,
+                otherwise,
+            } => {
+                let (then, otherwise) = (prune(then), prune(otherwise));
+                (!then.is_empty() || !otherwise.is_empty()).then_some(Step::Either {
+                    flag,
+                    then,
+                    otherwise,
+                })
+            }
+            Step::Cases { selector, arms } => {
+                let arms: Vec<(String, Vec<Step<L>>)> = arms
+                    .into_iter()
+                    .map(|(label, steps)| (label, prune(steps)))
+                    .filter(|(_, steps)| !steps.is_empty())
+                    .collect();
+                (!arms.is_empty()).then_some(Step::Cases { selector, arms })
+            }
+        })
+        .collect()
 }
 
 /// Where the walk reads a value into, or packs one from: a variable of its
@@ -555,14 +586,19 @@ pub(crate) fn any<L>(steps: &[Step<L>], leaf: &dyn Fn(&L) -> bool) -> bool {
 
 /// Writes `steps`, each value's statement as `leaf` writes it.
 pub(crate) fn write<L>(out: &mut Out, steps: &[Step<L>], leaf: &dyn Fn(&L) -> String) {
+    write_with(out, steps, &|out, value| out.line(&leaf(value)));
+}
+
+/// Writes `steps`, each value's statements as `leaf` writes them.
+pub(crate) fn write_with<L>(out: &mut Out, steps: &[Step<L>], leaf: &dyn Fn(&mut Out, &L)) {
     let block = |out: &mut Out, steps: &[Step<L>]| {
         out.depth += 1;
-        write(out, steps, leaf);
+        write_with(out, steps, leaf);
         out.depth -= 1;
     };
     for step in steps {
         match step {
-            Step::Leaf(value) => out.line(&leaf(value)),
+            Step::Leaf(value) => leaf(out, value),
             Step::Either {
                 flag,
                 then,

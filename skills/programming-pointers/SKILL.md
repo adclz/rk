@@ -94,6 +94,7 @@ p^ := p^ + 1;                // reaches c's own storage
 Returning a reference to the POU's own per-call storage — a `VAR`, `VAR_TEMP` or `VAR_INPUT` of the FUNCTION or METHOD itself — is `E0903`.
 It would not fault: a local whose address is taken lives at a fixed address, or in its call's frame when the POU is recursive, so the reference stays readable and quietly observes whatever the next call leaves there.
 Hand out a reference to instance state, or to a `VAR_IN_OUT`, which names storage the caller owns.
+Lending per-call storage to a call that keeps it past its return is the same `E0903`, at the argument: an `{extern async}` block reads what its `REF_TO` input points at until its call ends, and a block that stores a reference to its `VAR_IN_OUT`, or lends it on to such a call, keeps it too.
 
 ## REF_TO versus VAR_IN_OUT
 

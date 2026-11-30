@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! What a file's declarations take in memory: a type that contains itself
-//! (E13xx), storage past what a module addresses (E0322), and the frame of a
-//! recursive call larger than the stack (E1430). Each file checks the
+//! (E13xx), storage past what a module addresses (E0322), the frame of a
+//! recursive call larger than the stack (E1430), and a call's own storage
+//! lent to a parameter kept past the call (E0903). Each file checks the
 //! declarations it makes and the calls it writes.
 
 use ide_diagnostic::IdeDiagnostic;
@@ -12,8 +13,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::{
     CallSite, HasName, HirNodeInfo,
     check::errors::{
-        ToIdeDiagnostic, e03_type::TypeError, e13_recursion::RecursionError,
-        e14_config::ConfigError,
+        ToIdeDiagnostic, e03_type::TypeError, e09_reference::ReferenceError,
+        e13_recursion::RecursionError, e14_config::ConfigError,
     },
     hir_def::{
         expressions::spec::{Spec, SpecKind},
@@ -27,7 +28,7 @@ use crate::{
     },
     hir_ty::{
         body::{ResolvedCall, ScopeInference},
-        calls::{CallGraph, CallNode},
+        calls::{CallGraph, CallNode, Owner, call_targets, loans, this_in},
         frame::{self, Shapes},
         infer::Infer,
         layout,
@@ -160,8 +161,10 @@ fn oversized<'db>(db: &'db dyn WorkspaceDataBase, spec: Spec<'db>) -> Option<(Sp
 /// The frames of recursive calls `scope` decides: its own body's, when it
 /// may call itself, and those of the copies its calls create of a body with
 /// `ARRAY[*]` parameters. One larger than the stack `stack_size` sets is
-/// E1430, and one past what a module addresses E0322. `graph` says which
-/// bodies may call themselves: one the roots of `scope`'s file reach.
+/// E1430, and one past what a module addresses E0322. In the same walk of
+/// its calls, its own per-call storage lent to a parameter a callee keeps
+/// past its return is E0903. `graph` says which bodies may call themselves
+/// and what each keeps: one the roots of `scope`'s file reach.
 pub fn check_frames<'db>(
     db: &'db dyn WorkspaceDataBase,
     graph: &CallGraph<'db>,
@@ -222,6 +225,7 @@ pub fn check_frames<'db>(
     let inference = scope.inference(db);
     let mut calls: Vec<_> = inference.resolved_calls().collect();
     calls.sort_by_key(|(call, _)| call.path(db).get_span(db).start_byte);
+    let this = this_in(db, scope);
     for (call, resolved) in calls {
         let copy = copies(db, graph, inference, resolved)
             .into_iter()
@@ -236,6 +240,31 @@ pub fn check_frames<'db>(
                 what,
                 size,
             ));
+        }
+        // What the call lends of this call's own storage, to a parameter a
+        // body it may run keeps past its return.
+        let mut targets = None;
+        for (param, value, owner) in loans(db, inference, scope, resolved) {
+            let Owner::Call(var) = owner else {
+                continue;
+            };
+            let targets =
+                targets.get_or_insert_with(|| call_targets(db, inference, call, resolved, this));
+            let kept = graph.kept();
+            if let Some(keeping) = targets
+                .iter()
+                .find_map(|target| kept.keeping(*target, param.name(db)))
+            {
+                errors.push(
+                    ReferenceError::LentToAKeeper {
+                        var,
+                        site: CallSite::from_scoped(db, &value),
+                        keeping,
+                        last: kept.last(keeping),
+                    }
+                    .to_diagnostic(db, file),
+                );
+            }
         }
     }
 }

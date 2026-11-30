@@ -42,6 +42,17 @@ pub enum ReferenceError<'db> {
         site: CallSite<'db>,
         kept: CallSite<'db>,
     },
+    /// The same storage lent to a parameter the callee keeps past its
+    /// return: a VAR_IN_OUT bound to it, or a REF_TO input pointing at it.
+    /// `keeping` says why the callee keeps it, `last` where that ends: an
+    /// asynchronous call reading it, or a reference stored where it
+    /// outlives the call ([`crate::hir_ty::calls::Kept`]).
+    LentToAKeeper {
+        var: VariableDecl<'db>,
+        site: CallSite<'db>,
+        keeping: crate::hir_ty::calls::Keeping<'db>,
+        last: crate::hir_ty::calls::Keeping<'db>,
+    },
     /// A reference a warm start would restore: a RETAIN variable, or one a
     /// `PROGRAM RETAIN` instance keeps, holding a REF_TO or an interface
     /// value, itself or in a field or member. What it restores is where its
@@ -117,7 +128,9 @@ impl<'db> ErrorCode for ReferenceError<'db> {
         match self {
             Self::DerefNonRefType { .. } => "E0901",
             Self::DerefPossiblyNull { .. } => "E0902",
-            Self::ReturnsReferenceToLocal { .. } | Self::StoresReferenceToLocal { .. } => "E0903",
+            Self::ReturnsReferenceToLocal { .. }
+            | Self::StoresReferenceToLocal { .. }
+            | Self::LentToAKeeper { .. } => "E0903",
             Self::RetainedReference { .. } | Self::RetainedReferenceElement { .. } => "E0904",
             Self::RefArgumentNotAVariable { .. } => "E0905",
             Self::QualifiedInOutReference { .. } => "E0906",
@@ -288,6 +301,93 @@ impl<'db> ToIdeDiagnostic<'db> for ReferenceError<'db> {
                     "keep the reference in a local of the call, or point it at storage that outlives it"
                         .into(),
                 );
+                diag
+            }
+            Self::LentToAKeeper {
+                var,
+                site,
+                keeping,
+                last,
+            } => {
+                use crate::hir_def::pous::{pou::Pou, variable::VariableKind};
+                use crate::hir_def::scope::ScopeKind;
+                use crate::hir_def::semantic_index::get_scope;
+                use crate::hir_ty::calls::Keeping;
+                let name = var.name_with_case(db).text(db);
+                let mut diag = diag()
+                    .message(format!(
+                        "reference to '{name}' outlives the call that owns it"
+                    ))
+                    .severity(DiagnosticSeverity::ERROR)
+                    .desc(self)
+                    .range(crate::denormalize(db, file, &site.get_span(db)).unwrap_or_default())
+                    .call();
+                diag.with_related(Related::new(
+                    format!("'{name}' is per-call storage, declared here"),
+                    var.get_scope_id(db).file(db),
+                    var.get_name_span(db),
+                ));
+                let named = |param: &VariableDecl<'db>| param.name_with_case(db).text(db);
+                diag.with_related(match keeping {
+                    Keeping::Async { input } => Related::new(
+                        format!(
+                            "'{}' is read until the asynchronous call ends",
+                            named(input)
+                        ),
+                        input.get_scope_id(db).file(db),
+                        input.get_name_span(db),
+                    ),
+                    Keeping::Stored { param, site } => Related::new(
+                        format!("a reference to '{}' outlives the call here", named(param)),
+                        site.scope.file(db),
+                        site.get_span(db),
+                    ),
+                    Keeping::LentOn { param, site, .. } => Related::new(
+                        format!(
+                            "'{}' is lent on here, to a call that keeps it",
+                            named(param)
+                        ),
+                        site.scope.file(db),
+                        site.get_span(db),
+                    ),
+                });
+                // Where a chain of loans ends, when the label does not say.
+                if matches!(keeping, Keeping::LentOn { .. }) {
+                    diag.with_note(
+                        match last {
+                            Keeping::Async { .. } => {
+                                "an asynchronous call reads what it is lent until it ends, \
+                                 over the scans that follow"
+                            }
+                            _ => {
+                                "a call it is lent on to stores a reference to it where it \
+                                  outlives the call"
+                            }
+                        }
+                        .to_string(),
+                    );
+                } else if matches!(keeping, Keeping::Async { .. }) {
+                    diag.with_note(
+                        "an asynchronous call reads what it is lent until it ends, over the \
+                         scans that follow"
+                            .to_string(),
+                    );
+                }
+                let help = match get_scope(db, var.get_scope_id(db)).kind {
+                    ScopeKind::Pou(Pou::Function(_)) => {
+                        format!(
+                            "bind a global, or take '{name}' as a VAR_IN_OUT, which the caller lends"
+                        )
+                    }
+                    ScopeKind::MethodDecl(_) => format!(
+                        "bind a member of the instance or a global, or take '{name}' as a VAR_IN_OUT, which the caller lends"
+                    ),
+                    _ if var.kind(db) == VariableKind::Temp => {
+                        format!("declare '{name}' in VAR, which lasts between calls")
+                    }
+                    _ => "bind storage that outlives the call".to_string(),
+                };
+                diag.with_help(help);
                 diag
             }
             Self::RetainedReference {

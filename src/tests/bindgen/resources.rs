@@ -423,3 +423,322 @@ fn a_handle_given_is_forgotten_before_the_call(mut with_db: RootDatabase) {
     END_NAMESPACE
     ");
 }
+
+/// An async call that gives the host a handle forgets it as the call
+/// starts: its block, `KEEP`, calls a FUNCTION that forgets it, since a
+/// `{wasm}` body is a FUNCTION's, passes a copy, and sets its call's input to
+/// 0 once the call started. Its calls while the call runs forget nothing.
+#[rstest]
+fn an_async_call_that_takes_a_handle_forgets_it_as_the_call_starts(mut with_db: RootDatabase) {
+    assert_snapshot!(checked(&mut with_db, r#"
+        package acme:pool@0.3.0;
+
+        interface slots {
+            resource slot {
+                constructor();
+            }
+            keep: async func(item: slot);
+        }
+
+        world example {
+            import slots;
+        }
+    "#), @r"
+    // acme-pool-slots.st
+    NAMESPACE INTERNAL Acme
+    	NAMESPACE Pool
+    		NAMESPACE Slots
+    			TYPE {transient} SLOT : UDINT; END_TYPE
+
+    			/* Lets go of `handle` for `SLOT_DROP`. */
+    			{extern 'acme:pool/slots@0.3.0' '[resource-drop]slot'}
+    			FUNCTION PRIVATE SLOT_DROP_RAW
+    			VAR_INPUT
+    				handle : SLOT;
+    			END_VAR
+    			END_FUNCTION
+
+    			/* Lets go of `handle`, a handle of `slot` the host gave. Each variable of
+    			   `SLOT` kept between scans that holds it is set to 0: the instance may
+    			   give its number to a later handle. */
+    			FUNCTION SLOT_DROP
+    			VAR_INPUT
+    				handle : SLOT;
+    			END_VAR
+    				{wasm 'rk.forget' (params handle)}
+    				SLOT_DROP_RAW(handle := handle);
+    			END_FUNCTION
+
+    			{extern 'acme:pool/slots@0.3.0' '[constructor]slot'}
+    			FUNCTION SLOT_NEW : SLOT
+    			END_FUNCTION
+
+    			/* `keep` as the host takes it: `KEEP` forgets `item`, which the host owns
+    			   from the call's start on, then starts it. */
+    			{extern async 'acme:pool/slots@0.3.0' 'keep'}
+    			FUNCTION_BLOCK KEEP_RAW
+    			VAR_INPUT
+    				item : SLOT;
+    			END_VAR
+    			VAR_OUTPUT
+    				DONE : BOOL;
+    			END_VAR
+    			END_FUNCTION_BLOCK
+
+    			/* Sets to 0 each variable kept between scans that holds what `keep` gives
+    			   the host to own, which `KEEP` does as a call starts. */
+    			FUNCTION PRIVATE KEEP_FORGET
+    			VAR_INPUT
+    				item : SLOT;
+    			END_VAR
+    				{wasm 'rk.forget' (params item)}
+    			END_FUNCTION
+
+    			FUNCTION_BLOCK KEEP
+    			VAR_INPUT
+    				item : SLOT;
+    			END_VAR
+    			VAR_OUTPUT
+    				DONE : BOOL;
+    			END_VAR
+    			VAR
+    				call : KEEP_RAW;
+    				{transient} running : BOOL;
+    			END_VAR
+    			VAR_TEMP
+    				item_held : SLOT;
+    			END_VAR
+    				// A call starts when none runs. What it gives the host to own is
+    				// set to 0 first in each variable kept between scans that holds it,
+    				// whose number the call's answer may take; the call passes a copy.
+    				IF NOT running THEN
+    					item_held := item;
+    					KEEP_FORGET(item := item_held);
+    				END_IF;
+    				call(item := item_held);
+    				IF NOT running THEN
+    					// The host's from the call's start on: the call keeps no number
+    					// of it.
+    					call.item := 0;
+    				END_IF;
+    				running := NOT call.DONE;
+    				DONE := call.DONE;
+    			END_FUNCTION_BLOCK
+    		END_NAMESPACE
+    	END_NAMESPACE
+    END_NAMESPACE
+    ");
+}
+
+/// A handle inside a parameter is forgotten when the call passes it: a
+/// record's field through a local of its TYPE, since a `{wasm}` operand
+/// names a variable, the case a variant's kind names, an option's value when
+/// it holds one. A borrowed one is not; an async call's block hands the
+/// STRUCT to its FUNCTION, which forgets as the packing passes.
+#[rstest]
+fn a_handle_inside_a_parameter_is_forgotten_as_the_call_passes_it(mut with_db: RootDatabase) {
+    let text = checked(
+        &mut with_db,
+        r#"
+        package acme:pool@0.3.0;
+
+        interface slots {
+            resource slot {
+                constructor();
+            }
+            record pair { item: slot, count: u32 }
+            variant pick { one(slot), none }
+            record look { item: borrow<slot> }
+            give-pair: func(given: pair);
+            give-pick: func(choice: pick);
+            give-maybe: func(maybe: option<slot>);
+            peek: func(seen: look);
+            keep-pair: async func(given: pair);
+            keep-pick: async func(choice: pick);
+        }
+
+        world example {
+            import slots;
+        }
+    "#,
+    );
+    let shown: String = text
+        .split("\n\n")
+        .filter(|block| {
+            [
+                "FUNCTION GIVE_PAIR\n",
+                "FUNCTION GIVE_PICK\n",
+                "FUNCTION GIVE_MAYBE\n",
+                "FUNCTION PEEK\n",
+                "_FORGET\n",
+                "FUNCTION_BLOCK KEEP_PAIR\n",
+                "FUNCTION_BLOCK KEEP_PICK\n",
+            ]
+            .iter()
+            .any(|name| block.contains(name))
+        })
+        .map(|block| format!("{}\n\n", block.trim_matches('\n')))
+        .collect();
+    assert_snapshot!(shown, @r"
+    FUNCTION GIVE_PAIR
+    VAR_INPUT
+    	given : PAIR;
+    END_VAR
+    VAR
+    	forgotten : SLOT;
+    END_VAR
+    	// What the host takes to own: each variable kept between scans that
+    	// holds it is set to 0 before the call, whose answer may take its
+    	// number.
+    	forgotten := given.item;
+    	{wasm 'rk.forget' (params forgotten)}
+    	GIVE_PAIR_RAW(given_item := given.item, given_count := given.count);
+    END_FUNCTION
+
+    FUNCTION GIVE_PICK
+    VAR_INPUT
+    	choice : PICK;
+    END_VAR
+    VAR
+    	a0 : DWORD;
+    	a1 : DWORD;
+    	forgotten : SLOT;
+    END_VAR
+    	a0 := 0;
+    	a1 := 0;
+    	a0.%B0 := USINT_TO_BYTE(choice.kind);
+    	CASE choice.kind OF
+    		PICK_KIND#ONE:
+    			a1 := SLOT_TO_DWORD(choice.one);
+    	END_CASE;
+    	// What the host takes to own: each variable kept between scans that
+    	// holds it is set to 0 before the call, whose answer may take its
+    	// number.
+    	CASE choice.kind OF
+    		PICK_KIND#ONE:
+    			forgotten := choice.one;
+    			{wasm 'rk.forget' (params forgotten)}
+    	END_CASE;
+    	GIVE_PICK_RAW(a0 := a0, a1 := a1);
+    END_FUNCTION
+
+    FUNCTION GIVE_MAYBE
+    VAR_INPUT
+    	maybe_is_some : BOOL;
+    	maybe : SLOT := 0;
+    END_VAR
+    VAR
+    	a0 : DWORD;
+    	a1 : DWORD;
+    	forgotten : SLOT;
+    END_VAR
+    	a0 := 0;
+    	a1 := 0;
+    	a0.%X0 := maybe_is_some;
+    	IF maybe_is_some THEN
+    		a1 := SLOT_TO_DWORD(maybe);
+    	END_IF;
+    	// What the host takes to own: each variable kept between scans that
+    	// holds it is set to 0 before the call, whose answer may take its
+    	// number.
+    	IF maybe_is_some THEN
+    		{wasm 'rk.forget' (params maybe)}
+    	END_IF;
+    	GIVE_MAYBE_RAW(a0 := a0, a1 := a1);
+    END_FUNCTION
+
+    FUNCTION PEEK
+    VAR_INPUT
+    	seen : LOOK;
+    END_VAR
+    	PEEK_RAW(seen_item := seen.item);
+    END_FUNCTION
+
+    /* Sets to 0 each variable kept between scans that holds what `keep-pair`
+       gives the host to own, which `KEEP_PAIR` does as a call starts. */
+    FUNCTION PRIVATE KEEP_PAIR_FORGET
+    VAR_INPUT
+    	given_item : SLOT;
+    END_VAR
+    	{wasm 'rk.forget' (params given_item)}
+    END_FUNCTION
+
+    FUNCTION_BLOCK KEEP_PAIR
+    VAR_INPUT
+    	given : PAIR;
+    END_VAR
+    VAR_OUTPUT
+    	DONE : BOOL;
+    END_VAR
+    VAR
+    	call : KEEP_PAIR_RAW;
+    	{transient} running : BOOL;
+    END_VAR
+    VAR_TEMP
+    	given_item_held : SLOT;
+    END_VAR
+    	// A call starts when none runs. What it gives the host to own is
+    	// set to 0 first in each variable kept between scans that holds it,
+    	// whose number the call's answer may take; the call passes a copy.
+    	IF NOT running THEN
+    		given_item_held := given.item;
+    		KEEP_PAIR_FORGET(given_item := given_item_held);
+    	END_IF;
+    	call(given_item := given_item_held, given_count := given.count);
+    	IF NOT running THEN
+    		// The host's from the call's start on: the call keeps no number
+    		// of it.
+    		call.given_item := 0;
+    	END_IF;
+    	running := NOT call.DONE;
+    	DONE := call.DONE;
+    END_FUNCTION_BLOCK
+
+    /* Sets to 0 each variable kept between scans that holds what `keep-pick`
+       gives the host to own, which `KEEP_PICK` does as a call starts. */
+    FUNCTION PRIVATE KEEP_PICK_FORGET
+    VAR_INPUT
+    	choice : PICK;
+    END_VAR
+    VAR
+    	forgotten : SLOT;
+    END_VAR
+    	CASE choice.kind OF
+    		PICK_KIND#ONE:
+    			forgotten := choice.one;
+    			{wasm 'rk.forget' (params forgotten)}
+    	END_CASE;
+    END_FUNCTION
+
+    FUNCTION_BLOCK KEEP_PICK
+    VAR_INPUT
+    	choice : PICK;
+    END_VAR
+    VAR_OUTPUT
+    	DONE : BOOL;
+    END_VAR
+    VAR
+    	a0 : DWORD;
+    	a1 : DWORD;
+    	call : KEEP_PICK_RAW;
+    	{transient} running : BOOL;
+    END_VAR
+    	a0 := 0;
+    	a1 := 0;
+    	a0.%B0 := USINT_TO_BYTE(choice.kind);
+    	CASE choice.kind OF
+    		PICK_KIND#ONE:
+    			a1 := SLOT_TO_DWORD(choice.one);
+    	END_CASE;
+    	// A call starts when none runs. What it gives the host to own is
+    	// set to 0 first in each variable kept between scans that holds it,
+    	// whose number the call's answer may take; the words keep it.
+    	IF NOT running THEN
+    		KEEP_PICK_FORGET(choice := choice);
+    	END_IF;
+    	call(a0 := a0, a1 := a1);
+    	running := NOT call.DONE;
+    	DONE := call.DONE;
+    END_FUNCTION_BLOCK
+    ");
+}

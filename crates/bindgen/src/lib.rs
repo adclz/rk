@@ -94,6 +94,17 @@ pub struct Skipped {
 /// is generated from ([`header`]).
 const GENERATED: &str = "/* Generated from the WIT of ";
 
+/// The variable of an async call's block that is TRUE while a call it
+/// started runs: the block forgets what a call gives the host when the call
+/// starts, not at each call of the block that checks it.
+const RUNNING: &str = "running";
+
+/// The copy of `name`, a handle an async call gives the host, which the
+/// call passes once the program forgot it everywhere it keeps it.
+fn held(name: &str) -> String {
+    format!("{name}_held")
+}
+
 /// Whether `text` is a file rk-bindgen wrote: it starts as every one does.
 pub fn is_generated(text: &str) -> bool {
     text.starts_with(GENERATED)
@@ -1259,6 +1270,9 @@ impl Generator<'_> {
             function,
         );
         let raw = spare(taken, format!("{pou}_RAW"));
+        // What an async call's block calls to forget what a call gives the
+        // host: a FUNCTION, the one POU a `{wasm}` body is for.
+        let forgetting = spare(taken, format!("{pou}_FORGET"));
         let words_back = if asynchronous { 1 } else { 2 };
         // A variable WIT names keeps away from the names the code has
         // itself, which are known once it is laid out: laid out again
@@ -1357,7 +1371,7 @@ impl Generator<'_> {
             };
             let apart = lowered.apart()
                 || matches!(returned, Returned::Words(_) | Returned::Members { .. })
-                || (!asynchronous && !lowered.owned.is_empty());
+                || lowered.gives();
             let mut own = Vec::new();
             // A FUNCTION's value has its name, which no variable of it can.
             if returned.value().is_some() {
@@ -1376,7 +1390,16 @@ impl Generator<'_> {
             if apart {
                 if asynchronous {
                     own.push("call".to_string());
+                    // The block forgets what a call gives the host when the
+                    // call starts, through a copy of it.
+                    if lowered.gives() {
+                        own.push(RUNNING.to_string());
+                        own.extend(lowered.owned.iter().map(|owned| held(&owned.param)));
+                    }
                 }
+                // The locals a FUNCTION forgets a member through.
+                let types = lowered.forgotten_types(!asynchronous);
+                own.extend(types.iter().map(|ty| lower::forgotten(&types, ty)));
                 own.extend(lowered.words().into_iter().map(|var| var.name));
                 match &returned {
                     Returned::Words(lifted) => {
@@ -1419,10 +1442,10 @@ impl Generator<'_> {
         // values packed, read out of words or put in a STRUCT.
         let packing =
             lowered.apart() || matches!(returned, Returned::Words(_) | Returned::Members { .. });
-        // A call that gives the host a handle to own is followed by its
-        // forgetting, which the FUNCTION does after its import (an async
-        // call's is not yet).
-        let forgets = !asynchronous && !lowered.owned.is_empty();
+        // A call that gives the host a handle to own forgets it first, wherever
+        // the program keeps it: the FUNCTION before its import, an async
+        // call's block when the call starts.
+        let forgets = lowered.gives();
         let apart = packing || forgets;
         // The STRING the host writes the result's string into: the
         // caller's, which the import's wrapper passes on, or a member of
@@ -1493,6 +1516,12 @@ impl Generator<'_> {
         } else {
             pou.clone()
         };
+        if asynchronous && forgets {
+            taken.insert(
+                forgetting.to_ascii_uppercase(),
+                format!("what `{name}` gives the host, forgotten"),
+            );
+        }
         // What the FUNCTION does to the import's parameters: packs values
         // into words, or passes the fields of a STRUCT one by one.
         let packs = match (lowered.packs(), lowered.lists()) {
@@ -1515,15 +1544,20 @@ impl Generator<'_> {
             ),
         };
         if apart && !packing {
-            out.prose(&format!(
-                "`{name}` as the host takes it: `{pou}` forgets {}, which the host owns from the call on, then calls it.",
-                lowered
-                    .owned
-                    .iter()
-                    .map(|name| format!("`{name}`"))
-                    .collect::<Vec<_>>()
-                    .join(" and ")
-            ));
+            let owned = lowered
+                .owned
+                .iter()
+                .map(|owned| format!("`{}`", owned.source))
+                .collect::<Vec<_>>()
+                .join(" and ");
+            out.prose(&match asynchronous {
+                false => format!(
+                    "`{name}` as the host takes it: `{pou}` forgets {owned}, which the host owns from the call on, then calls it."
+                ),
+                true => format!(
+                    "`{name}` as the host takes it: `{pou}` forgets {owned}, which the host owns from the call's start on, then starts it."
+                ),
+            });
         } else if apart {
             out.prose(&match (lowered.apart(), &returned) {
                 (false, _) if !texts.is_empty() => format!(
@@ -1612,8 +1646,60 @@ impl Generator<'_> {
         let passed: Vec<String> = lowered
             .params
             .iter()
-            .map(|var| format!("{} := {}", var.name, lowered.source(&var.name)))
+            .map(|var| {
+                match asynchronous && lowered.owned.iter().any(|owned| owned.param == var.name) {
+                    true => format!("{} := {}", var.name, held(&var.name)),
+                    false => format!("{} := {}", var.name, lowered.source(&var.name)),
+                }
+            })
             .collect();
+        // What an async call gives the host to own, as a FUNCTION forgets it:
+        // its block calls it as a call starts, with a copy of each handle it
+        // passes as it is, and the inputs that hold the packed ones.
+        let owned_vars: Vec<Var> = lowered
+            .owned
+            .iter()
+            .map(|owned| Var {
+                name: owned.param.clone(),
+                ty: owned.ty.clone(),
+                flat: 1,
+                start: None,
+                transient: false,
+            })
+            .collect();
+        // The locals a FUNCTION forgets a member through, one per TYPE: the
+        // FUNCTION's own, which has the members of records passed as values
+        // among them, or the async block's helper, which has their copies.
+        let types = lowered.forgotten_types(!asynchronous);
+        let forgotten: Vec<Var> = types
+            .iter()
+            .map(|ty| Var {
+                name: lower::forgotten(&types, ty),
+                ty: ty.clone(),
+                flat: 1,
+                start: None,
+                transient: false,
+            })
+            .collect();
+        if asynchronous && forgets {
+            out.prose(&format!(
+                "Sets to 0 each variable kept between scans that holds what `{name}` gives the host to own, which `{pou}` does as a call starts."
+            ));
+            out.line(&format!("FUNCTION PRIVATE {forgetting}"));
+            out.vars(
+                "VAR_INPUT",
+                &[owned_vars.clone(), lowered.forget_inputs.clone()].concat(),
+            );
+            out.vars("VAR", &forgotten);
+            out.depth += 1;
+            for owned in &lowered.owned {
+                out.line(&format!("{{wasm 'rk.forget' (params {})}}", owned.param));
+            }
+            lowered.write_forgets(out, &types);
+            out.depth -= 1;
+            out.line("END_FUNCTION");
+            out.line("");
+        }
         out.docs(&function.docs);
         match asynchronous {
             false => {
@@ -1625,6 +1711,7 @@ impl Generator<'_> {
                 if let Returned::Words(_) = returned {
                     locals.extend(given.iter().cloned());
                 }
+                locals.extend(forgotten.iter().cloned());
                 out.vars("VAR", &locals);
                 out.depth += 1;
                 lowered.write(out);
@@ -1651,9 +1738,10 @@ impl Generator<'_> {
                     );
                     out.line("// holds it is set to 0 before the call, whose answer may take its");
                     out.line("// number.");
-                    for handle in &lowered.owned {
-                        out.line(&format!("{{wasm 'rk.forget' (params {handle})}}"));
+                    for owned in &lowered.owned {
+                        lower::forget(out, &owned.source, &owned.ty, &types);
                     }
+                    lowered.write_forgets(out, &types);
                 }
                 match value.is_empty() {
                     true => out.line(&format!("{import}({});", arguments.join(", "))),
@@ -1678,10 +1766,76 @@ impl Generator<'_> {
                     start: None,
                     transient: false,
                 });
+                if forgets {
+                    // A new instance of the component starts with no call.
+                    locals.push(Var {
+                        name: RUNNING.to_string(),
+                        ty: "BOOL".to_string(),
+                        flat: 1,
+                        start: None,
+                        transient: true,
+                    });
+                }
                 out.vars("VAR", &locals);
+                let copies: Vec<Var> = owned_vars
+                    .iter()
+                    .map(|var| Var {
+                        name: held(&var.name),
+                        ..var.clone()
+                    })
+                    .collect();
+                out.vars("VAR_TEMP", &copies);
                 out.depth += 1;
                 lowered.write(out);
+                if forgets {
+                    out.line("// A call starts when none runs. What it gives the host to own is");
+                    out.line(
+                        "// set to 0 first in each variable kept between scans that holds it,",
+                    );
+                    out.line(match lowered.owned.is_empty() {
+                        false => {
+                            "// whose number the call's answer may take; the call passes a copy."
+                        }
+                        true => "// whose number the call's answer may take; the words keep it.",
+                    });
+                    out.line(&format!("IF NOT {RUNNING} THEN"));
+                    out.depth += 1;
+                    for owned in &lowered.owned {
+                        out.line(&format!("{} := {};", held(&owned.param), owned.source));
+                    }
+                    let given: Vec<String> = lowered
+                        .owned
+                        .iter()
+                        .map(|owned| format!("{} := {}", owned.param, held(&owned.param)))
+                        .chain(
+                            lowered
+                                .forget_inputs
+                                .iter()
+                                .map(|input| format!("{0} := {0}", input.name)),
+                        )
+                        .collect();
+                    out.line(&format!("{forgetting}({});", given.join(", ")));
+                    out.depth -= 1;
+                    out.line("END_IF;");
+                }
                 out.line(&format!("call({});", passed.join(", ")));
+                if forgets {
+                    // A handle packed into a word is no handle to the call.
+                    if !lowered.owned.is_empty() {
+                        out.line(&format!("IF NOT {RUNNING} THEN"));
+                        out.depth += 1;
+                        out.line(
+                            "// The host's from the call's start on: the call keeps no number",
+                        );
+                        out.line("// of it.");
+                        for owned in &lowered.owned {
+                            out.line(&format!("call.{} := 0;", owned.param));
+                        }
+                        out.depth -= 1;
+                        out.line("END_IF;");
+                    }
+                    out.line(&format!("{RUNNING} := NOT call.DONE;"));
+                }
                 out.line("DONE := call.DONE;");
                 if !outputs.is_empty() {
                     out.line("IF call.DONE THEN");

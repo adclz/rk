@@ -229,6 +229,17 @@ pub(super) fn hosted(
     program: &str,
     define: impl FnOnce(&mut wasmtime::component::Linker<Host>),
 ) -> Plc {
+    hosted_with_symbols(db, wit, program, define).0
+}
+
+/// [`hosted`], and the module's debug symbols, which find a variable of the
+/// program by its path.
+pub(super) fn hosted_with_symbols(
+    db: &mut RootDatabase,
+    wit: &str,
+    program: &str,
+    define: impl FnOnce(&mut wasmtime::component::Linker<Host>),
+) -> (Plc, debug_format::DebugInfo) {
     let configuration = r#"
         CONFIGURATION Cfg
         VAR_GLOBAL output AT %QD0 : DINT; END_VAR
@@ -243,11 +254,12 @@ pub(super) fn hosted(
     // A program may declare an import of the package by hand too.
     let by_hand = program.matches("{extern ").count();
     assert_abi_with(&bindings, &mir, &core, by_hand);
-    Plc::load_with(
+    let plc = Plc::load_with(
         &component_of(wit, &core),
         wasmtime_wasi::WasiCtxBuilder::new().build(),
         define,
-    )
+    );
+    (plc, debug_format::DebugInfo::from_wasm(&core))
 }
 
 /// The component of `core`, a module that imports from `wit`, a package
