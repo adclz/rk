@@ -309,6 +309,7 @@ fn lower_struct_fields<'db>(
             transient: hir::hir_ty::transient::is_transient_type(db, element.spec(db).infer(db)),
             handle: hir::hir_ty::transient::handle_type_name(db, element.spec(db).infer(db))
                 .map(Into::into),
+            marked: false,
         });
     }
 
@@ -739,6 +740,8 @@ fn instance_struct<'db>(
                     .map(Into::into),
                 _ => None,
             },
+            marked: field.part == Part::Value
+                && var.qualifier(db).contains(hir::Qualifier::TRANSIENT),
         });
     }
     Ok(MirType::Struct(MirStructType {

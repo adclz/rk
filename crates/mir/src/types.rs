@@ -145,6 +145,10 @@ pub struct MirStructField {
     /// ([`crate::MirModule::handle_cells`]). `None` for any other member, one
     /// declared `{transient}` itself among them.
     pub handle: Option<compact_str::CompactString>,
+    /// A member declared `{transient}` itself, whatever its type: it starts
+    /// over at a move by the program's choice, and the handles it holds
+    /// close with the old instance ([`debug_format::MoveMap::resources`]).
+    pub marked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

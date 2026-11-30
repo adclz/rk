@@ -284,6 +284,11 @@ fn lower_module_from_pous<'db>(
     // Collect test entries for the manifest
     let mut test_entries: Vec<crate::test_manifest::TestEntry> = Vec::new();
 
+    // The resource each handle TYPE is of, as WIT names it, from the drop
+    // that lets go of its handles: what a move hands over
+    // ([`debug_format::MoveMap::resources`]).
+    let mut resource_names: FxHashMap<compact_str::CompactString, String> = FxHashMap::default();
+
     // Phase 1: Process imports first (extern functions get lower indices)
     for (pou, _ns_prefix) in all_pous.iter() {
         if let Pou::Function(func) = pou {
@@ -291,6 +296,17 @@ fn lower_module_from_pous<'db>(
             let Some((_, extern_decl)) = func.extern_pragma(db) else {
                 continue;
             };
+            if let Some(resource) =
+                hir::hir_def::pous::pragma::resource_drop_name(&extern_decl.name)
+                && let Some(handle) = func
+                    .variables(db)
+                    .iter()
+                    .find(|v| v.kind(db) == VariableKind::Input)
+                && let Some(ty) =
+                    hir::hir_ty::transient::handle_type_name(db, handle.spec(db).infer(db))
+            {
+                resource_names.insert(ty.into(), format!("{}#{resource}", extern_decl.module));
+            }
 
             let mir_ext = lower_extern_function(db, *func, extern_decl, next_fn_idx)?;
             at_pou(
@@ -1206,8 +1222,37 @@ fn lower_module_from_pous<'db>(
         );
     }
 
+    // The cells of each resource a move hands over: the sweep's, from the
+    // move map's roots, none in a variable declared `{transient}`.
+    let resources = handle_cells(
+        db,
+        config,
+        all_programs,
+        &global_table,
+        &module,
+        &program_infos,
+        true,
+    )
+    .into_iter()
+    .filter_map(|cells| {
+        Some(debug_format::HandedOver {
+            resource: resource_names.get(&cells.ty)?.clone(),
+            ty: cells.ty.to_string(),
+            runs: cells
+                .runs
+                .iter()
+                .map(|run| debug_format::CellRun {
+                    addr: run.addr,
+                    count: run.count,
+                    stride: run.stride,
+                })
+                .collect(),
+        })
+    })
+    .collect();
     // What a new instance of the component takes over from the one it
-    // replaces, and the calls a move would cut.
+    // replaces, the calls a move would cut, and the handles it may hand
+    // over.
     module.move_map = move_map(
         db,
         config,
@@ -1215,6 +1260,7 @@ fn lower_module_from_pous<'db>(
         &global_table,
         &module,
         &program_infos,
+        resources,
     );
     // Where `rk.forget` looks for a handle the program gave up.
     module.handle_cells = handle_cells(
@@ -1224,6 +1270,7 @@ fn lower_module_from_pous<'db>(
         &global_table,
         &module,
         &program_infos,
+        false,
     );
 
     // Rewrite `Local(name)` -> `Global` for every global a body referenced,
@@ -1738,6 +1785,7 @@ fn move_map<'db>(
         hir::hir_def::interned::identifier::Ident,
         crate::schedule::ProgramInfo<'db>,
     >,
+    resources: Vec<debug_format::HandedOver>,
 ) -> debug_format::MoveMap {
     let mut walk = MoveWalk {
         db,
@@ -1788,7 +1836,7 @@ fn move_map<'db>(
             size: end - start,
         })
         .collect();
-    debug_format::MoveMap::new(kept, walk.in_flight)
+    debug_format::MoveMap::new(kept, walk.in_flight, resources)
 }
 
 /// The walk [`move_map`] makes: the ranges, `[start, end)` each, and the
@@ -1871,7 +1919,9 @@ impl MoveWalk<'_> {
 /// between scans ([`MirModule::handle_cells`]): each VAR_GLOBAL, each
 /// PROGRAM's located VAR, each program instance and each test block's,
 /// walked down to every member that holds a handle, what a move starts over
-/// included: a handle given up is stale wherever it is kept.
+/// included: a handle given up is stale wherever it is kept. `moving` keeps
+/// to the cells a move hands over: the move map's roots, and nothing in a
+/// variable declared `{transient}`, which starts over.
 fn handle_cells<'db>(
     db: &'db dyn WorkspaceDataBase,
     config: &[hir::hir_def::config::ConfigDecl<'db>],
@@ -1882,6 +1932,7 @@ fn handle_cells<'db>(
         hir::hir_def::interned::identifier::Ident,
         crate::schedule::ProgramInfo<'db>,
     >,
+    moving: bool,
 ) -> Vec<crate::HandleCells> {
     let mut found = Cells::new();
     let statics = config
@@ -1889,7 +1940,9 @@ fn handle_cells<'db>(
         .flat_map(|c| c.variables(db).iter().copied())
         .chain(program_located(db, all_programs));
     for v in statics {
-        if v.qualifier(db).contains(hir::Qualifier::CONSTANT) {
+        if v.qualifier(db).contains(hir::Qualifier::CONSTANT)
+            || (moving && v.qualifier(db).contains(hir::Qualifier::TRANSIENT))
+        {
             continue;
         }
         let Some((addr, ty)) = global_table.get(&global_key(db, v)) else {
@@ -1897,7 +1950,7 @@ fn handle_cells<'db>(
         };
         let handle = hir::hir_ty::transient::handle_type_name(db, v.spec(db).infer(db))
             .map(compact_str::CompactString::from);
-        cells_in(db, ty, *addr, handle.as_ref(), &mut found);
+        cells_in(db, ty, *addr, handle.as_ref(), moving, &mut found);
     }
     for inst in module
         .schedule
@@ -1907,16 +1960,17 @@ fn handle_cells<'db>(
     {
         if let Some(info) = program_infos.get(&inst.prog_name(db)) {
             let ty = MirType::Struct(info.struct_type.clone());
-            cells_in(db, &ty, inst.instance_addr, None, &mut found);
+            cells_in(db, &ty, inst.instance_addr, None, moving, &mut found);
         }
     }
     // A test block's instance, which its test keeps from one call to the
-    // next.
+    // next, and no move takes over.
     for local in module.functions.iter().flat_map(|f| f.locals.iter()) {
-        if local.var_storage == crate::function::MirVariableStorage::Static
+        if !moving
+            && local.var_storage == crate::function::MirVariableStorage::Static
             && let crate::function::MirStorage::Memory { address, .. } = local.storage
         {
-            cells_in(db, &local.ty, address, None, &mut found);
+            cells_in(db, &local.ty, address, None, moving, &mut found);
         }
     }
     found
@@ -1942,12 +1996,14 @@ type Cells = std::collections::BTreeMap<
 /// when it names one, an array's elements, an array of rows of them
 /// included; otherwise its parts', an instance's or a STRUCT's, in each
 /// element of an array of them. A part bound at each call, the compiler's
-/// own and a constant hold none the program gave up.
+/// own and a constant hold none the program gave up; `moving` leaves out a
+/// part declared `{transient}` as well ([`handle_cells`]).
 fn cells_in(
     db: &dyn WorkspaceDataBase,
     ty: &MirType,
     at: u32,
     handle: Option<&compact_str::CompactString>,
+    moving: bool,
     found: &mut Cells,
 ) {
     match ty {
@@ -1955,7 +2011,7 @@ fn cells_in(
             // The element's cells, from its start, then one run across the
             // elements for each cell alone, or one run each for a run.
             let mut inner = Cells::new();
-            cells_in(db, &a.element_type, 0, handle, &mut inner);
+            cells_in(db, &a.element_type, 0, handle, moving, &mut inner);
             for (name, (elementary, runs)) in inner {
                 let entry = found.entry(name).or_insert((elementary, Vec::new()));
                 for run in runs {
@@ -1978,10 +2034,10 @@ fn cells_in(
         }
         MirType::Struct(s) if handle.is_none() => {
             for f in &s.fields {
-                if f.is_hidden(db) || f.by_ref || f.constant {
+                if f.is_hidden(db) || f.by_ref || f.constant || (moving && f.marked) {
                     continue;
                 }
-                cells_in(db, &f.ty, at + f.offset, f.handle.as_ref(), found);
+                cells_in(db, &f.ty, at + f.offset, f.handle.as_ref(), moving, found);
             }
         }
         _ => {
