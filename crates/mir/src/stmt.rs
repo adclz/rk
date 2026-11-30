@@ -102,6 +102,22 @@ pub enum MirStmt {
         result: Option<Ident>,
     },
 
+    /// `{wasm 'rk.forget' (params handle)}`: every cell of the TYPE the
+    /// handle is of, among the variables kept between scans, that holds its
+    /// number is set to 0 ([`crate::MirModule::handle_cells`]), so that no
+    /// variable names what the instance hands that number to next.
+    Forget {
+        /// The handle: the variable that holds it, read once, before any
+        /// cell is cleared, since it may be one of them (a VAR_EXTERNAL's,
+        /// or one a VAR_IN_OUT points at).
+        handle: MirExpr,
+        /// The TYPE, by its name: the key of its cells, which say how each
+        /// is read.
+        ty: CompactString,
+        /// The handle's own elementary type: the scratch it is read into.
+        elementary: MirElementary,
+    },
+
     /// Debug stop-point marker: no wasm, only the statement's position for
     /// the `debug-lines` table.
     DebugTrap { location: MirSourceLocation },
@@ -383,6 +399,7 @@ impl MirStmt {
                     stmt.exprs_mut(f);
                 }
             }
+            MirStmt::Forget { handle, .. } => handle.exprs_mut(f),
             MirStmt::Return
             | MirStmt::Exit
             | MirStmt::Continue
@@ -468,6 +485,7 @@ impl MirStmt {
                     })
                     || finally.as_deref().is_some_and(body)
             }
+            MirStmt::Forget { handle, .. } => handle.reaches_place_with_call(),
             MirStmt::Return
             | MirStmt::Exit
             | MirStmt::Continue
@@ -548,6 +566,7 @@ impl MirStmt {
                     })
                     || finally.as_deref().is_some_and(|cleanup| body(cleanup, f))
             }
+            MirStmt::Forget { handle, .. } => handle.any(f),
             MirStmt::Return
             | MirStmt::Exit
             | MirStmt::Continue

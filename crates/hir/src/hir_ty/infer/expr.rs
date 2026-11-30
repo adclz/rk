@@ -178,12 +178,20 @@ impl<'db> InferExprCtx<'db> {
                     }
                     _ => unreachable!(),
                 };
+                // A handle has no arithmetic and no bits to combine: what two
+                // of them made would be a number, which converts to any type
+                // (`Type::transient_identity`).
+                let handle = [lhs, rhs]
+                    .into_iter()
+                    .find(|operand| operand.transient_identity(db).is_some());
+                let supported = supported && handle.is_none();
 
                 if !supported && !ty.is_never() {
                     // Two operands of one type join into that type, which no
                     // longer names a declaration: `on + TRUE` is reported on
                     // `on`'s, as `s + 'x'` is on `s`'s.
                     let typ = match ty {
+                        _ if let Some(handle) = handle => handle,
                         Type::Elementary(_) if lhs.normalize(db) == ty => lhs,
                         _ => ty,
                     };
@@ -458,7 +466,13 @@ impl<'db> InferExprCtx<'db> {
                     return Type::Never;
                 }
                 let ty = inference_result.get_type_of_begin_path_expr(db, call.path(db));
-                ty.normalize(db)
+                // What a FUNCTION returns of a TYPE marked `{transient}`
+                // keeps that TYPE, which normalizing would lose: it is a
+                // handle, which converts to no other type.
+                match ty.transient_identity(db) {
+                    Some(_) => ty.returned(db),
+                    None => ty.normalize(db),
+                }
             }
             PrimaryExpr::EnumValue { name, variant } => {
                 self.resolver.resolve_qualifier(db, *name, inference_result);
@@ -663,6 +677,18 @@ impl<'db> InferExprCtx<'db> {
             .type_of_expr
             .get(&node)
             .is_some_and(Type::is_never);
+        // An operator refused for a handle it was given (E0305) says no
+        // more: comparing its operands would report the same mistake again.
+        if reported
+            && operands.into_iter().flatten().any(|operand| {
+                inference_results
+                    .type_of_expr_with_adjustments(db, operand)
+                    .transient_identity(db)
+                    .is_some()
+            })
+        {
+            return;
+        }
         let refused = !reported
             && operands
                 .into_iter()
@@ -840,12 +866,27 @@ impl<'db> InferExprCtx<'db> {
                         use crate::hir_def::expressions::spec::ElementarySpec;
                         // After its adjustments: `NOT words[1]` on an
                         // ARRAY OF WORD is a bitwise NOT on a WORD.
-                        let operand_ty =
-                            inference_results.type_of_expr.contains_key(expr).then(|| {
-                                inference_results
-                                    .type_of_expr_with_adjustments(db, *expr)
-                                    .calculates_as(db)
-                            });
+                        let declared = inference_results
+                            .type_of_expr
+                            .contains_key(expr)
+                            .then(|| inference_results.type_of_expr_with_adjustments(db, *expr));
+                        // A handle has no bits to complement, as it has no
+                        // arithmetic, and is no BOOL: refused as `-` is.
+                        if let Some(declared) = declared
+                            && declared.transient_identity(db).is_some()
+                        {
+                            inference_results.errors.push(
+                                TypeError::UnsupportedOperator {
+                                    call_site: node.as_call_site(db),
+                                    typ: declared,
+                                    operator: "NOT",
+                                }
+                                .to_diagnostic(db, inference_results.scope.file(db)),
+                            );
+                            inference_results.type_of_expr.insert(node, Type::Never);
+                            return;
+                        }
+                        let operand_ty = declared.map(|declared| declared.calculates_as(db));
                         let is_bit_string = matches!(
                             operand_ty,
                             Some(Type::Elementary(
@@ -881,7 +922,10 @@ impl<'db> InferExprCtx<'db> {
                         // checked once its context types it.
                         let declared = inference_results.type_of_expr_with_adjustments(db, *expr);
                         let operand = declared.calculates_as(db);
-                        if !operand.has_infer() && !operand.is_never() && !operand.supports_add(db)
+                        if !operand.has_infer()
+                            && !operand.is_never()
+                            && (!operand.supports_add(db)
+                                || declared.transient_identity(db).is_some())
                         {
                             inference_results.errors.push(
                                 TypeError::UnsupportedOperator {

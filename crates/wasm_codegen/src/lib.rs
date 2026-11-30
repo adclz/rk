@@ -1782,6 +1782,13 @@ impl<'a> WasmGen<'a> {
             self.stack.map(|stack| stack.sp_global),
         );
 
+        // Where `rk.forget` walks the cells of a handle's TYPE.
+        let forget_scratch = crate::emit_stmt::alloc_forget_scratch(
+            &func.body,
+            params.len() as u32,
+            &mut extra_locals,
+        );
+
         let frame_size = frame_base.map(|_| frame_bytes(func));
 
         // Emit function body
@@ -1877,6 +1884,10 @@ impl<'a> WasmGen<'a> {
             crate::emit_stmt::Catching {
                 scratch: try_scratch,
                 block_type_idx: self.test_catch_block_type_idx,
+            },
+            crate::emit_stmt::Forgetting {
+                cells: &self.module.handle_cells,
+                scratch: forget_scratch,
             },
         );
         if !lines.is_empty() {
@@ -2014,6 +2025,9 @@ impl<'a> WasmGen<'a> {
             &mut extra_locals,
             self.stack.map(|stack| stack.sp_global),
         );
+        // Where `rk.forget` walks the cells of a handle's TYPE.
+        let forget_scratch =
+            crate::emit_stmt::alloc_forget_scratch(&func.body, 0, &mut extra_locals);
         let mut wasm_func = wasm_encoder::Function::new(extra_locals);
         self.emit_entry(&mut wasm_func, func, frame_base, frame_size);
 
@@ -2065,6 +2079,10 @@ impl<'a> WasmGen<'a> {
             crate::emit_stmt::Catching {
                 scratch: try_scratch,
                 block_type_idx: self.test_catch_block_type_idx,
+            },
+            crate::emit_stmt::Forgetting {
+                cells: &self.module.handle_cells,
+                scratch: forget_scratch,
             },
         );
         if !lines.is_empty() {
@@ -2287,20 +2305,21 @@ impl<'a> WasmGen<'a> {
                 bytes.iter().copied(),
             );
         }
-        // The constants among the variables, which `write-memory` refuses.
-        if !self.module.constant_ranges.is_empty() {
-            let table: Vec<u8> = self
-                .module
-                .constant_ranges
+        // The constants among the variables, which `write-memory` refuses,
+        // and the runs of the retain band `restore-retain` writes back.
+        for (pairs, at) in [
+            (&self.module.constant_ranges, self.module.constant_ranges_at),
+            (&self.module.retain_runs, self.module.retain_runs_at),
+        ] {
+            if pairs.is_empty() {
+                continue;
+            }
+            let table: Vec<u8> = pairs
                 .iter()
                 .flat_map(|(start, end)| [start.to_le_bytes(), end.to_le_bytes()])
                 .flatten()
                 .collect();
-            data_section.active(
-                0,
-                &wasm_encoder::ConstExpr::i32_const(self.module.constant_ranges_at as i32),
-                table,
-            );
+            data_section.active(0, &wasm_encoder::ConstExpr::i32_const(at as i32), table);
         }
         if !data_section.is_empty() {
             module.section(&data_section);
@@ -2502,6 +2521,14 @@ impl<'a> WasmGen<'a> {
                 data: std::borrow::Cow::Owned(self.module.retain_map.to_msgpack()),
             });
         }
+
+        // What a new instance takes over from the one it replaces, in every
+        // build, empty or not: a module without it is one a host cannot move
+        // a program out of.
+        module.section(&wasm_encoder::CustomSection {
+            name: std::borrow::Cow::Borrowed(debug_format::MOVE_MAP_SECTION),
+            data: std::borrow::Cow::Owned(self.module.move_map.to_msgpack()),
+        });
 
         // Which located variable is which cell. Load-bearing: without it the
         // band exports give a host three ranges and no way to bind a channel

@@ -54,6 +54,17 @@ pub(super) fn retain_qualifier<'db>(
     }
 }
 
+/// `{transient}` before a declaration's names, as the qualifier it gives
+/// each of them.
+pub(super) fn transient_mark(
+    pragma: &Option<auto_lsp::core::ast::AstNodeId<ast::generated::TransientPragma>>,
+) -> Qualifier {
+    match pragma {
+        Some(_) => Qualifier::TRANSIENT,
+        None => Qualifier::empty(),
+    }
+}
+
 /// E0031 on the qualifier after the first, `on` naming what is qualified.
 pub(super) fn report_doubled_qualifier<'db, T: AstNode>(
     sema: &mut SemanticIndexBuilder<'db>,
@@ -110,7 +121,8 @@ impl<'db> ParseVarSection<'db> for ast::generated::InputDecls {
                                     var_name,
                                     variable.cast(sema.ast).into(),
                                     VariableKind::Input,
-                                    qualifier,
+                                    qualifier
+                                        | transient_mark(&child.variables.cast(sema.ast).transient),
                                     false,
                                     result.spec,
                                     result.init,
@@ -134,7 +146,8 @@ impl<'db> ParseVarSection<'db> for ast::generated::InputDecls {
                                     var_name,
                                     variable.cast(sema.ast).into(),
                                     VariableKind::Input,
-                                    qualifier,
+                                    qualifier
+                                        | transient_mark(&child.variables.cast(sema.ast).transient),
                                     false,
                                     spec,
                                     None,
@@ -159,7 +172,9 @@ impl<'db> ParseVarSection<'db> for ast::generated::InputDecls {
                                     var_name,
                                     variable.cast(sema.ast).into(),
                                     VariableKind::Input,
-                                    qualifier | edge,
+                                    qualifier
+                                        | edge
+                                        | transient_mark(&child.variables.cast(sema.ast).transient),
                                     false,
                                     result.spec,
                                     result.init,
@@ -196,7 +211,8 @@ impl<'db> ParseVarSection<'db> for ast::generated::InputDecls {
                                     var_name,
                                     variable.cast(sema.ast).into(),
                                     VariableKind::Input,
-                                    qualifier,
+                                    qualifier
+                                        | transient_mark(&child.variables.cast(sema.ast).transient),
                                     true,
                                     spec,
                                     None,
@@ -251,7 +267,8 @@ impl<'db> ParseVarSection<'db> for ast::generated::FbInputDecls {
                                     var_name,
                                     variable.cast(sema.ast).into(),
                                     VariableKind::Input,
-                                    qualifier,
+                                    qualifier
+                                        | transient_mark(&child.variables.cast(sema.ast).transient),
                                     false,
                                     result.spec,
                                     result.init,
@@ -275,7 +292,8 @@ impl<'db> ParseVarSection<'db> for ast::generated::FbInputDecls {
                                     var_name,
                                     variable.cast(sema.ast).into(),
                                     VariableKind::Input,
-                                    qualifier,
+                                    qualifier
+                                        | transient_mark(&child.variables.cast(sema.ast).transient),
                                     false,
                                     spec,
                                     None,
@@ -300,7 +318,9 @@ impl<'db> ParseVarSection<'db> for ast::generated::FbInputDecls {
                                     var_name,
                                     variable.cast(sema.ast).into(),
                                     VariableKind::Input,
-                                    qualifier | edge,
+                                    qualifier
+                                        | edge
+                                        | transient_mark(&child.variables.cast(sema.ast).transient),
                                     false,
                                     result.spec,
                                     result.init,
@@ -345,7 +365,8 @@ impl<'db> ParseVarSection<'db> for ast::generated::OutputDecls {
                                     var_name,
                                     variable.cast(sema.ast).into(),
                                     VariableKind::Output,
-                                    qualifier,
+                                    qualifier
+                                        | transient_mark(&child.variables.cast(sema.ast).transient),
                                     false,
                                     result.spec,
                                     result.init,
@@ -369,7 +390,8 @@ impl<'db> ParseVarSection<'db> for ast::generated::OutputDecls {
                                     var_name,
                                     variable.cast(sema.ast).into(),
                                     VariableKind::Output,
-                                    qualifier,
+                                    qualifier
+                                        | transient_mark(&child.variables.cast(sema.ast).transient),
                                     false,
                                     spec,
                                     None,
@@ -414,7 +436,8 @@ impl<'db> ParseVarSection<'db> for ast::generated::FbOutputDecls {
                                     var_name,
                                     variable.cast(sema.ast).into(),
                                     VariableKind::Output,
-                                    qualifier,
+                                    qualifier
+                                        | transient_mark(&child.variables.cast(sema.ast).transient),
                                     false,
                                     result.spec,
                                     result.init,
@@ -438,7 +461,8 @@ impl<'db> ParseVarSection<'db> for ast::generated::FbOutputDecls {
                                     var_name,
                                     variable.cast(sema.ast).into(),
                                     VariableKind::Output,
-                                    qualifier,
+                                    qualifier
+                                        | transient_mark(&child.variables.cast(sema.ast).transient),
                                     false,
                                     spec,
                                     None,
@@ -482,7 +506,8 @@ impl<'db> ParseVarSection<'db> for ast::generated::TempVarDecls {
                                     var_name,
                                     variable.cast(sema.ast).into(),
                                     VariableKind::Temp,
-                                    Qualifier::empty(),
+                                    Qualifier::empty()
+                                        | transient_mark(&child.variables.cast(sema.ast).transient),
                                     false,
                                     result.spec,
                                     result.init,
@@ -506,7 +531,8 @@ impl<'db> ParseVarSection<'db> for ast::generated::TempVarDecls {
                                     var_name,
                                     variable.cast(sema.ast).into(),
                                     VariableKind::Temp,
-                                    Qualifier::empty(),
+                                    Qualifier::empty()
+                                        | transient_mark(&child.variables.cast(sema.ast).transient),
                                     false,
                                     result.spec,
                                     result.init,
@@ -551,7 +577,8 @@ impl<'db> ParseVarSection<'db> for ast::generated::InOutDecls {
                                     var_name,
                                     variable.cast(sema.ast).into(),
                                     VariableKind::InOut,
-                                    qualifier,
+                                    qualifier
+                                        | transient_mark(&child.variables.cast(sema.ast).transient),
                                     false,
                                     spec,
                                     None,
@@ -575,7 +602,8 @@ impl<'db> ParseVarSection<'db> for ast::generated::InOutDecls {
                                     var_name,
                                     variable.cast(sema.ast).into(),
                                     VariableKind::InOut,
-                                    qualifier,
+                                    qualifier
+                                        | transient_mark(&child.variables.cast(sema.ast).transient),
                                     false,
                                     result.spec,
                                     result.init,
@@ -614,7 +642,7 @@ impl<'db> ParseVarSection<'db> for ast::generated::ExternalVarDecls {
                                     Qualifier::CONSTANT
                                 } else {
                                     Qualifier::empty()
-                                },
+                                } | transient_mark(&child.transient),
                                 false,
                                 result.spec,
                                 result.init,
@@ -639,7 +667,7 @@ impl<'db> ParseVarSection<'db> for ast::generated::ExternalVarDecls {
                                     Qualifier::CONSTANT
                                 } else {
                                     Qualifier::empty()
-                                },
+                                } | transient_mark(&child.transient),
                                 false,
                                 spec,
                                 None,
@@ -762,7 +790,7 @@ impl<'db> ParseVarSection<'db> for ast::generated::VarDecls {
                             var_name,
                             variable.cast(sema.ast).into(),
                             VariableKind::Var,
-                            qualifier,
+                            qualifier | transient_mark(&var_decl.variables.cast(sema.ast).transient),
                             false,
                             result.spec,
                             result.init,
@@ -818,7 +846,7 @@ impl<'db> ParseVarSection<'db> for ast::generated::RetainVarDecls {
                             var_name,
                             variable.cast(sema.ast).into(),
                             VariableKind::Var,
-                            Qualifier::RETAIN,
+                            Qualifier::RETAIN | transient_mark(&var_decl.variables.cast(sema.ast).transient),
                             false,
                             result.spec,
                             result.init,
@@ -874,7 +902,7 @@ impl<'db> ParseVarSection<'db> for ast::generated::NoRetainVarDecls {
                             var_name,
                             variable.cast(sema.ast).into(),
                             VariableKind::Var,
-                            Qualifier::NON_RETAIN,
+                            Qualifier::NON_RETAIN | transient_mark(&var_decl.variables.cast(sema.ast).transient),
                             false,
                             result.spec,
                             result.init,
@@ -996,7 +1024,10 @@ impl<'db> ParseVarSection<'db> for ast::generated::GlobalVarDecls {
                             name,
                             variable.cast(sema.ast).into(),
                             VariableKind::Global,
-                            qualifier,
+                            qualifier
+                                | transient_mark(
+                                    &child.cast(sema.ast).spec.cast(sema.ast).transient,
+                                ),
                             false,
                             result.spec,
                             result.init,
@@ -1044,7 +1075,10 @@ impl<'db> ParseVarSection<'db> for ast::generated::GlobalVarDecls {
                             name,
                             variable.cast(sema.ast).into(),
                             VariableKind::Global,
-                            qualifier,
+                            qualifier
+                                | transient_mark(
+                                    &child.cast(sema.ast).spec.cast(sema.ast).transient,
+                                ),
                             false,
                             result.spec,
                             result.init,

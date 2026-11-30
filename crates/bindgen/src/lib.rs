@@ -55,8 +55,8 @@ use std::path::{Path, PathBuf};
 
 use wit_parser::abi::AbiVariant;
 use wit_parser::{
-    Docs, Function, FunctionKind, Int, InterfaceId, Resolve, SizeAlign, Type, TypeDefKind,
-    TypeOwner, WorldId, WorldItem,
+    Docs, Function, FunctionKind, Int, Interface, InterfaceId, Resolve, SizeAlign, Type,
+    TypeDefKind, TypeOwner, WorldId, WorldItem,
 };
 
 use names::Scope;
@@ -545,9 +545,10 @@ impl Out {
     }
 
     fn declaration(&mut self, var: &Var) {
+        let mark = if var.transient { "{transient} " } else { "" };
         match var.start {
-            Some(start) => self.line(&format!("{} : {} := {start};", var.name, var.ty)),
-            None => self.line(&format!("{} : {};", var.name, var.ty)),
+            Some(start) => self.line(&format!("{mark}{} : {} := {start};", var.name, var.ty)),
+            None => self.line(&format!("{mark}{} : {};", var.name, var.ty)),
         }
     }
 }
@@ -568,6 +569,25 @@ impl Carrier {
     }
 }
 
+/// The handles an interface moves through words, by the TYPE of each: read
+/// out of a word, or packed into one, which a PRIVATE helper of the
+/// interface does ([`lift::handle_helpers`]).
+#[derive(Default)]
+struct HandleBits {
+    read: Vec<String>,
+    packed: Vec<String>,
+}
+
+impl HandleBits {
+    fn add(list: &mut Vec<String>, types: &[String]) {
+        for st in types {
+            if !list.contains(st) {
+                list.push(st.clone());
+            }
+        }
+    }
+}
+
 /// An interface's output under way, which its own built-ins join: the text,
 /// what it leaves out, the names its namespace holds, its sets by type,
 /// whether its code converts what it reads, and the interface, for the
@@ -581,6 +601,8 @@ struct Here<'a> {
     managers: &'a mut HashMap<(Carrier, String), Managers>,
     /// Set when a built-in's value is read out of words.
     converts: &'a mut bool,
+    /// The handles the interface's code moves through words.
+    bits: &'a mut HandleBits,
     owner: Option<TypeOwner>,
 }
 
@@ -778,6 +800,38 @@ impl Generator<'_> {
                 }
             }
         }
+        // The ends of each stream and future the interface holds, a TYPE of
+        // their own each, marked `{transient}`, named after the stream's or
+        // the future's type (`BYTES_STREAM_READABLE`): a handle of the
+        // instance the host gave it to, which converts to no other type. A
+        // writing end is one where a function takes a stream or a future
+        // from the program. Named after WIT's types, as a type is.
+        let mut ends: Vec<(String, String)> = Vec::new();
+        for (carrier, payload) in held_carriers(resolve, interface) {
+            let (fed, _) = directions(resolve, here, carrier, &type_key(resolve, payload));
+            for writable in [false, true]
+                .into_iter()
+                .filter(|&writable| !writable || fed)
+            {
+                let st_name = end_type(resolve, here, carrier, payload, writable);
+                let what = format!(
+                    "The {} end of a {} of {}.",
+                    if writable { "writing" } else { "reading" },
+                    carrier.prefix(),
+                    match payload {
+                        Some(ty) => format!("`{}`", wit_text(resolve, Some(ty))),
+                        None => "nothing".to_string(),
+                    }
+                );
+                if let Err(other) = claim(&mut taken, &st_name, &what) {
+                    return Err(format!(
+                        "{other} and {what} would both be `{st_name}` in `{module}`"
+                    ));
+                }
+                type_names.push(st_name.clone());
+                ends.push((st_name, what));
+            }
+        }
         // A function ST takes for an earlier one, or for what the generator
         // makes. One named as a type takes a `_` after its name: a program
         // names a type in its declarations, and WIT names both.
@@ -805,6 +859,11 @@ impl Generator<'_> {
                     );
                 }
             }
+        }
+        for (st_name, what) in &ends {
+            out.prose(what);
+            out.line(&format!("TYPE {{transient}} {st_name} : UDINT; END_TYPE"));
+            out.line("");
         }
         for (name, &ty) in &interface.types {
             let def = &resolve.types[ty];
@@ -947,30 +1006,47 @@ impl Generator<'_> {
                 }
                 // A handle of the resource: its own name for a UDINT, which
                 // says what a declaration takes and passes as any UDINT does.
+                // Transient: a handle names something in the instance of the
+                // component the host gave it to, which a new one starts over.
                 TypeDefKind::Resource => {
                     let st_name = names::upper(name);
                     out.docs(&def.docs);
-                    out.line(&format!("TYPE {st_name} : UDINT; END_TYPE"));
+                    out.line(&format!("TYPE {{transient}} {st_name} : UDINT; END_TYPE"));
                     out.line("");
                     let drop = own(
                         &mut taken,
                         names::upper(&format!("{name}-drop")),
                         &format!("the drop of `{name}`"),
                     );
-                    out.prose(&format!(
-                        "Lets go of `handle`, a handle of `{name}` the host gave."
-                    ));
-                    out.line(&format!("{{extern '{module}' '[resource-drop]{name}'}}"));
-                    out.line(&format!("FUNCTION {drop}"));
-                    out.vars(
-                        "VAR_INPUT",
-                        &[Var {
-                            name: "handle".to_string(),
-                            ty: st_name,
-                            flat: 1,
-                            start: None,
-                        }],
+                    let raw = own(
+                        &mut taken,
+                        format!("{drop}_RAW"),
+                        &format!("the import of the drop of `{name}`"),
                     );
+                    let handle = [Var {
+                        name: "handle".to_string(),
+                        ty: st_name.clone(),
+                        flat: 1,
+                        start: None,
+                        transient: false,
+                    }];
+                    // The import, which only the drop calls: a handle let go
+                    // of is forgotten too.
+                    out.prose(&format!("Lets go of `handle` for `{drop}`."));
+                    out.line(&format!("{{extern '{module}' '[resource-drop]{name}'}}"));
+                    out.line(&format!("FUNCTION PRIVATE {raw}"));
+                    out.vars("VAR_INPUT", &handle);
+                    out.line("END_FUNCTION");
+                    out.line("");
+                    out.prose(&format!(
+                        "Lets go of `handle`, a handle of `{name}` the host gave. Each variable of `{st_name}` kept between scans that holds it is set to 0: the instance may give its number to a later handle."
+                    ));
+                    out.line(&format!("FUNCTION {drop}"));
+                    out.vars("VAR_INPUT", &handle);
+                    out.depth += 1;
+                    out.line("{wasm 'rk.forget' (params handle)}");
+                    out.line(&format!("{raw}(handle := handle);"));
+                    out.depth -= 1;
                     out.line("END_FUNCTION");
                     out.line("");
                 }
@@ -1011,6 +1087,7 @@ impl Generator<'_> {
         let mut plain: Vec<(&Function, Declared)> = Vec::new();
         // Whether a result is read out of words, with `Std.Convert`.
         let mut converts = false;
+        let mut bits = HandleBits::default();
         for function in interface.functions.values() {
             let written = match met.remove(function.name.as_str()) {
                 Some(reason) => Err(reason),
@@ -1021,6 +1098,7 @@ impl Generator<'_> {
                     pous.get(function.name.as_str()),
                     here,
                     &mut taken,
+                    &mut bits,
                 ),
             };
             match written {
@@ -1040,6 +1118,7 @@ impl Generator<'_> {
                 sets: &mut own_sets,
                 managers: &mut managers,
                 converts: &mut converts,
+                bits: &mut bits,
                 owner: here,
             };
             self.built_ins(&module, function, &mut here_out);
@@ -1051,10 +1130,61 @@ impl Generator<'_> {
                 resolve,
                 managers: &managers,
                 namespace: &namespace,
+                owner: here,
             };
             for form in [Form::Text, Form::Array] {
                 function_writer(&blocks, &mut out, &mut taken, function, declared, form);
                 function_reader(&blocks, &mut out, &mut taken, function, declared, form);
+            }
+        }
+        // What moves a handle out of a word or into one, PRIVATE to the
+        // interface: a TYPE marked `{transient}` converts to no other type
+        // and has no parts, and a `{wasm}` body is the one way its bits
+        // cross.
+        for (list, reads) in [(&bits.read, true), (&bits.packed, false)] {
+            for st in list {
+                let (from, to) = lift::handle_helpers(st);
+                let name = if reads { from } else { to };
+                let what = format!("the helper of `{st}`");
+                if let Err(other) = claim(&mut taken, &name, &what) {
+                    return Err(format!(
+                        "{other} and {what} would both be `{name}` in `{module}`"
+                    ));
+                }
+                let (input, value) = match reads {
+                    true => {
+                        out.prose(&format!(
+                            "The `{st}` whose 4 bytes `bits` are, as a word holds a handle."
+                        ));
+                        ("bits", st.as_str())
+                    }
+                    false => {
+                        out.prose(&format!(
+                            "The 4 bytes of `handle`, a `{st}`, as a word holds a handle."
+                        ));
+                        ("handle", "DWORD")
+                    }
+                };
+                out.line(&format!("FUNCTION PRIVATE {name} : {value}"));
+                out.vars(
+                    "VAR_INPUT",
+                    &[Var {
+                        name: input.to_string(),
+                        ty: if reads {
+                            "DWORD".to_string()
+                        } else {
+                            st.clone()
+                        },
+                        flat: 1,
+                        start: None,
+                        transient: false,
+                    }],
+                );
+                out.depth += 1;
+                out.line(&format!("{{wasm 'nop' (params {input}) (result {name})}}"));
+                out.depth -= 1;
+                out.line("END_FUNCTION");
+                out.line("");
             }
         }
 
@@ -1103,7 +1233,9 @@ impl Generator<'_> {
     /// property), and whether its code converts a value, with
     /// `Std.Convert`. Its import may be apart from it: `<NAME>_RAW`, whose
     /// parameters `<NAME>` packs or passes field by field and whose result
-    /// it reads, which `taken` then holds too. `Err` says why it cannot be.
+    /// it reads, which `taken` then holds too, and the handles it moves
+    /// through words, which `bits` then holds. `Err` says why it cannot be.
+    #[allow(clippy::too_many_arguments)]
     fn function(
         &self,
         out: &mut Out,
@@ -1112,6 +1244,7 @@ impl Generator<'_> {
         pou: Option<&String>,
         here: Option<TypeOwner>,
         taken: &mut HashMap<String, String>,
+        bits: &mut HandleBits,
     ) -> Result<(bool, Option<Declared>), String> {
         let resolve = self.resolve;
         let Some(pou) = pou.cloned() else {
@@ -1223,7 +1356,8 @@ impl Generator<'_> {
                 (Err(what), None, _) => return Err(cannot(what)),
             };
             let apart = lowered.apart()
-                || matches!(returned, Returned::Words(_) | Returned::Members { .. });
+                || matches!(returned, Returned::Words(_) | Returned::Members { .. })
+                || (!asynchronous && !lowered.owned.is_empty());
             let mut own = Vec::new();
             // A FUNCTION's value has its name, which no variable of it can.
             if returned.value().is_some() {
@@ -1266,6 +1400,12 @@ impl Generator<'_> {
             }
             own.iter().for_each(|name| scope.hold(name));
         };
+        // The handles packed into words and read out of them, whose helpers
+        // the interface writes.
+        HandleBits::add(&mut bits.packed, &lowered.handles);
+        if let Returned::Words(lifted) = &returned {
+            HandleBits::add(&mut bits.read, &lifted.handles);
+        }
         // What the import gives back: the words a result is read out of, a
         // call that is not async returning a record in memory from two
         // fields on, or the outputs as they are.
@@ -1275,8 +1415,15 @@ impl Generator<'_> {
             Returned::Members { raw, .. } => raw.clone(),
             Returned::Fields(_) => outputs.to_vec(),
         };
-        let apart =
+        // Whether the import's parameters or result are not the FUNCTION's:
+        // values packed, read out of words or put in a STRUCT.
+        let packing =
             lowered.apart() || matches!(returned, Returned::Words(_) | Returned::Members { .. });
+        // A call that gives the host a handle to own is followed by its
+        // forgetting, which the FUNCTION does after its import (an async
+        // call's is not yet).
+        let forgets = !asynchronous && !lowered.owned.is_empty();
+        let apart = packing || forgets;
         // The STRING the host writes the result's string into: the
         // caller's, which the import's wrapper passes on, or a member of
         // the STRUCT the FUNCTION gives back; the arrays of its list; or
@@ -1367,7 +1514,17 @@ impl Generator<'_> {
                 format!("the members of `{}`", output.name),
             ),
         };
-        if apart {
+        if apart && !packing {
+            out.prose(&format!(
+                "`{name}` as the host takes it: `{pou}` forgets {}, which the host owns from the call on, then calls it.",
+                lowered
+                    .owned
+                    .iter()
+                    .map(|name| format!("`{name}`"))
+                    .collect::<Vec<_>>()
+                    .join(" and ")
+            ));
+        } else if apart {
             out.prose(&match (lowered.apart(), &returned) {
                 (false, _) if !texts.is_empty() => format!(
                     "`{name}` as the host gives it: its result in words of 8 bytes, as the canonical ABI lays it out, which `{pou}` reads, and its text in `{}`, where the host writes it, cut to fit.",
@@ -1430,7 +1587,7 @@ impl Generator<'_> {
             && lowered.in_outs.is_empty()
             && texts.is_empty()
             && lowered.inputs.len() == function.params.len();
-        let declared = match (asynchronous, apart) {
+        let declared = match (asynchronous, packing) {
             (false, false) if one_to_one => Some(Declared {
                 pou: pou.clone(),
                 inputs: lowered.inputs.clone(),
@@ -1486,6 +1643,18 @@ impl Generator<'_> {
                 });
                 let arguments: Vec<String> =
                     passed.into_iter().chain(written).chain(received).collect();
+                if forgets {
+                    // Before the call: what it gives back may take a number
+                    // it frees, an output in the caller's variable.
+                    out.line(
+                        "// What the host takes to own: each variable kept between scans that",
+                    );
+                    out.line("// holds it is set to 0 before the call, whose answer may take its");
+                    out.line("// number.");
+                    for handle in &lowered.owned {
+                        out.line(&format!("{{wasm 'rk.forget' (params {handle})}}"));
+                    }
+                }
                 match value.is_empty() {
                     true => out.line(&format!("{import}({});", arguments.join(", "))),
                     false => out.line(&format!("{pou} := {import}({});", arguments.join(", "))),
@@ -1507,6 +1676,7 @@ impl Generator<'_> {
                     ty: import.clone(),
                     flat: 1,
                     start: None,
+                    transient: false,
                 });
                 out.vars("VAR", &locals);
                 out.depth += 1;
@@ -1584,6 +1754,7 @@ impl Generator<'_> {
                 here.out,
                 here.skipped,
                 here.converts,
+                here.bits,
                 here.taken,
                 carrier,
                 &name,
@@ -1619,6 +1790,7 @@ fn reader(out: &mut Out, raw: &str, passed: &str, lifted: &lift::Lifted, copied:
             ty: raw.to_string(),
             flat: 1,
             start: None,
+            transient: false,
         }],
     );
     out.depth += 1;
@@ -1643,7 +1815,15 @@ fn reader(out: &mut Out, raw: &str, passed: &str, lifted: &lift::Lifted, copied:
 /// `read`, the future's read, then `drop` in the call that sees `DONE`,
 /// which sets `end` to 0, so that a later call reads nothing twice. Its
 /// outputs are the read's, `outputs` past its `DONE`.
-fn future_get(out: &mut Out, get: &str, read: &str, drop: &str, end: &str, outputs: &[Var]) {
+fn future_get(
+    out: &mut Out,
+    get: &str,
+    read: &str,
+    drop: &str,
+    end: &str,
+    end_ty: &str,
+    outputs: &[Var],
+) {
     // The read keeps clear of the outputs' names and of the end's.
     let mut call = "call".to_string();
     while call.eq_ignore_ascii_case(end)
@@ -1658,12 +1838,13 @@ fn future_get(out: &mut Out, get: &str, read: &str, drop: &str, end: &str, outpu
         ty: ty.to_string(),
         flat: 1,
         start: None,
+        transient: false,
     };
     out.prose(&format!(
         "Reads the value the future holds, which comes back after `DONE`, then lets go of the future's reading end: `{end}` is 0 from then on, and a call with `{end}` 0 does nothing."
     ));
     out.line(&format!("FUNCTION_BLOCK {get}"));
-    out.vars("VAR_IN_OUT", &[var(end, "UDINT")]);
+    out.vars("VAR_IN_OUT", &[var(end, end_ty)]);
     out.vars("VAR_OUTPUT", &[vec![done()], outputs.to_vec()].concat());
     out.vars("VAR", &[var(&call, read)]);
     out.depth += 1;
@@ -1800,12 +1981,39 @@ fn function_writer(
     let mut held = Held::new(
         match form {
             Form::Text => &[
-                "REQ", "IN", "CLOSE", "BUSY", "DONE", "ERROR", "ERRORID", "ENDED", "open",
-                "future", "stream", "answer", "call",
+                "REQ",
+                "IN",
+                "CLOSE",
+                "BUSY",
+                "DONE",
+                "ERROR",
+                "ERRORID",
+                "ENDED",
+                "open",
+                "requested",
+                "closed",
+                "future",
+                "stream",
+                "answer",
+                "call",
             ],
             Form::Array => &[
-                "REQ", "IN", "COUNT", "CLOSE", "BUSY", "DONE", "ERROR", "ERRORID", "ENDED", "open",
-                "future", "stream", "answer", "call",
+                "REQ",
+                "IN",
+                "COUNT",
+                "CLOSE",
+                "BUSY",
+                "DONE",
+                "ERROR",
+                "ERRORID",
+                "ENDED",
+                "open",
+                "requested",
+                "closed",
+                "future",
+                "stream",
+                "answer",
+                "call",
             ],
         },
         "writer",
@@ -1815,6 +2023,7 @@ fn function_writer(
         ty: ty.to_string(),
         flat: 1,
         start: None,
+        transient: false,
     };
     let inputs = passed_inputs(resolve, declared, function, Some(at), &shown, &mut held);
     // What the block keeps of the answer, where it reads each value, and
@@ -1905,10 +2114,18 @@ fn function_writer(
             var("ERROR", "BOOL"),
             error_doc(
                 resolve,
-                Some("TRUE once a write finds the reader gone, a request comes after `CLOSE`"),
+                Some(
+                    "TRUE once a write finds the reader gone, a request comes after `CLOSE`, a new instance of the component cut the request under way",
+                ),
                 result,
                 &shown,
             )
+            .map(|doc| {
+                format!(
+                    "{doc} It stays TRUE until the next request, which turns it TRUE again after `CLOSE`, and in the same instance of the component once the reader went or the `{}` was an error.",
+                    wit_text(resolve, result.map(|(ty, _)| ty))
+                )
+            })
             .unwrap_or_else(|| WRITER_ERROR.to_string()),
         ),
     ];
@@ -1941,13 +2158,31 @@ fn function_writer(
             .map(|(var, _, doc)| documented(var.clone(), doc.clone())),
     );
     out.documented_vars("VAR_OUTPUT", &outputs);
-    let mut locals = vec![var("open", "BOOL"), var("stream", &writer)];
+    // What the block knows of the stream and of the function's answer
+    // belongs to the instance of the component that opened them: a new one
+    // starts it over, and the block opens the stream again. What the
+    // program asked for, its requests and its `CLOSE`, stays.
+    let transient = |var: Var| Var {
+        transient: true,
+        ..var
+    };
+    let mut locals = vec![
+        transient(var("open", "BOOL")),
+        var("requested", "BOOL"),
+        var("closed", "BOOL"),
+        var("stream", &writer),
+    ];
     match &answer {
         Answer::Future(get, _) => {
-            locals.push(var("future", "UDINT"));
-            locals.push(var("answer", get));
+            let future = function
+                .result
+                .and_then(|ty| carried(resolve, ty))
+                .map(|(carrier, payload)| end_type(resolve, blocks.owner, carrier, payload, false))
+                .expect("a future answers");
+            locals.push(var("future", &future));
+            locals.push(transient(var("answer", get)));
         }
-        Answer::Call(_) => locals.push(var("call", pou)),
+        Answer::Call(_) => locals.push(transient(var("call", pou))),
         Answer::Nothing | Answer::Unread(_) => {}
     }
     out.vars("VAR", &locals);
@@ -1966,11 +2201,34 @@ fn function_writer(
         }
         out.line("ENDED := TRUE;");
     };
+    out.line("DONE := FALSE;");
+    out.line("// A new instance of the component cut the request under way: the");
+    out.line("// stream went with the old one, and the request ends with ERROR.");
+    out.line("IF BUSY AND NOT open THEN");
+    out.depth += 1;
+    out.line("BUSY := FALSE;");
+    out.line("ERROR := TRUE;");
+    out.depth -= 1;
+    out.line("END_IF;");
     match answer {
-        Answer::Call(_) => out.line("// The stream, made at the first request."),
-        _ => out.line("// The stream, made at the first request and handed to the function."),
+        Answer::Call(_) => {
+            out.line("// The stream, made at the first request, and again at the first");
+            out.line("// request a new instance of the component sees. After CLOSE, none");
+            out.line("// is made, and a request is an error.");
+        }
+        _ => {
+            out.line("// The stream, made at the first request and handed to the function,");
+            out.line("// and again at the first request a new instance of the component");
+            out.line("// sees. After CLOSE, none is made, and a request is an error.");
+        }
     }
-    out.line("IF REQ AND NOT open THEN");
+    out.line("IF REQ AND NOT requested AND NOT open THEN");
+    out.depth += 1;
+    out.line("IF closed THEN");
+    out.depth += 1;
+    out.line("ERROR := TRUE;");
+    out.depth -= 1;
+    out.line("ELSE");
     out.depth += 1;
     // Every input passed, none requested yet: the call only makes the
     // stream.
@@ -1984,7 +2242,20 @@ fn function_writer(
         Answer::Future(..) => out.line(&format!("future := {pou}({arguments});")),
         Answer::Call(_) => {}
     }
+    if let Answer::Future(..) | Answer::Call(_) = answer {
+        out.line("ENDED := FALSE;");
+    }
     out.line("open := TRUE;");
+    out.depth -= 1;
+    out.line("END_IF;");
+    out.depth -= 1;
+    out.line("END_IF;");
+    out.line("requested := REQ;");
+    // From the first call on: a CLOSE before any request keeps the stream
+    // from opening, and the block from calling its stream at all.
+    out.line("IF CLOSE THEN");
+    out.depth += 1;
+    out.line("closed := TRUE;");
     out.depth -= 1;
     out.line("END_IF;");
     out.line("IF open THEN");
@@ -2036,6 +2307,8 @@ struct Blocks<'a> {
     resolve: &'a Resolve,
     managers: &'a HashMap<(Carrier, String), Managers>,
     namespace: &'a str,
+    /// The interface, which names its streams' and futures' ends.
+    owner: Option<TypeOwner>,
 }
 
 impl Blocks<'_> {
@@ -2357,6 +2630,7 @@ fn function_reader(
             "requested",
             "closing",
             "shut",
+            "closed",
             "came",
             "stream",
             "future",
@@ -2370,6 +2644,7 @@ fn function_reader(
         ty: ty.to_string(),
         flat: 1,
         start: None,
+        transient: false,
     };
     let inputs = passed_inputs(resolve, declared, function, None, &shown, &mut held);
     let (kept, answered): (&[Var], Option<Type>) = match &answer {
@@ -2400,7 +2675,7 @@ fn function_reader(
         ),
         documented(
             var("CLOSE", "BOOL"),
-            "A rising edge lets go of the stream, once no read is under way.".to_string(),
+            "A rising edge lets go of the stream, once no read is under way, or before it is given: a request after it is `DONE` at once, with nothing.".to_string(),
         ),
     ];
     inputs_documented.extend(
@@ -2437,10 +2712,19 @@ fn function_reader(
             ));
         }
     }
-    // A result's error, the one the reader reports.
-    if let Some(doc) = error_doc(resolve, None, result, &shown) {
-        outputs.push(documented(var("ERROR", "BOOL"), doc));
-    }
+    // A read a new instance of the component cut, and a result's error.
+    let cut = "TRUE once a new instance of the component cut the read under way";
+    let clears = "A cut read leaves it TRUE until a request opens the stream again";
+    outputs.push(documented(
+        var("ERROR", "BOOL"),
+        match error_doc(resolve, Some(cut), result, &shown) {
+            Some(doc) => format!(
+                "{doc} {clears}, and an error of the `{}` keeps it TRUE in the same instance of the component.",
+                wit_text(resolve, result.map(|(ty, _)| ty))
+            ),
+            None => format!("{cut}. {clears}."),
+        },
+    ));
     // `ERRORID` beside `ERROR`, the answer's other values after `ENDED`.
     let (errorid, values_after): (Vec<_>, Vec<_>) =
         values.iter().partition(|(var, ..)| var.name == "ERRORID");
@@ -2468,20 +2752,43 @@ fn function_reader(
             .map(|(var, _, doc)| documented(var.clone(), doc.clone())),
     );
     out.documented_vars("VAR_OUTPUT", &outputs);
+    // What the block knows of the stream and of the function's answer
+    // belongs to the instance of the component that opened them: a new one
+    // starts it over, and the block opens the stream again. What the
+    // program asked for, its requests and its `CLOSE`, stays.
+    let transient = |var: Var| Var {
+        transient: true,
+        ..var
+    };
     let mut locals = vec![
-        var("open", "BOOL"),
+        transient(var("open", "BOOL")),
         var("requested", "BOOL"),
         var("closing", "BOOL"),
         var("shut", "BOOL"),
-        var("stream", "UDINT"),
+        var("closed", "BOOL"),
+        var(
+            "stream",
+            &end_type(
+                resolve,
+                blocks.owner,
+                Carrier::Stream,
+                Some(Type::U8),
+                false,
+            ),
+        ),
     ];
-    if call_gives.is_some() {
-        locals.push(var("future", "UDINT"));
+    if let Some(payload) = future
+        && call_gives.is_some()
+    {
+        locals.push(var(
+            "future",
+            &end_type(resolve, blocks.owner, Carrier::Future, payload, false),
+        ));
     }
     locals.push(var("read", &read));
     if let Answer::Future(get, _) = &answer {
-        locals.push(var("answer", get));
-        locals.push(var("came", "BOOL"));
+        locals.push(transient(var("answer", get)));
+        locals.push(transient(var("came", "BOOL")));
     }
     out.vars("VAR", &locals);
     out.depth += 1;
@@ -2490,8 +2797,18 @@ fn function_reader(
         .map(|(var, field, _)| format!("{field} := {}", var.name))
         .collect();
     out.line("DONE := FALSE;");
-    out.line("// The stream, given by the function at the first request.");
-    out.line("IF REQ AND NOT open THEN");
+    out.line("// A new instance of the component cut the read under way: the");
+    out.line("// stream went with the old one, and the request ends with ERROR.");
+    out.line("IF BUSY AND NOT open THEN");
+    out.depth += 1;
+    out.line("BUSY := FALSE;");
+    out.line("ERROR := TRUE;");
+    out.depth -= 1;
+    out.line("END_IF;");
+    out.line("// The stream, given by the function at the first request, and again");
+    out.line("// at the first request a new instance of the component sees, unless");
+    out.line("// CLOSE ended it.");
+    out.line("IF REQ AND NOT requested AND NOT open AND NOT closed THEN");
     out.depth += 1;
     match &call_gives {
         None => out.line(&format!("stream := {pou}({});", arguments.join(", "))),
@@ -2505,10 +2822,12 @@ fn function_reader(
         out.line("// No read gives the future's value back: it goes unread.");
         out.line(&format!("{drop}(future := future);"));
     }
+    out.line("ENDED := FALSE;");
+    out.line("ERROR := FALSE;");
     out.line("open := TRUE;");
     out.depth -= 1;
     out.line("END_IF;");
-    out.line("IF open THEN");
+    out.line("IF open OR closed THEN");
     out.depth += 1;
     let lines = [
         (0, "// An edge while BUSY is ignored."),
@@ -2527,7 +2846,6 @@ fn function_reader(
         (2, "DONE := TRUE;"),
         (1, "END_IF;"),
         (0, "END_IF;"),
-        (0, "requested := REQ;"),
         (0, "IF BUSY THEN"),
         (1, "// Starts the read, or checks the one running."),
         (1, "read(stream := stream);"),
@@ -2555,14 +2873,21 @@ fn function_reader(
     out.line(&format!("{drop}(stream := stream);"));
     out.line("stream := 0;");
     out.depth -= 3;
+    for (depth, line) in [(2, "END_IF;"), (1, "END_IF;"), (0, "END_IF;")] {
+        out.depth += depth;
+        out.line(line);
+        out.depth -= depth;
+    }
+    out.depth -= 1;
+    out.line("END_IF;");
+    // From the first call on: a CLOSE before any request keeps the stream
+    // from being given, and a request then finds it ended.
     let lines = [
-        (2, "END_IF;"),
-        (1, "END_IF;"),
-        (0, "END_IF;"),
         (
             0,
-            "// The reading end goes on CLOSE, once no read is under way.",
+            "// The reading end goes on CLOSE, once no read is under way, and none",
         ),
+        (0, "// is given after it."),
         (0, "IF CLOSE AND NOT closing THEN"),
         (1, "shut := TRUE;"),
         (0, "END_IF;"),
@@ -2579,11 +2904,21 @@ fn function_reader(
     out.line(&format!("{drop}(stream := stream);"));
     out.line("stream := 0;");
     out.depth -= 2;
-    for (depth, line) in [(1, "END_IF;"), (1, "shut := FALSE;"), (0, "END_IF;")] {
+    for (depth, line) in [
+        (1, "END_IF;"),
+        (1, "shut := FALSE;"),
+        (1, "closed := TRUE;"),
+        (0, "END_IF;"),
+    ] {
         out.depth += depth;
         out.line(line);
         out.depth -= depth;
     }
+    // What the stream's end says, while the instance of the component that
+    // opened it runs: after a new one, a stream CLOSE ended keeps what it
+    // said.
+    out.line("IF open THEN");
+    out.depth += 1;
     if let Answer::Future(..) = answer {
         out.line("// The answer, read once it comes, and kept.");
         out.line("answer(future := future);");
@@ -2604,6 +2939,7 @@ fn function_reader(
     }
     out.depth -= 1;
     out.line("END_IF;");
+    out.line("requested := REQ;");
     out.depth -= 1;
     out.line("END_FUNCTION_BLOCK");
     out.line("");
@@ -2612,11 +2948,11 @@ fn function_reader(
 /// What the inputs and outputs every writer of a stream of bytes declares
 /// are, shown on hover.
 const WRITER_IN: &str = "The text to write.";
-const WRITER_CLOSE: &str = "A rising edge ends the stream, once no write is under way.";
+const WRITER_CLOSE: &str = "A rising edge ends the stream, once no write is under way, or before it opens: a request after it is an error.";
 const WRITER_BUSY: &str = "TRUE while the reader has not taken all of `IN`.";
 const WRITER_DONE: &str =
     "TRUE in the call where the reader has taken all of `IN`, at once for an empty text.";
-const WRITER_ERROR: &str = "TRUE once a write finds the reader gone, or a request comes after `CLOSE`: the stream does not open again.";
+const WRITER_ERROR: &str = "TRUE once a write finds the reader gone, a request comes after `CLOSE`, or a new instance of the component cut the write under way, and until the next request. The stream does not open again after `CLOSE`, nor in the same instance of the component once the reader went, and a request then turns it TRUE again.";
 
 /// What `ty` is defined as, past its aliases; `None` for a primitive type.
 fn defined(resolve: &Resolve, ty: Type) -> Option<&TypeDefKind> {
@@ -2685,6 +3021,9 @@ struct Writer {
     new: String,
     write: String,
     drop: String,
+    /// The TYPEs of the stream's reading end and writing end.
+    readable: String,
+    writable: String,
 }
 
 /// The block that writes a stream of bytes it makes itself, `names.writer`,
@@ -2699,12 +3038,15 @@ fn stream_writer(out: &mut Out, names: &Writer) {
         new,
         write,
         drop,
+        readable,
+        writable,
     } = names;
     let var = |name: &str, ty: &str| Var {
         name: name.to_string(),
         ty: ty.to_string(),
         flat: 1,
         start: None,
+        transient: false,
     };
     let text = format!("STRING[{STRING_LIMIT}]");
 
@@ -2759,11 +3101,7 @@ fn stream_writer(out: &mut Out, names: &Writer) {
     out.documented_vars(
         "VAR_OUTPUT",
         &[
-            documented(
-                "readable",
-                "UDINT",
-                "The stream's reading end, to hand to the function that reads it.",
-            ),
+            (var("readable", readable), WRITER_READABLE.to_string()),
             documented("BUSY", "BOOL", WRITER_BUSY),
             documented("DONE", "BOOL", WRITER_DONE),
             documented("ERROR", "BOOL", WRITER_ERROR),
@@ -2772,18 +3110,37 @@ fn stream_writer(out: &mut Out, names: &Writer) {
     out.vars(
         "VAR",
         &[
-            var("writable", "UDINT"),
+            var("writable", writable),
             var("requested", "BOOL"),
             var("closing", "BOOL"),
             var("shut", "BOOL"),
             var("closed", "BOOL"),
+            Var {
+                transient: true,
+                ..var("gone", "BOOL")
+            },
             var("rest", &text),
             var("write", write),
         ],
     );
     out.vars("VAR_TEMP", &[var("again", "BOOL")]);
     let body = [
-        (0, "IF writable = 0 AND NOT closed THEN".to_string()),
+        (
+            0,
+            "// A new instance of the component cut the write under way: the".to_string(),
+        ),
+        (
+            0,
+            "// stream went with the old one, and the request ends with ERROR.".to_string(),
+        ),
+        (0, "IF BUSY AND writable = 0 THEN".to_string()),
+        (1, "BUSY := FALSE;".to_string()),
+        (1, "ERROR := TRUE;".to_string()),
+        (0, "END_IF;".to_string()),
+        (
+            0,
+            "IF writable = 0 AND NOT closed AND NOT gone THEN".to_string(),
+        ),
         (
             1,
             format!("{new}(readable => readable, writable => writable);"),
@@ -2792,8 +3149,8 @@ fn stream_writer(out: &mut Out, names: &Writer) {
         (0, "DONE := FALSE;".to_string()),
         (0, "// An edge while BUSY is ignored.".to_string()),
         (0, "IF REQ AND NOT requested AND NOT BUSY THEN".to_string()),
-        (1, "ERROR := closed;".to_string()),
-        (1, "IF NOT closed THEN".to_string()),
+        (1, "ERROR := closed OR gone;".to_string()),
+        (1, "IF NOT (closed OR gone) THEN".to_string()),
         (
             2,
             "// A write of no bytes asks the reader whether it is ready,".to_string(),
@@ -2832,7 +3189,7 @@ fn stream_writer(out: &mut Out, names: &Writer) {
         ),
         (4, format!("{drop}(stream := writable);")),
         (4, "writable := 0;".to_string()),
-        (4, "closed := TRUE;".to_string()),
+        (4, "gone := TRUE;".to_string()),
         (4, "BUSY := FALSE;".to_string()),
         (4, "ERROR := TRUE;".to_string()),
         (3, format!("ELSIF write.written < {len}(rest) THEN")),
@@ -2878,6 +3235,9 @@ fn stream_writer(out: &mut Out, names: &Writer) {
     out.line("");
 }
 
+/// What a writer's `readable` says, the reading end of the stream it makes.
+const WRITER_READABLE: &str = "The stream's reading end, to hand to the function that reads it. A new instance of the component makes a new one, to hand over again.";
+
 /// What the inputs and outputs of a writer of bytes from an array say
 /// beside the text writer's.
 const WRITER_COUNT: &str = "How many bytes of `IN` a request writes, from its first on.";
@@ -2904,6 +3264,9 @@ struct ArrayWriter {
     new: String,
     write: String,
     drop: String,
+    /// The TYPEs of the stream's reading end and writing end.
+    readable: String,
+    writable: String,
 }
 
 /// The block that writes bytes from an array to a stream of bytes it makes
@@ -2923,12 +3286,15 @@ fn stream_array_writer(out: &mut Out, names: &ArrayWriter) {
         new,
         write,
         drop,
+        readable,
+        writable,
     } = names;
     let var = |name: &str, ty: &str| Var {
         name: name.to_string(),
         ty: ty.to_string(),
         flat: 1,
         start: None,
+        transient: false,
     };
     let array = "ARRAY[*] OF BYTE";
     // The bounds as LINTs, which hold any bound and the length: a bound
@@ -2990,11 +3356,7 @@ fn stream_array_writer(out: &mut Out, names: &ArrayWriter) {
     out.documented_vars(
         "VAR_OUTPUT",
         &[
-            documented(
-                "readable",
-                "UDINT",
-                "The stream's reading end, to hand to the function that reads it.",
-            ),
+            (var("readable", readable), WRITER_READABLE.to_string()),
             documented("BUSY", "BOOL", WRITER_ARRAY_BUSY),
             documented("DONE", "BOOL", WRITER_ARRAY_DONE),
             documented("ERROR", "BOOL", WRITER_ERROR),
@@ -3003,11 +3365,15 @@ fn stream_array_writer(out: &mut Out, names: &ArrayWriter) {
     out.vars(
         "VAR",
         &[
-            var("writable", "UDINT"),
+            var("writable", writable),
             var("requested", "BOOL"),
             var("closing", "BOOL"),
             var("shut", "BOOL"),
             var("closed", "BOOL"),
+            Var {
+                transient: true,
+                ..var("gone", "BOOL")
+            },
             var("total", "UDINT"),
             var("sent", "UDINT"),
             var("base", "LINT"),
@@ -3016,7 +3382,22 @@ fn stream_array_writer(out: &mut Out, names: &ArrayWriter) {
     );
     out.vars("VAR_TEMP", &[var("again", "BOOL"), var("offset", "LINT")]);
     let body = [
-        (0, "IF writable = 0 AND NOT closed THEN".to_string()),
+        (
+            0,
+            "// A new instance of the component cut the write under way: the".to_string(),
+        ),
+        (
+            0,
+            "// stream went with the old one, and the request ends with ERROR.".to_string(),
+        ),
+        (0, "IF BUSY AND writable = 0 THEN".to_string()),
+        (1, "BUSY := FALSE;".to_string()),
+        (1, "ERROR := TRUE;".to_string()),
+        (0, "END_IF;".to_string()),
+        (
+            0,
+            "IF writable = 0 AND NOT closed AND NOT gone THEN".to_string(),
+        ),
         (
             1,
             format!("{new}(readable => readable, writable => writable);"),
@@ -3025,8 +3406,8 @@ fn stream_array_writer(out: &mut Out, names: &ArrayWriter) {
         (0, "DONE := FALSE;".to_string()),
         (0, "// An edge while BUSY is ignored.".to_string()),
         (0, "IF REQ AND NOT requested AND NOT BUSY THEN".to_string()),
-        (1, "ERROR := closed;".to_string()),
-        (1, "IF NOT closed THEN".to_string()),
+        (1, "ERROR := closed OR gone;".to_string()),
+        (1, "IF NOT (closed OR gone) THEN".to_string()),
         (
             2,
             "// A write of no bytes asks the reader whether it is ready,".to_string(),
@@ -3075,7 +3456,7 @@ fn stream_array_writer(out: &mut Out, names: &ArrayWriter) {
         ),
         (4, format!("{drop}(stream := writable);")),
         (4, "writable := 0;".to_string()),
-        (4, "closed := TRUE;".to_string()),
+        (4, "gone := TRUE;".to_string()),
         (4, "BUSY := FALSE;".to_string()),
         (4, "ERROR := TRUE;".to_string()),
         (3, "ELSIF write.written < total - sent THEN".to_string()),
@@ -3196,6 +3577,7 @@ fn done() -> Var {
         ty: "BOOL".to_string(),
         flat: 1,
         start: None,
+        transient: false,
     }
 }
 
@@ -3466,6 +3848,127 @@ fn set_name(resolve: &Resolve, carrier: Carrier, payload: Option<Type>) -> Strin
     }
 }
 
+/// The TYPE of an end of a stream or a future of `payload` in `here`'s
+/// interface, its reading end or its `writable` one: the set's name and the
+/// end's, `BYTES_STREAM_READABLE`. A set's name leaves the type's details
+/// out, so another set of the same name in the interface, met later in its
+/// functions and types, is numbered: `RESULT_FUTURE_READABLE_2`, which no
+/// WIT name can be. A function takes and gives a reading end, which the
+/// canonical ABI hands over; a writing end is the program's own, which a
+/// `new` makes.
+fn end_type(
+    resolve: &Resolve,
+    here: Option<TypeOwner>,
+    carrier: Carrier,
+    payload: Option<Type>,
+    writable: bool,
+) -> String {
+    let base = |carrier: Carrier, payload: Option<Type>| {
+        format!(
+            "{}_{}",
+            set_name(resolve, carrier, payload),
+            capitals(carrier.prefix())
+        )
+    };
+    let name = base(carrier, payload);
+    let key = type_key(resolve, payload);
+    let nth = match here {
+        Some(TypeOwner::Interface(interface)) => {
+            held_carriers(resolve, &resolve.interfaces[interface])
+                .into_iter()
+                .filter(|&(other, held)| base(other, held) == name)
+                .position(|(other, held)| other == carrier && type_key(resolve, held) == key)
+                .unwrap_or(0)
+        }
+        _ => 0,
+    };
+    let side = if writable { "WRITABLE" } else { "READABLE" };
+    match nth {
+        0 => format!("{name}_{side}"),
+        nth => format!("{name}_{side}_{}", nth + 1),
+    }
+}
+
+/// The streams and futures `interface` holds, each type once: in its
+/// functions' parameters and results, and in the types it declares.
+fn held_carriers(resolve: &Resolve, interface: &Interface) -> Vec<(Carrier, Option<Type>)> {
+    let mut found: Vec<(Carrier, Option<Type>)> = Vec::new();
+    let mut keys: Vec<(Carrier, String)> = Vec::new();
+    let mut add = |carrier: Carrier, payload: Option<Type>| {
+        let key = (carrier, type_key(resolve, payload));
+        if !keys.contains(&key) {
+            keys.push(key);
+            found.push((carrier, payload));
+        }
+    };
+    for function in interface.functions.values() {
+        for ty in function.find_futures_and_streams(resolve) {
+            match &resolve.types[ty].kind {
+                TypeDefKind::Stream(payload) => add(Carrier::Stream, *payload),
+                TypeDefKind::Future(payload) => add(Carrier::Future, *payload),
+                _ => {}
+            }
+        }
+    }
+    for &ty in interface.types.values() {
+        let def = &resolve.types[ty];
+        // A `use` holds what the interface it names declares.
+        if let TypeDefKind::Type(Type::Id(other)) = def.kind
+            && resolve.types[other].owner != def.owner
+        {
+            continue;
+        }
+        carriers_in(resolve, Type::Id(ty), &mut add);
+    }
+    found
+}
+
+/// Each stream and future `ty` is or holds, through records, tuples,
+/// variants, options, results, lists and names.
+fn carriers_in(resolve: &Resolve, ty: Type, add: &mut dyn FnMut(Carrier, Option<Type>)) {
+    let Type::Id(id) = ty else {
+        return;
+    };
+    let inside = |ty: Option<Type>, add: &mut dyn FnMut(Carrier, Option<Type>)| {
+        if let Some(ty) = ty {
+            carriers_in(resolve, ty, add);
+        }
+    };
+    match &resolve.types[id].kind {
+        TypeDefKind::Stream(payload) => {
+            add(Carrier::Stream, *payload);
+            inside(*payload, add);
+        }
+        TypeDefKind::Future(payload) => {
+            add(Carrier::Future, *payload);
+            inside(*payload, add);
+        }
+        TypeDefKind::Record(record) => {
+            for field in &record.fields {
+                inside(Some(field.ty), add);
+            }
+        }
+        TypeDefKind::Tuple(tuple) => {
+            for ty in &tuple.types {
+                inside(Some(*ty), add);
+            }
+        }
+        TypeDefKind::Variant(variant) => {
+            for case in &variant.cases {
+                inside(case.ty, add);
+            }
+        }
+        TypeDefKind::Result(result) => {
+            inside(result.ok, add);
+            inside(result.err, add);
+        }
+        TypeDefKind::Option(ty) | TypeDefKind::List(ty) | TypeDefKind::Type(ty) => {
+            inside(Some(*ty), add)
+        }
+        _ => {}
+    }
+}
+
 /// `name` in capitals, its words joined by `_`, as part of a longer name:
 /// no keyword escape, which a whole name takes.
 fn capitals(name: &str) -> String {
@@ -3488,6 +3991,7 @@ fn built_in_set(
     out: &mut Out,
     skipped: &mut Vec<Skipped>,
     converts: &mut bool,
+    bits: &mut HandleBits,
     taken: &HashMap<String, String>,
     carrier: Carrier,
     name: &str,
@@ -3501,11 +4005,27 @@ fn built_in_set(
     let pou = |built_in: &str| spare(taken, format!("{name}_{built_in}"));
     let pragma = |built_in: &str| format!("'{}'", import.replace("{}", built_in));
     let end = carrier.prefix();
+    // How many, a UDINT.
     let handle = |name: &str| Var {
         name: name.to_string(),
         ty: "UDINT".to_string(),
         flat: 1,
         start: None,
+        transient: false,
+    };
+    // An end, of its TYPE: the reading end, or the `writable` one.
+    let readable = end_type(resolve, owner, carrier, payload, false);
+    let writable = end_type(resolve, owner, carrier, payload, true);
+    let end_of = |name: &str, writing: bool| Var {
+        name: name.to_string(),
+        ty: if writing {
+            writable.clone()
+        } else {
+            readable.clone()
+        },
+        flat: 1,
+        start: None,
+        transient: false,
     };
     let kind = match carrier {
         Carrier::Stream => "stream",
@@ -3524,7 +4044,10 @@ fn built_in_set(
         let new = pou("NEW");
         out.line(&format!("FUNCTION {new}"));
         written.push(new);
-        out.vars("VAR_OUTPUT", &[handle("readable"), handle("writable")]);
+        out.vars(
+            "VAR_OUTPUT",
+            &[end_of("readable", false), end_of("writable", true)],
+        );
         out.line("END_FUNCTION");
         out.line("");
     }
@@ -3539,6 +4062,7 @@ fn built_in_set(
         ty: "BOOL".to_string(),
         flat: 1,
         start: None,
+        transient: false,
     };
     // A future's read: its outputs past its `DONE`, which `_GET` gives too.
     let mut read_outputs: Option<Vec<Var>> = None;
@@ -3559,7 +4083,7 @@ fn built_in_set(
                 let read = pou(block);
                 out.line(&format!("FUNCTION_BLOCK {read}"));
                 written.push(read);
-                out.vars("VAR_INPUT", &[handle(end)]);
+                out.vars("VAR_INPUT", &[end_of(end, false)]);
                 out.vars(
                     "VAR_OUTPUT",
                     &[
@@ -3569,6 +4093,7 @@ fn built_in_set(
                             ty: data,
                             flat: 1,
                             start: None,
+                            transient: false,
                         },
                         handle("read"),
                         closed(),
@@ -3588,12 +4113,13 @@ fn built_in_set(
                 out.vars(
                     "VAR_INPUT",
                     &[
-                        handle(end),
+                        end_of(end, true),
                         Var {
                             name: "data".to_string(),
                             ty: format!("STRING[{STRING_LIMIT}]"),
                             flat: 2,
                             start: None,
+                            transient: false,
                         },
                     ],
                 );
@@ -3612,12 +4138,13 @@ fn built_in_set(
                 out.vars(
                     "VAR_INPUT",
                     &[
-                        handle(end),
+                        end_of(end, true),
                         Var {
                             name: "data".to_string(),
                             ty: "REF_TO BYTE".to_string(),
                             flat: 1,
                             start: None,
+                            transient: false,
                         },
                         handle("count"),
                     ],
@@ -3644,7 +4171,7 @@ fn built_in_set(
                 let read = pou("READ");
                 out.line(&format!("FUNCTION_BLOCK {read}"));
                 written.push(read);
-                out.vars("VAR_INPUT", &[handle(end)]);
+                out.vars("VAR_INPUT", &[end_of(end, false)]);
                 out.vars(
                     "VAR_OUTPUT",
                     &[
@@ -3654,6 +4181,7 @@ fn built_in_set(
                             ty: format!("ARRAY[0..{}] OF {element}", HANDLES_AT_ONCE - 1),
                             flat: 1,
                             start: None,
+                            transient: false,
                         },
                         handle("read"),
                         closed(),
@@ -3715,7 +4243,7 @@ fn built_in_set(
                     let read = pou("READ");
                     out.line(&format!("FUNCTION_BLOCK {read}"));
                     written.push(read);
-                    out.vars("VAR_INPUT", &[handle(end)]);
+                    out.vars("VAR_INPUT", &[end_of(end, false)]);
                     out.vars("VAR_OUTPUT", &outputs);
                     out.line("END_FUNCTION_BLOCK");
                     out.line("");
@@ -3753,14 +4281,17 @@ fn built_in_set(
                     };
                     out.line(&format!("{{extern async {}}}", pragma("read")));
                     out.line(&format!("FUNCTION_BLOCK {raw}"));
-                    out.vars("VAR_INPUT", &[handle(end)]);
+                    out.vars("VAR_INPUT", &[end_of(end, false)]);
                     out.vars("VAR_OUTPUT", &[vec![done()], given].concat());
                     out.line("END_FUNCTION_BLOCK");
                     out.line("");
                     out.prose(reads);
                     out.line(&format!("FUNCTION_BLOCK {read}"));
-                    out.vars("VAR_INPUT", &[handle(end)]);
+                    out.vars("VAR_INPUT", &[end_of(end, false)]);
                     reader(out, &raw, &format!("{end} := {end}"), &lifted, &copied);
+                    if copied.is_empty() {
+                        HandleBits::add(&mut bits.read, &lifted.handles);
+                    }
                     out.line("END_FUNCTION_BLOCK");
                     out.line("");
                     read_outputs = Some(lifted.outputs.clone());
@@ -3792,14 +4323,29 @@ fn built_in_set(
         } else {
             "writing"
         };
-        out.prose(&format!("Lets go of the {kind}'s {side} end, `{end}`."));
-        out.line(&format!("{{extern {}}}", pragma(built_in)));
         let drop = pou(&format!("DROP_{which}"));
-        out.line(&format!("FUNCTION {drop}"));
-        written.push(drop);
-        out.vars("VAR_INPUT", &[handle(end)]);
+        let raw = pou(&format!("DROP_{which}_RAW"));
+        // The import, which only the drop calls: an end let go of is
+        // forgotten first, as a handle is.
+        out.prose(&format!("Lets go of `{end}` for `{drop}`."));
+        out.line(&format!("{{extern {}}}", pragma(built_in)));
+        out.line(&format!("FUNCTION PRIVATE {raw}"));
+        out.vars("VAR_INPUT", &[end_of(end, which == "WRITABLE")]);
         out.line("END_FUNCTION");
         out.line("");
+        out.prose(&format!(
+            "Lets go of the {kind}'s {side} end, `{end}`. Each variable of its TYPE kept between scans that holds it is set to 0 first: the instance may give its number to a later handle."
+        ));
+        out.line(&format!("FUNCTION {drop}"));
+        out.vars("VAR_INPUT", &[end_of(end, which == "WRITABLE")]);
+        out.depth += 1;
+        out.line(&format!("{{wasm 'rk.forget' (params {end})}}"));
+        out.line(&format!("{raw}({end} := {end});"));
+        out.depth -= 1;
+        out.line("END_FUNCTION");
+        out.line("");
+        written.push(raw);
+        written.push(drop);
     }
     let mut managers = Managers {
         writer: None,
@@ -3817,6 +4363,7 @@ fn built_in_set(
             &pou("READ"),
             &pou("DROP_READABLE"),
             end,
+            &readable,
             &outputs,
         );
         written.push(get.clone());
@@ -3832,6 +4379,8 @@ fn built_in_set(
             new: pou("NEW"),
             write: pou("WRITE"),
             drop: pou("DROP_WRITABLE"),
+            readable: readable.clone(),
+            writable: writable.clone(),
         };
         stream_writer(out, &names);
         managers.writer = Some(names.writer.clone());
@@ -3843,6 +4392,8 @@ fn built_in_set(
             new: pou("NEW"),
             write: pou("WRITE_ARRAY"),
             drop: pou("DROP_WRITABLE"),
+            readable: readable.clone(),
+            writable: writable.clone(),
         };
         stream_array_writer(out, &names);
         managers.array_writer = Some(names.writer.clone());
@@ -3856,7 +4407,7 @@ fn built_in_set(
     if !cancels.is_empty() {
         skipped.push(Skipped {
             item: cancels.join(" and "),
-            reason: "a cancel blocks the scan".to_string(),
+            reason: "rk has no asynchronous cancel yet, and a synchronous one traps on an end a copy waits on".to_string(),
         });
     }
     (written, managers)

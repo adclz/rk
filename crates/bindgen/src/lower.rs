@@ -65,13 +65,14 @@ impl Slot {
             ty: self.ty().to_string(),
             flat: 1,
             start: None,
+            transient: false,
         }
     }
 
     /// The statement that packs `source`, held as `kind`, `within` bytes
     /// into the word: the part of the word the value is, as the bits it
-    /// is.
-    fn put(&self, within: usize, kind: Kind, source: &str) -> String {
+    /// is, a handle's by the helper of its TYPE, `handle`.
+    fn put(&self, within: usize, kind: Kind, source: &str, handle: Option<&str>) -> String {
         let name = &self.name;
         if self.float {
             assert_eq!(
@@ -99,6 +100,12 @@ impl Slot {
             |names: [&str; 4]| format!("{}({source})", names[bytes.trailing_zeros() as usize]);
         let bits = match kind {
             Kind::Bool | Kind::Bits(_) => source.to_string(),
+            // A handle's bits, which its TYPE gives through its helper
+            // alone.
+            Kind::Handle => format!(
+                "{}({source})",
+                lift::handle_helpers(handle.expect("a handle's TYPE is known")).1
+            ),
             Kind::Unsigned(_) => converted([
                 "USINT_TO_BYTE",
                 "UINT_TO_WORD",
@@ -126,6 +133,8 @@ struct Put {
     offset: usize,
     position: usize,
     kind: Kind,
+    /// A handle's TYPE, whose helper packs it ([`lift::handle_helpers`]).
+    handle: Option<String>,
 }
 
 /// The input that says how many of the first elements of a list passed in
@@ -156,6 +165,28 @@ pub struct Lowered {
     steps: Vec<Step<String>>,
     /// Whether packing converts a value, with `Std.Convert`.
     converts: bool,
+    /// The TYPE of each handle packed into a word, which a helper of its
+    /// own packs ([`lift::handle_helpers`]).
+    pub handles: Vec<String>,
+    /// The inputs that give the host a handle to own, an `own<R>` or the
+    /// reading end of a stream or a future, passed as it is: the host's
+    /// once the call has it, so the program forgets it (`rk.forget`).
+    pub owned: Vec<String>,
+}
+
+/// Whether `ty` is a handle the host takes to own, through the aliases that
+/// name it: `own<R>` or a resource named as it is, or the reading end of a
+/// stream or of a future, which the instance numbers in the same table.
+fn owned(resolve: &Resolve, ty: Type) -> bool {
+    matches!(
+        shapes::definition(resolve, ty),
+        Some(
+            TypeDefKind::Handle(wit_parser::Handle::Own(_))
+                | TypeDefKind::Resource
+                | TypeDefKind::Stream(_)
+                | TypeDefKind::Future(_)
+        )
+    )
 }
 
 /// Whether `ty` is a list of bytes, through the aliases that name it.
@@ -275,6 +306,7 @@ pub fn lower(
                 ty: ty.to_string(),
                 flat: 1,
                 start: None,
+                transient: false,
             };
             lowered.params.push(var(&array, "REF_TO BYTE"));
             lowered.params.push(var(LIST_COUNT, "UDINT"));
@@ -290,6 +322,11 @@ pub fn lower(
         // A scalar or a string is passed as it is, and so is a record or a
         // tuple of them passed as values, field after field.
         let single = shapes::single(resolve, &param.name, param.ty, here, scope);
+        if let Some(var) = &single
+            && owned(resolve, param.ty)
+        {
+            lowered.owned.push(var.name.clone());
+        }
         if in_memory && let Some(var) = &single {
             match kind(resolve, param.ty) {
                 Some(kind) => lay(kind.bytes(), kind.bytes(), Some(offset)),
@@ -325,6 +362,7 @@ pub fn lower(
                         ty: shapes::type_name(resolve, id, here),
                         flat: 1,
                         start: None,
+                        transient: false,
                     });
                     lowered
                         .sources
@@ -402,6 +440,7 @@ pub fn lower(
         }
         let slots = &lowered.slots[first..];
         let mut converts = false;
+        let mut handles: Vec<String> = Vec::new();
         let mut statement = |put: Put| {
             let (slot, within) = match in_memory {
                 true => {
@@ -415,7 +454,12 @@ pub fn lower(
             };
             // A REAL or an LREAL slot takes its value as it is.
             converts |= put.kind.converts() && !slot.float;
-            slot.put(within, put.kind, &put.source)
+            if let Some(st) = &put.handle
+                && !handles.contains(st)
+            {
+                handles.push(st.clone());
+            }
+            slot.put(within, put.kind, &put.source, put.handle.as_deref())
         };
         let steps: Vec<Step<String>> = steps
             .into_iter()
@@ -423,6 +467,11 @@ pub fn lower(
             .collect();
         lowered.steps.extend(steps);
         lowered.converts |= converts;
+        for st in handles {
+            if !lowered.handles.contains(&st) {
+                lowered.handles.push(st);
+            }
+        }
         lowered
             .params
             .extend(lowered.slots[first..].iter().map(Slot::var));
@@ -548,6 +597,7 @@ impl Walk<'_> {
             ty,
             flat: 1,
             start: inside.then(|| kind.zero()),
+            transient: false,
         });
         name
     }
@@ -585,12 +635,14 @@ impl Walk<'_> {
         if let Some(kind) = kind(resolve, ty) {
             let st = shapes::scalar(resolve, ty, self.here)
                 .expect("a value packed into a word has a scalar type");
+            let handle = (kind == Kind::Handle).then(|| st.clone());
             let source = self.source(prefix, st, kind, inside, at);
             let put = Put {
                 source,
                 offset,
                 position,
                 kind,
+                handle,
             };
             return Ok((vec![Step::Leaf(put)], 1));
         }
@@ -606,6 +658,7 @@ impl Walk<'_> {
                         ty: shapes::type_name(resolve, id, self.here),
                         flat: 1,
                         start: None,
+                        transient: false,
                     });
                     name
                 }
@@ -622,6 +675,7 @@ impl Walk<'_> {
                 offset,
                 position,
                 kind: Kind::Bool,
+                handle: None,
             };
             (source, Step::Leaf(put))
         };
@@ -754,6 +808,7 @@ impl Walk<'_> {
                     offset,
                     position,
                     kind,
+                    handle: None,
                 };
                 let (mut arms, mut widest) = (Vec::new(), 0);
                 for case in &variant.cases {

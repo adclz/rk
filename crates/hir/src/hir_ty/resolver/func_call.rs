@@ -632,13 +632,13 @@ fn ambiguity<'db>(
     candidates: &[Function<'db>],
     ctx: &BodyInferenceResult<'db>,
 ) -> (Ambiguity<'db>, Vec<Ident>) {
-    use crate::hir_ty::head::signature::function_signature;
-    let Some((first, rest)) = candidates.split_first() else {
+    use crate::hir_ty::head::signature::{function_signature, same_parameters};
+    let Some((first_f, rest_f)) = candidates.split_first() else {
         return (Ambiguity::Defaults, Vec::new());
     };
-    let first = function_signature(db, *first);
-    let rest: Vec<_> = rest.iter().map(|f| function_signature(db, *f)).collect();
-    let same_params = rest.iter().all(|s| s.same_params(db, &first));
+    let first = function_signature(db, *first_f);
+    let rest: Vec<_> = rest_f.iter().map(|f| function_signature(db, *f)).collect();
+    let same_params = rest_f.iter().all(|f| same_parameters(db, *first_f, *f));
     if same_params && rest.iter().all(|s| s.same_outputs(db, &first)) {
         return (Ambiguity::Return, Vec::new());
     }
@@ -676,10 +676,16 @@ fn ambiguity<'db>(
             .iter()
             .map(|v| Type::new_var(db, *v).normalize(db))
             .collect();
+        // A handle's TYPE is no other type, its base included.
+        let handles: Vec<_> = vars
+            .iter()
+            .map(|v| Type::new_var(db, *v).transient_identity(db))
+            .collect();
         // Every overload takes this one alike: it is not where they differ.
         if types
             .windows(2)
             .all(|w| crate::hir_ty::infer::coerce::same_type(db, w[0], w[1]))
+            && handles.windows(2).all(|w| w[0] == w[1])
         {
             continue;
         }
@@ -715,7 +721,21 @@ fn ambiguity<'db>(
             {
                 Ambiguity::Implementer { instance: arg }
             }
-            _ => Ambiguity::Widening,
+            // 0, which a handle's TYPE takes for no handle, and its base
+            // for a number.
+            _ => match (
+                handles.iter().find_map(|handle| *handle),
+                types
+                    .iter()
+                    .zip(&handles)
+                    .find_map(|(ty, handle)| handle.is_none().then_some(*ty)),
+            ) {
+                (Some(handle), Some(number)) => Ambiguity::NoHandle {
+                    handle: Type::DataType(handle),
+                    number,
+                },
+                _ => Ambiguity::Widening,
+            },
         };
         return (why, by_name);
     }

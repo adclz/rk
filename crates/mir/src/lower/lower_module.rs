@@ -284,6 +284,11 @@ fn lower_module_from_pous<'db>(
     // Collect test entries for the manifest
     let mut test_entries: Vec<crate::test_manifest::TestEntry> = Vec::new();
 
+    // The resource each handle TYPE is of, as WIT names it, from the drop
+    // that lets go of its handles: what a move hands over
+    // ([`debug_format::MoveMap::resources`]).
+    let mut resource_names: FxHashMap<compact_str::CompactString, String> = FxHashMap::default();
+
     // Phase 1: Process imports first (extern functions get lower indices)
     for (pou, _ns_prefix) in all_pous.iter() {
         if let Pou::Function(func) = pou {
@@ -291,6 +296,17 @@ fn lower_module_from_pous<'db>(
             let Some((_, extern_decl)) = func.extern_pragma(db) else {
                 continue;
             };
+            if let Some(resource) =
+                hir::hir_def::pous::pragma::resource_drop_name(&extern_decl.name)
+                && let Some(handle) = func
+                    .variables(db)
+                    .iter()
+                    .find(|v| v.kind(db) == VariableKind::Input)
+                && let Some(ty) =
+                    hir::hir_ty::transient::handle_type_name(db, handle.spec(db).infer(db))
+            {
+                resource_names.insert(ty.into(), format!("{}#{resource}", extern_decl.module));
+            }
 
             let mir_ext = lower_extern_function(db, *func, extern_decl, next_fn_idx)?;
             at_pou(
@@ -836,10 +852,14 @@ fn lower_module_from_pous<'db>(
         constants_base: 0,
         constant_ranges: Vec::new(),
         constant_ranges_at: 0,
+        retain_runs: Vec::new(),
+        retain_runs_at: 0,
         schedule,
         schedule_manifest: None,
         debug_symbols: crate::debug_symbols::DebugSymbols::new(),
         retain_map: debug_format::RetainMap::new(Vec::new(), None),
+        move_map: debug_format::MoveMap::default(),
+        handle_cells: Vec::new(),
         located_map: debug_format::LocatedMap::new(Vec::new(), Vec::new()),
         source_files: Vec::new(),
         stack_size: None,
@@ -1177,6 +1197,85 @@ fn lower_module_from_pous<'db>(
             crate::memory::MirAllocKind::Constant,
         );
     }
+    // What `restore-retain` writes back, the retain map's ranges, in a
+    // table past the variables as well.
+    module.retain_runs = joined(
+        module
+            .retain_map
+            .ranges
+            .iter()
+            .map(|r| {
+                let from = r.addr - module.retain_base;
+                (from, from + r.size)
+            })
+            .collect(),
+    );
+    if !module.retain_runs.is_empty() {
+        module.retain_runs_at = module.memory_layout.allocate(
+            hir::hir_def::interned::identifier::Ident::new(
+                db,
+                compact_str::CompactString::from("$retain_runs"),
+            ),
+            8 * module.retain_runs.len() as u32,
+            4,
+            crate::memory::MirAllocKind::Constant,
+        );
+    }
+
+    // The cells of each resource a move hands over: the sweep's, from the
+    // move map's roots, none in a variable declared `{transient}`.
+    let resources = handle_cells(
+        db,
+        config,
+        all_programs,
+        &global_table,
+        &module,
+        &program_infos,
+        true,
+    )
+    .into_iter()
+    .filter_map(|cells| {
+        Some(debug_format::HandedOver {
+            resource: resource_names.get(&cells.ty)?.clone(),
+            ty: cells.ty.to_string(),
+            runs: cells
+                .runs
+                .iter()
+                .map(|run| debug_format::CellRun {
+                    addr: run.addr,
+                    count: run.count,
+                    stride: run.stride,
+                })
+                .collect(),
+            interface: String::new(),
+            hand_over: String::new(),
+            take_back: String::new(),
+        })
+    })
+    .collect::<Vec<_>>();
+    let resources = hand_over_functions(db, resources);
+    // What a new instance of the component takes over from the one it
+    // replaces, the calls a move would cut, and the handles it may hand
+    // over.
+    module.move_map = move_map(
+        db,
+        config,
+        all_programs,
+        &global_table,
+        &module,
+        &program_infos,
+        resources,
+    );
+    // Where `rk.forget` looks for a handle the program gave up.
+    module.handle_cells = handle_cells(
+        db,
+        config,
+        all_programs,
+        &global_table,
+        &module,
+        &program_infos,
+        false,
+    );
 
     // Rewrite `Local(name)` -> `Global` for every global a body referenced,
     // now that addresses are final.
@@ -1632,6 +1731,12 @@ fn constant_ranges<'db>(
             constant_members(&ty, inst.instance_addr, &mut ranges);
         }
     }
+    joined(ranges)
+}
+
+/// `ranges`, `[start, end)` each, sorted, with those that overlap or touch
+/// joined and the empty ones left out.
+fn joined(mut ranges: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
     ranges.sort_unstable();
     let mut joined: Vec<(u32, u32)> = Vec::with_capacity(ranges.len());
     for (start, end) in ranges {
@@ -1668,6 +1773,349 @@ fn constant_members(ty: &MirType, base: u32, out: &mut Vec<(u32, u32)>) {
         }
         _ => {}
     }
+}
+
+/// What a new instance of the component takes over ([`MirModule::move_map`]):
+/// each VAR_GLOBAL, each PROGRAM's located VAR and each program instance, but
+/// what is `{transient}` and the constants, walked down to what each
+/// instance keeps of its own; and the word of each call a move would cut.
+fn move_map<'db>(
+    db: &'db dyn WorkspaceDataBase,
+    config: &[hir::hir_def::config::ConfigDecl<'db>],
+    all_programs: &[(&hir::hir_def::program::ProgramDecl<'db>, Option<String>)],
+    global_table: &GlobalTable<'db>,
+    module: &MirModule,
+    program_infos: &FxHashMap<
+        hir::hir_def::interned::identifier::Ident,
+        crate::schedule::ProgramInfo<'db>,
+    >,
+    resources: Vec<debug_format::HandedOver>,
+) -> debug_format::MoveMap {
+    let mut walk = MoveWalk {
+        db,
+        kept: Vec::new(),
+        in_flight: Vec::new(),
+    };
+    let statics = config
+        .iter()
+        .flat_map(|c| c.variables(db).iter().copied())
+        .chain(program_located(db, all_programs));
+    for v in statics {
+        if v.qualifier(db).contains(hir::Qualifier::CONSTANT)
+            || hir::hir_ty::transient::is_transient(db, v)
+        {
+            continue;
+        }
+        let key = global_key(db, v);
+        let Some((addr, ty)) = global_table.get(&key) else {
+            continue;
+        };
+        let path = match v.is_program_located(db) {
+            true => key.text(db).to_string(),
+            false => v.name_with_case(db).text(db).to_string(),
+        };
+        walk.value(ty, *addr, addr + ty.size_bytes(), &path);
+    }
+    for inst in module
+        .schedule
+        .iter()
+        .flat_map(|s| s.tasks.iter())
+        .flat_map(|t| t.programs.iter())
+    {
+        if let Some(info) = program_infos.get(&inst.prog_name(db)) {
+            let ty = MirType::Struct(info.struct_type.clone());
+            let at = inst.instance_addr;
+            walk.value(
+                &ty,
+                at,
+                at + ty.size_bytes(),
+                inst.inst_name_with_case.text(db),
+            );
+        }
+    }
+    let kept = joined(walk.kept)
+        .into_iter()
+        .map(|(start, end)| debug_format::KeptRange {
+            addr: start,
+            size: end - start,
+        })
+        .collect();
+    debug_format::MoveMap::new(kept, walk.in_flight, resources)
+}
+
+/// The walk [`move_map`] makes: the ranges, `[start, end)` each, and the
+/// words.
+struct MoveWalk<'db> {
+    db: &'db dyn WorkspaceDataBase,
+    kept: Vec<(u32, u32)>,
+    in_flight: Vec<debug_format::InFlight>,
+}
+
+impl MoveWalk<'_> {
+    /// A value a new instance takes over, `ty` at `at`, whose place reaches
+    /// `end`, padding included: whole when nothing in it starts over, part by
+    /// part otherwise.
+    fn value(&mut self, ty: &MirType, at: u32, end: u32, path: &str) {
+        if self.whole(ty) {
+            self.kept.push((at, end));
+            return;
+        }
+        match ty {
+            MirType::Struct(s) => self.parts(s, at, path),
+            MirType::Array(a) => {
+                for k in 0..a.total_elements {
+                    let from = at + k * a.element_size;
+                    let element = element_path(path, a, k);
+                    self.value(&a.element_type, from, from + a.element_size, &element);
+                }
+            }
+            _ => {}
+        }
+        // What follows the value up to `end` is its padding.
+        self.kept.push((at + ty.size_bytes(), end));
+    }
+
+    /// The parts of an instance or a STRUCT at `at`: a variable but what
+    /// starts over, an edge input's memory, and the word of an async
+    /// import's call. Whatever else the compiler keeps in an instance starts
+    /// over, as does a part bound at each call or placed by VAR_CONFIG.
+    fn parts(&mut self, s: &crate::types::MirStructType, at: u32, path: &str) {
+        let mut fields: Vec<&crate::types::MirStructField> = s.fields.iter().collect();
+        fields.sort_by_key(|f| f.offset);
+        for (i, f) in fields.iter().enumerate() {
+            let from = at + f.offset;
+            // What lies up to the next part is this one's padding.
+            let end = at + fields.get(i + 1).map_or(s.size, |next| next.offset);
+            if super::lower_type::is_async_state(self.db, f) {
+                self.in_flight.push(debug_format::InFlight {
+                    path: path.to_string(),
+                    addr: from + crate::async_call::STATE_HANDLE,
+                    size: 4,
+                });
+            } else if super::lower_type::is_edge_memory(self.db, f) {
+                self.kept.push((from, end));
+            } else if self.taken_over(f) {
+                let path = crate::debug_symbols::join_path(self.db, path, f.name_with_case);
+                self.value(&f.ty, from, end, &path);
+            }
+        }
+    }
+
+    /// Is `f` a variable a new instance takes over, in part at least?
+    fn taken_over(&self, f: &crate::types::MirStructField) -> bool {
+        !(f.is_hidden(self.db) || f.by_ref || f.constant || f.transient)
+    }
+
+    /// Does a new instance take all of `ty` over?
+    fn whole(&self, ty: &MirType) -> bool {
+        match ty {
+            MirType::Struct(s) => s.fields.iter().all(|f| {
+                (super::lower_type::is_edge_memory(self.db, f) || self.taken_over(f))
+                    && self.whole(&f.ty)
+            }),
+            MirType::Array(a) => self.whole(&a.element_type),
+            _ => true,
+        }
+    }
+}
+
+/// The cells of each TYPE marked `{transient}` among the variables kept
+/// between scans ([`MirModule::handle_cells`]): each VAR_GLOBAL, each
+/// PROGRAM's located VAR, each program instance and each test block's,
+/// walked down to every member that holds a handle, what a move starts over
+/// included: a handle given up is stale wherever it is kept. `moving` keeps
+/// to the cells a move hands over: the move map's roots, and nothing in a
+/// variable declared `{transient}`, which starts over.
+fn handle_cells<'db>(
+    db: &'db dyn WorkspaceDataBase,
+    config: &[hir::hir_def::config::ConfigDecl<'db>],
+    all_programs: &[(&hir::hir_def::program::ProgramDecl<'db>, Option<String>)],
+    global_table: &GlobalTable<'db>,
+    module: &MirModule,
+    program_infos: &FxHashMap<
+        hir::hir_def::interned::identifier::Ident,
+        crate::schedule::ProgramInfo<'db>,
+    >,
+    moving: bool,
+) -> Vec<crate::HandleCells> {
+    let mut found = Cells::new();
+    let statics = config
+        .iter()
+        .flat_map(|c| c.variables(db).iter().copied())
+        .chain(program_located(db, all_programs));
+    for v in statics {
+        if v.qualifier(db).contains(hir::Qualifier::CONSTANT)
+            || (moving && v.qualifier(db).contains(hir::Qualifier::TRANSIENT))
+        {
+            continue;
+        }
+        let Some((addr, ty)) = global_table.get(&global_key(db, v)) else {
+            continue;
+        };
+        let handle = hir::hir_ty::transient::handle_type_name(db, v.spec(db).infer(db))
+            .map(compact_str::CompactString::from);
+        cells_in(db, ty, *addr, handle.as_ref(), moving, &mut found);
+    }
+    for inst in module
+        .schedule
+        .iter()
+        .flat_map(|s| s.tasks.iter())
+        .flat_map(|t| t.programs.iter())
+    {
+        if let Some(info) = program_infos.get(&inst.prog_name(db)) {
+            let ty = MirType::Struct(info.struct_type.clone());
+            cells_in(db, &ty, inst.instance_addr, None, moving, &mut found);
+        }
+    }
+    // A test block's instance, which its test keeps from one call to the
+    // next, and no move takes over.
+    for local in module.functions.iter().flat_map(|f| f.locals.iter()) {
+        if !moving
+            && local.var_storage == crate::function::MirVariableStorage::Static
+            && let crate::function::MirStorage::Memory { address, .. } = local.storage
+        {
+            cells_in(db, &local.ty, address, None, moving, &mut found);
+        }
+    }
+    found
+        .into_iter()
+        .map(|(ty, (elementary, mut runs))| {
+            runs.sort_by_key(|run| run.addr);
+            crate::HandleCells {
+                ty,
+                elementary,
+                runs,
+            }
+        })
+        .collect()
+}
+
+/// The cells [`handle_cells`] gathers, by TYPE.
+type Cells = std::collections::BTreeMap<
+    compact_str::CompactString,
+    (crate::types::MirElementary, Vec<crate::CellRun>),
+>;
+
+/// The handles a value of `ty` at `at` holds: all of it, of `handle`'s TYPE,
+/// when it names one, an array's elements, an array of rows of them
+/// included; otherwise its parts', an instance's or a STRUCT's, in each
+/// element of an array of them. A part bound at each call, the compiler's
+/// own and a constant hold none the program gave up; `moving` leaves out a
+/// part declared `{transient}` as well ([`handle_cells`]).
+fn cells_in(
+    db: &dyn WorkspaceDataBase,
+    ty: &MirType,
+    at: u32,
+    handle: Option<&compact_str::CompactString>,
+    moving: bool,
+    found: &mut Cells,
+) {
+    match ty {
+        MirType::Array(a) => {
+            // The element's cells, from its start, then one run across the
+            // elements for each cell alone, or one run each for a run.
+            let mut inner = Cells::new();
+            cells_in(db, &a.element_type, 0, handle, moving, &mut inner);
+            for (name, (elementary, runs)) in inner {
+                let entry = found.entry(name).or_insert((elementary, Vec::new()));
+                for run in runs {
+                    if run.count == 1 {
+                        entry.1.push(crate::CellRun {
+                            addr: at + run.addr,
+                            count: a.total_elements,
+                            stride: a.element_size,
+                        });
+                    } else {
+                        entry
+                            .1
+                            .extend((0..a.total_elements).map(|k| crate::CellRun {
+                                addr: at + k * a.element_size + run.addr,
+                                ..run
+                            }));
+                    }
+                }
+            }
+        }
+        MirType::Struct(s) if handle.is_none() => {
+            for f in &s.fields {
+                if f.is_hidden(db) || f.by_ref || f.constant || (moving && f.marked) {
+                    continue;
+                }
+                cells_in(db, &f.ty, at + f.offset, f.handle.as_ref(), moving, found);
+            }
+        }
+        _ => {
+            if let (Some(name), Some(elementary)) = (handle, scalar_base(ty)) {
+                found
+                    .entry(name.clone())
+                    .or_insert((elementary, Vec::new()))
+                    .1
+                    .push(crate::CellRun {
+                        addr: at,
+                        count: 1,
+                        stride: ty.size_bytes(),
+                    });
+            }
+        }
+    }
+}
+
+/// The elementary type a scalar is stored as: its own, a subrange's base,
+/// an enum's storage.
+pub(crate) fn scalar_base(ty: &MirType) -> Option<crate::types::MirElementary> {
+    match ty {
+        MirType::Elementary(e) => Some(*e),
+        MirType::Subrange(s) => Some(s.base),
+        MirType::Enum(e) => Some(e.storage),
+        _ => None,
+    }
+}
+
+/// The functions the component hands each resource's handles over with
+/// ([`debug_format::HandedOver`]), in `<project>-hand-over`, an interface
+/// the project's own `{export}` FUNCTIONs are never in: `hand-over-` and
+/// `take-back-`, then its interface's name and its own as WIT names them,
+/// `hand-over-types-tcp-socket`. Of two that would be one to a host, the
+/// later takes a number on its last word, `types-socket2`.
+fn hand_over_functions(
+    db: &dyn WorkspaceDataBase,
+    mut resources: Vec<debug_format::HandedOver>,
+) -> Vec<debug_format::HandedOver> {
+    let interface = format!("{}-hand-over", hir::hir_ty::exports::export_interface(db));
+    let mut keys = rustc_hash::FxHashSet::default();
+    for handed in &mut resources {
+        let (path, resource) = handed
+            .resource
+            .split_once('#')
+            .unwrap_or((handed.resource.as_str(), ""));
+        let of = path.rsplit('/').next().unwrap_or(path);
+        let of = of.split('@').next().unwrap_or(of);
+        let stem = format!("{of}-{resource}");
+        let mut name = stem.clone();
+        let mut number = 1;
+        while !keys.insert(hir::hir_ty::exports::wit_key(&name)) {
+            number += 1;
+            name = format!("{stem}{number}");
+        }
+        handed.interface = interface.clone();
+        handed.hand_over = format!("hand-over-{name}");
+        handed.take_back = format!("take-back-{name}");
+    }
+    resources
+}
+
+/// The path of the `k`-th element of the array `a` at `path`, by the indices
+/// it is declared with: `log[1, 0]`, the last index the fastest.
+fn element_path(path: &str, a: &crate::types::MirArrayType, k: u32) -> String {
+    let mut rest = i64::from(k);
+    let mut indices = Vec::with_capacity(a.dimensions.len());
+    for (low, high) in a.dimensions.iter().rev() {
+        let size = high - low + 1;
+        indices.push(low + rest % size);
+        rest /= size;
+    }
+    let indices: Vec<String> = indices.iter().rev().map(i64::to_string).collect();
+    format!("{path}[{}]", indices.join(", "))
 }
 
 /// The name a static cell is known by in the global table, the located map
@@ -2419,6 +2867,7 @@ fn rewrite_globals_stmt(
         | MirStmt::MemStore { .. }
         | MirStmt::WasmIntrinsic { .. }
         | MirStmt::DebugTrap { .. } => {}
+        MirStmt::Forget { handle, .. } => rewrite_globals_expr(handle, globals, missing),
     }
 }
 

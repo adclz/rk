@@ -897,6 +897,166 @@ impl RetainMap {
 }
 
 // ---------------------------------------------------------------------------
+// Move map — what a new instance takes over, and when
+// ---------------------------------------------------------------------------
+
+/// Custom wasm section carrying the [`MoveMap`], in every build.
+/// Load-bearing: without it a host cannot hand a running program over to a
+/// new instance of its component.
+pub const MOVE_MAP_SECTION: &str = "move-map";
+
+/// On-wire format version for [`MoveMap`]. 2: the cells of each resource
+/// a move hands over ([`MoveMap::resources`]); 3: the functions the
+/// component exports to hand them over.
+pub const MOVE_MAP_VERSION: u16 = 3;
+
+/// The longest a [`KeptRange`] is, half a page: the scratch area a host's
+/// lists land in holds a page at least, so one call of `read-memory`, with
+/// its range, and one of `write-memory` take any range whole.
+pub const MOVE_RANGE_MAX: u32 = 32 * 1024;
+
+/// What a new instance of the component takes over from the one it
+/// replaces, an instance of the same build, which a host moves a running
+/// program with: after the new instance's `init`, each range of
+/// [`Self::kept`] is written into it from the old one's memory, at the same
+/// address. What no range covers keeps the value `init` gave it: what is
+/// `{transient}` (a handle, which names something in the instance the host
+/// gave it to), what the compiler keeps of a call, and the constants. A
+/// move is made at a scan where every word of [`Self::in_flight`] is 0, and
+/// the new instance reads the old one's monotonic clock: a timer that is
+/// timing keeps the reading it started from. The handles of each resource
+/// in [`Self::resources`] may be handed over from the old instance to the
+/// new one, into the same cells.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MoveMap {
+    pub version: u16,
+    /// Sorted by address; no two overlap, and none is longer than
+    /// [`MOVE_RANGE_MAX`], a longer run of variables being split in ranges
+    /// that touch. Each lies among the variables, and none holds a byte of
+    /// a constant, which `write-memory` refuses.
+    pub kept: Vec<KeptRange>,
+    /// The calls of the host's functions and the copies on streams and
+    /// futures that a move would cut, sorted by address: a call kept in a
+    /// `{transient}` variable is the instance's own, and is not listed.
+    pub in_flight: Vec<InFlight>,
+    /// Each resource whose handles the program keeps between scans, sorted
+    /// by its TYPE's name, with the cells that hold them: those a new
+    /// instance would hold its own handles of the resource in, once the old
+    /// one has handed them over. A cell in a variable declared
+    /// `{transient}` is not listed: that variable starts over, and its
+    /// handles close with the old instance. A cell holds 0 for no handle.
+    #[serde(default)]
+    pub resources: Vec<HandedOver>,
+}
+
+/// The cells of one resource's handles ([`MoveMap::resources`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HandedOver {
+    /// The resource, as WIT names it: its interface, `#`, its name,
+    /// `wasi:sockets/types@0.3.0#tcp-socket`.
+    pub resource: String,
+    /// The program's TYPE for its handles, by its path from the root:
+    /// `Wasi.Sockets.Types.TCP_SOCKET`.
+    pub ty: String,
+    /// The cells, in runs sorted by address, each cell 4 bytes.
+    pub runs: Vec<CellRun>,
+    /// The interface the component exports the two functions in, the same
+    /// for every resource: `<project>-hand-over`, which no `{export}`
+    /// FUNCTION of the project's own interface can be.
+    #[serde(default)]
+    pub interface: String,
+    /// `func(numbers: list<u32>) -> list<own<R>>`: the handles of these
+    /// numbers, which the instance gives up; each number once, none 0.
+    #[serde(default)]
+    pub hand_over: String,
+    /// `func(handles: list<own<R>>) -> list<u32>`: the numbers the instance
+    /// gives these handles, in their order, which the host writes where the
+    /// old numbers were.
+    #[serde(default)]
+    pub take_back: String,
+}
+
+/// `count` cells, `stride` bytes apart, from `addr`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CellRun {
+    /// Absolute address in linear memory of the first cell.
+    pub addr: u32,
+    pub count: u32,
+    pub stride: u32,
+}
+
+/// One range a new instance takes over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptRange {
+    /// Absolute address in linear memory.
+    pub addr: u32,
+    /// Size in bytes, [`MOVE_RANGE_MAX`] at most.
+    pub size: u32,
+}
+
+/// A word that is not 0 while a call or a copy it keeps is under way.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InFlight {
+    /// The dotted path of the instance that makes the call:
+    /// `Main.log.output.stream.write`.
+    pub path: String,
+    /// Absolute address in linear memory.
+    pub addr: u32,
+    /// Size in bytes.
+    pub size: u32,
+}
+
+impl MoveMap {
+    /// Build from the ranges, the words and the resources' cells, sorted, a
+    /// range longer than [`MOVE_RANGE_MAX`] split.
+    pub fn new(
+        kept: Vec<KeptRange>,
+        mut in_flight: Vec<InFlight>,
+        mut resources: Vec<HandedOver>,
+    ) -> Self {
+        let mut kept: Vec<KeptRange> = kept
+            .into_iter()
+            .flat_map(|range| {
+                (range.addr..range.addr + range.size)
+                    .step_by(MOVE_RANGE_MAX as usize)
+                    .map(move |addr| KeptRange {
+                        addr,
+                        size: (range.addr + range.size - addr).min(MOVE_RANGE_MAX),
+                    })
+            })
+            .collect();
+        kept.sort_unstable_by_key(|range| range.addr);
+        in_flight.sort_unstable_by_key(|word| word.addr);
+        resources.sort_unstable_by(|a, b| a.ty.cmp(&b.ty));
+        for resource in &mut resources {
+            resource.runs.sort_unstable_by_key(|run| run.addr);
+        }
+        MoveMap {
+            version: MOVE_MAP_VERSION,
+            kept,
+            in_flight,
+            resources,
+        }
+    }
+
+    /// Serialize to MessagePack bytes.
+    pub fn to_msgpack(&self) -> Vec<u8> {
+        rmp_serde::to_vec(self).expect("MoveMap serialization should not fail")
+    }
+
+    /// Deserialize from MessagePack bytes.
+    pub fn from_msgpack(bytes: &[u8]) -> Result<Self, rmp_serde::decode::Error> {
+        crate::tolerant::from_slice(bytes)
+    }
+}
+
+impl Default for MoveMap {
+    fn default() -> Self {
+        MoveMap::new(Vec::new(), Vec::new(), Vec::new())
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Located map — which address is which cell
 // ---------------------------------------------------------------------------
 
@@ -1228,6 +1388,95 @@ mod tests {
 
     /// A map an older build wrote reads without what it did not carry: no
     /// offsets, and no sizes.
+    /// The move map round-trips with its resources, sorted by TYPE and
+    /// their runs by address; a map of version 1, which lists none, reads
+    /// with an empty list, and one of version 2 with no functions named.
+    #[test]
+    fn a_move_map_round_trips_and_an_older_one_lists_no_resource() {
+        let run = |addr, count| CellRun {
+            addr,
+            count,
+            stride: 4,
+        };
+        let map = MoveMap::new(
+            vec![KeptRange { addr: 64, size: 8 }],
+            Vec::new(),
+            vec![
+                HandedOver {
+                    resource: "wasi:sockets/types@0.3.0#udp-socket".into(),
+                    ty: "Wasi.Sockets.Types.UDP_SOCKET".into(),
+                    runs: vec![run(200, 1)],
+                    interface: "pump-hand-over".into(),
+                    hand_over: "hand-over-types-udp-socket".into(),
+                    take_back: "take-back-types-udp-socket".into(),
+                },
+                HandedOver {
+                    resource: "wasi:sockets/types@0.3.0#tcp-socket".into(),
+                    ty: "Wasi.Sockets.Types.TCP_SOCKET".into(),
+                    runs: vec![run(120, 3), run(72, 1)],
+                    interface: "pump-hand-over".into(),
+                    hand_over: "hand-over-types-tcp-socket".into(),
+                    take_back: "take-back-types-tcp-socket".into(),
+                },
+            ],
+        );
+        assert_eq!(map.version, 3);
+        assert_eq!(
+            map.resources
+                .iter()
+                .map(|handed| handed.ty.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "Wasi.Sockets.Types.TCP_SOCKET",
+                "Wasi.Sockets.Types.UDP_SOCKET"
+            ]
+        );
+        assert_eq!(map.resources[0].runs, [run(72, 1), run(120, 3)]);
+        assert_eq!(MoveMap::from_msgpack(&map.to_msgpack()).unwrap(), map);
+
+        #[derive(Serialize)]
+        struct MoveMapV1 {
+            version: u16,
+            kept: Vec<KeptRange>,
+            in_flight: Vec<InFlight>,
+        }
+        let older = MoveMapV1 {
+            version: 1,
+            kept: vec![KeptRange { addr: 64, size: 8 }],
+            in_flight: Vec::new(),
+        };
+        let read = MoveMap::from_msgpack(&rmp_serde::to_vec(&older).unwrap()).unwrap();
+        assert_eq!(read.version, 1);
+        assert!(read.resources.is_empty());
+
+        #[derive(Serialize)]
+        struct HandedOverV2 {
+            resource: String,
+            ty: String,
+            runs: Vec<CellRun>,
+        }
+        #[derive(Serialize)]
+        struct MoveMapV2 {
+            version: u16,
+            kept: Vec<KeptRange>,
+            in_flight: Vec<InFlight>,
+            resources: Vec<HandedOverV2>,
+        }
+        let older = MoveMapV2 {
+            version: 2,
+            kept: Vec::new(),
+            in_flight: Vec::new(),
+            resources: vec![HandedOverV2 {
+                resource: "wasi:sockets/types@0.3.0#tcp-socket".into(),
+                ty: "Wasi.Sockets.Types.TCP_SOCKET".into(),
+                runs: vec![run(72, 1)],
+            }],
+        };
+        let read = MoveMap::from_msgpack(&rmp_serde::to_vec(&older).unwrap()).unwrap();
+        assert_eq!(read.resources[0].runs, [run(72, 1)]);
+        assert_eq!(read.resources[0].hand_over, "");
+    }
+
     #[test]
     fn an_older_map_reads_without_offsets() {
         #[derive(Serialize)]

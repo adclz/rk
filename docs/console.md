@@ -26,7 +26,7 @@ A rising edge of `REQ` writes `IN` once, as it holds it, with no line break adde
 |---|---|
 | `BUSY` | while the host takes the text |
 | `DONE` | in the call where the host has all of it, or at once for an empty text |
-| `ERROR` | when the host has let go of its end: the output stays closed, and each later request is an error at once |
+| `ERROR` | from the call where the host lets go of its end until the next start, warm or cold: each request meanwhile is an error at once. Also from the first call after a start that cut a write under way, which is not written again, until the next request |
 
 A rising edge while `BUSY` is ignored: check `BUSY` before asking again.
 

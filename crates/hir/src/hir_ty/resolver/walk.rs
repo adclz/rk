@@ -206,8 +206,11 @@ pub(crate) fn multibits_fault<'db>(
 
     // Only a bit string, an integer or a BOOL has parts. The others passed
     // here unchecked: a REAL's or an ARRAY's reached lowering, which emitted
-    // an invalid module or stopped with an internal compiler error.
-    if !base_type.takes_partial_access() {
+    // an invalid module or stopped with an internal compiler error. A value
+    // of a TYPE marked `{transient}` has none either: its bits are a handle,
+    // which a part read into another type, or written from one, would carry
+    // past the rule that it converts to no other type.
+    if !base_type.takes_partial_access() || declared.transient_identity(db).is_some() {
         return Some(ConfigError::PartialAccessWithoutParts {
             expr,
             var,

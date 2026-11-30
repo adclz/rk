@@ -245,7 +245,8 @@ pub(crate) fn control_area(module: &MirModule, base: u32) -> ControlArea {
             .max(module.retain_size)
             .max(crate::exports::strings_passed(module)),
     )
-    .max(lists);
+    .max(lists)
+    .max(hand_over_lists(module));
     let narrow = |bytes: u64| u32::try_from(bytes).unwrap_or(u32::MAX);
     let refused = narrow((u64::from(scratch) + placed).next_multiple_of(8));
     let refused_size =
@@ -302,7 +303,63 @@ fn import_records_size(module: &MirModule) -> u32 {
         .unwrap_or(0)
 }
 
+/// The bytes of the longest list a hand-over function takes: a number, or a
+/// handle, for each cell of its resource, which a host passes each once.
+fn hand_over_lists(module: &MirModule) -> u64 {
+    module
+        .move_map
+        .resources
+        .iter()
+        .map(|handed| {
+            4 * handed
+                .runs
+                .iter()
+                .map(|run| u64::from(run.count))
+                .sum::<u64>()
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+/// A hand-over function, `hand-over-…` or `take-back-…`: the list the host
+/// passed is the one it gets back, its elements where they landed, in the
+/// result area. On the way out the canonical ABI lifts the numbers as the
+/// handles they name, which leave the instance; on the way in it lowered
+/// the handles into the numbers the instance gives them.
+fn hand_over_function(area: &ControlArea, arena: u32) -> Function {
+    let mut f = Function::new([]);
+    let (ptr, len) = (0, 1);
+    // What the host passed stays where it is until it has read the answer:
+    // nothing else lands in the scratch meanwhile.
+    start_over(&mut f, area, arena);
+    f.instruction(&Instruction::I32Const(area.ret as i32));
+    f.instruction(&Instruction::LocalGet(ptr));
+    f.instruction(&Instruction::I32Store(mem_arg(0, 2)));
+    f.instruction(&Instruction::I32Const(area.ret as i32));
+    f.instruction(&Instruction::LocalGet(len));
+    f.instruction(&Instruction::I32Store(mem_arg(4, 2)));
+    f.instruction(&Instruction::I32Const(area.ret as i32));
+    f.instruction(&Instruction::End);
+    f
+}
+
 impl WasmGen<'_> {
+    /// The two functions of each resource a move hands over
+    /// ([`debug_format::HandedOver`]), exported in the hand-over interface.
+    fn emit_hand_over(&mut self, area: &ControlArea, arena: u32) {
+        let module = self.module;
+        for handed in &module.move_map.resources {
+            for name in [&handed.hand_over, &handed.take_back] {
+                let f = hand_over_function(area, arena);
+                let index = self.add_function(&[ValType::I32, ValType::I32], &[ValType::I32], &f);
+                let export = format!("{}#{name}", handed.interface);
+                self.export_section
+                    .export(&export, wasm_encoder::ExportKind::Func, index);
+                self.control_names.push((index, export));
+            }
+        }
+    }
+
     /// The index of the bundle's [`UTF8_CUT`], grafted wherever the module
     /// can raise.
     pub(crate) fn utf8_cut(&self) -> u32 {
@@ -389,6 +446,7 @@ impl WasmGen<'_> {
         self.add_control_function("run-test", &[ValType::I32], &[ValType::I32], &f);
 
         self.emit_exports(area, caught, arena);
+        self.emit_hand_over(area, arena);
 
         let f = control_realloc(area, arena);
         let index = self.add_function(&[ValType::I32; 4], &[ValType::I32], &f);
@@ -556,18 +614,65 @@ impl WasmGen<'_> {
         f
     }
 
-    /// `restore-retain`: the bytes copied into the retain band, as much of
-    /// them as it holds.
+    /// `restore-retain`: the retained values given back, each run of the
+    /// retain map's ranges copied from its place in the list, as much of it
+    /// as the list holds. The rest of the band keeps the value `init` gave
+    /// it: what a retained instance holds that is not retained starts over
+    /// at a warm start, a call's handle in an async block's instance among
+    /// it, which went with the instance that made it.
     fn control_restore_retain(&self, area: &ControlArea, arena: u32) -> Function {
-        let mut f = Function::new([]);
+        // Params: the list's address 0 and its length 1. Locals: the place
+        // in the table 2, then the run's start 3 and end 4.
+        let (ptr, len, at, from, to) = (0, 1, 2, 3, 4);
+        let mut f = Function::new([(3, ValType::I32)]);
         start_over(&mut f, area, arena);
-        copy_in(
-            &mut f,
-            self.module.retain_base,
-            self.module.retain_size,
-            0,
-            1,
-        );
+        let table = self.module.retain_runs_at;
+        let end = 8 * self.module.retain_runs.len() as u32;
+        if end > 0 {
+            f.instruction(&Instruction::Block(BlockType::Empty));
+            f.instruction(&Instruction::Loop(BlockType::Empty));
+            f.instruction(&Instruction::LocalGet(at));
+            f.instruction(&Instruction::I32Const(end as i32));
+            f.instruction(&Instruction::I32GeU);
+            f.instruction(&Instruction::BrIf(1));
+            f.instruction(&Instruction::LocalGet(at));
+            f.instruction(&Instruction::I32Load(mem_arg(u64::from(table), 2)));
+            f.instruction(&Instruction::LocalSet(from));
+            // The run's end, or the list's when the list ends first.
+            f.instruction(&Instruction::LocalGet(at));
+            f.instruction(&Instruction::I32Load(mem_arg(u64::from(table) + 4, 2)));
+            f.instruction(&Instruction::LocalTee(to));
+            f.instruction(&Instruction::LocalGet(len));
+            f.instruction(&Instruction::LocalGet(to));
+            f.instruction(&Instruction::LocalGet(len));
+            f.instruction(&Instruction::I32LtU);
+            f.instruction(&Instruction::Select);
+            f.instruction(&Instruction::LocalTee(to));
+            f.instruction(&Instruction::LocalGet(from));
+            f.instruction(&Instruction::I32GtU);
+            f.instruction(&Instruction::If(BlockType::Empty));
+            f.instruction(&Instruction::I32Const(self.module.retain_base as i32));
+            f.instruction(&Instruction::LocalGet(from));
+            f.instruction(&Instruction::I32Add);
+            f.instruction(&Instruction::LocalGet(ptr));
+            f.instruction(&Instruction::LocalGet(from));
+            f.instruction(&Instruction::I32Add);
+            f.instruction(&Instruction::LocalGet(to));
+            f.instruction(&Instruction::LocalGet(from));
+            f.instruction(&Instruction::I32Sub);
+            f.instruction(&Instruction::MemoryCopy {
+                src_mem: 0,
+                dst_mem: 0,
+            });
+            f.instruction(&Instruction::End);
+            f.instruction(&Instruction::LocalGet(at));
+            f.instruction(&Instruction::I32Const(8));
+            f.instruction(&Instruction::I32Add);
+            f.instruction(&Instruction::LocalSet(at));
+            f.instruction(&Instruction::Br(0));
+            f.instruction(&Instruction::End);
+            f.instruction(&Instruction::End);
+        }
         f.instruction(&Instruction::End);
         f
     }

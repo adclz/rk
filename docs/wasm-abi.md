@@ -26,7 +26,7 @@ interface control {
 ```
 
 - `init` writes the starting value of every variable. A host calls it once, before anything else. It never returns its error in this version: every starting value is a constant or a `REF()`.
-- `save-retain` gives the retain area, to keep across a power cycle, and `restore-retain` gives it back after `init` on a warm start.
+- `save-retain` gives the retain area, to keep across a power cycle, and `restore-retain` gives it back after `init` on a warm start: the ranges the `retain-map` section lists, and nothing else, so what else the area holds keeps its starting value.
   After a trap, `save-retain` is refused like every call. The memory the trap left holds the retained values at the moment of the trap, the scan that trapped partly done, where `save-retain` gives them as a scan ended: a host reads them where its runtime keeps that memory (a core dump), each range of the `retain-map` section at its address, and chooses between them and its last save, or saves after every scan it cannot lose.
 - `run-task` runs the task at that place in the `rk.schedule` section: `inputs` is copied into the input area, each program instance of the task runs, and the output area comes back.
   Every list a host passes, the inputs and the retain image included, lands in the module's scratch area first, below: one longer than that area traps, and a component that trapped takes no other call. A host calls it for each task the section says is due, in the order the section lists them. The `located-map` section says where each address is in the two lists.
@@ -38,6 +38,25 @@ An exception never leaves the component, where it would be a trap that stops the
 A host reads the message as text, so one that is not UTF-8, like a `STRING` cut inside a character, comes cut before its first byte that is not.
 
 The WIT of the interface, with each case explained, is [crates/debug_format/wit/rk-plc/control.wit](../crates/debug_format/wit/rk-plc/control.wit).
+
+A host can move a running program to a new instance of the same build with these functions alone.
+It makes the new instance and calls its `init`, which calls no host function and makes no handle.
+Then, for each range of the module's `move-map` section, it reads the bytes from the old instance with `read-memory` and writes them into the new one with `write-memory`, at the same address.
+A range is 32 KiB at most, which one call of each takes whole.
+What no range covers keeps its starting value: what is `{transient}`, such as a stream's ends, which name something in the old instance only, what the compiler keeps of a call of the host, and the constants.
+No range holds a byte of a constant, which `write-memory` refuses: one write over all the variables is refused as soon as the program declares a constant.
+
+The ranges are the addresses of the build that has the section: written into an instance of another build, they would land on other variables.
+The new instance must read the same monotonic clock as the old one: a timer that is timing keeps the reading it started from, and on a clock that started over it would end late, by as long as the old clock had run.
+A host keeps one monotonic clock for all the instances it moves a program between, not one for each instance.
+
+The section also gives a word for each call of the host and each copy on a stream or a future that a move would cut, with the path of the block that makes it, and a host moves the program at a scan where every word is 0.
+A call kept in a `{transient}` variable is not listed: it belongs to the old instance, and the new one starts it over, as a writer does with its read of the answer that comes when its stream ends.
+Last, the section lists each resource whose handles the program keeps between scans, as WIT names it, `wasi:sockets/types@0.3.0#tcp-socket`, from the drop that lets go of them, with its `TYPE` and the cells that hold them: runs of `count` cells `stride` bytes apart, each a handle's number, 0 for none. A move starts those cells over, as any handle, unless the host hands the handles over too.
+For each resource the component exports two functions, in an interface named after the project, `<project>-hand-over`, which no `{export}` FUNCTION is in, and the section names them: `hand-over-types-tcp-socket: func(numbers: list<u32>) -> list<tcp-socket>` gives up the old instance's handles of these numbers, and `take-back-types-tcp-socket: func(handles: list<tcp-socket>) -> list<u32>` gives the new instance's numbers for these handles, in their order.
+The host reads the cells in the old instance, passes each number that is not 0 once, hands the handles it gets to the new instance, and writes each number taken back into every cell that held the old one.
+A cell in a variable declared `{transient}` is not listed: that variable starts over, and its handles close with the old instance.
+A write the reader never takes keeps its word set, and rk has no cancel for it: the component model's asynchronous cancel is behind a wasmtime option off by default, `wasm_component_model_more_async_builtins`, and a synchronous one traps on an end a copy waits on. A host that wants to move such a program lets go of its reading end, which ends the write: the writer's `ERROR` turns TRUE, and the word goes back to 0.
 
 Inside the component, one core module does the work:
 
@@ -62,6 +81,7 @@ core module                         one for the workspace
 └─ CUSTOM SECTIONS                  what a host reads
    ├─ rk.schedule                   the tasks
    ├─ retain-map                    what persists across a power cycle
+   ├─ move-map                      what a new instance takes over
    ├─ located-map                   where each address lives
    └─ debug-symbols                 names, types and places
 ```
@@ -310,7 +330,9 @@ A host that implements an async function asynchronously runs the component throu
 
 An import from a package's interface may be a resource's function, under the name WIT gives it: the constructor `[constructor]R`, a method `[method]R.f`, whose first parameter is the handle it is called on, and a static function `[static]R.f`.
 A handle is a `UDINT`, and `[resource-drop]R`, an `{extern}` FUNCTION taking one, lets go of a handle the host gave (`E1516` otherwise).
-`rk bindgen` names one type per resource, an alias of `UDINT`, `TYPE TCP_SOCKET : UDINT; END_TYPE`, and declares each handle with it: a declaration says which resource it takes or gives, and a handle passes as the `UDINT` it is.
+`rk bindgen` names one type per resource, `TYPE {transient} TCP_SOCKET : UDINT; END_TYPE`, and declares each handle with it: a declaration says which resource it takes or gives.
+Its drop, `TCP_SOCKET_DROP`, sets each variable of `TCP_SOCKET` kept between scans that holds the handle to 0 (`rk.forget`, see [Pragmas](pragmas.md)), then lets go of it through a `PRIVATE` import, `TCP_SOCKET_DROP_RAW`: the instance gives a number it got back to the next handle it makes, which a variable still holding it would name.
+A function that gives the host a handle to own does the same before its call, which its `FUNCTION` makes through a `PRIVATE` import: an `own<R>` parameter, or the reading end of a stream or a future, as `write-via-stream` takes one. Before, since what the call gives back, an output written into the caller's variable, may take the number it frees. A `borrow<R>`, a method's `self` among them, stays the program's and is not forgotten. An `async func`'s call does not forget yet.
 Only a package's interfaces have resources: a plain module's WIT is written from its declarations, which make none (`E1512`).
 The build checks that the package's WIT declares the function, or the resource a drop names.
 
@@ -332,6 +354,7 @@ A future is a value, not a call: the function that gave it has returned, often w
 A future's write is not imported yet (`E1516`).
 
 `rk bindgen` writes a type's built-ins for the ways the interface's functions pass it: its `new`, its writes and the drop of its writing end when a function takes one from the program, its reads when a function gives one to the program, and the drop of its reading end either way.
+Each drop forgets the end first, as a resource's drop does: each variable of the end's `TYPE` kept between scans that holds it is set to 0, then a `PRIVATE` import, `BYTES_STREAM_DROP_READABLE_RAW`, lets go of it.
 Beside these imports, `rk bindgen` writes two blocks in ST that manage an end for the program.
 A future's `_GET`, `U32_FUTURE_GET` for a `future<u32>`, reads the future and lets go of its reading end in the call that sees `DONE`, setting the handle, an input and output, to 0: a later call does nothing.
 A stream of bytes that a function takes from the program has a `BYTES_STREAM_WRITER`, which makes the stream at its first call and gives `readable` to hand to the function, writes `IN` on a rising edge of `REQ`, handing over the rest when the reader takes a part, and lets go of the writing end on a rising edge of `CLOSE`, once no write is under way.
@@ -341,6 +364,13 @@ The call of an `async func` is started the same way and its block called until i
 When what it keeps is a `result`, an error turns the writer's `ERROR` TRUE and its value is `ERRORID`, as a stream the reader left does: `WRITE_VIA_STREAM_WRITER` gives the `error-code` of the `result<_, error-code>` that `write-via-stream`'s future holds.
 A function that gives a stream of bytes, alone or in a tuple beside a future, has a reader, `READ_VIA_STREAM_READER` for stdin's `read-via-stream`: at the first rising edge of `REQ` it calls the function, then reads what comes at each rising edge with the stream's read into a STRING, `OUT`; once the stream has ended a request is done at once, `OUT` empty, and the reader lets go of the reading end once the writer left, or on a rising edge of `CLOSE`.
 Its future is read with its `_GET`, as a writer's is.
+`CLOSE` holds from the first call on: before any request it keeps the stream from opening, and a writer's request after it is an error, a reader's done at once with nothing.
+A writer's `ERROR` stays TRUE until the next request, which turns it TRUE again when the stream cannot open: after `CLOSE`, and in the same instance of the component once the reader went or the function's answer was an error. A reader's, from a read a new instance cut, lasts until a request opens the stream again.
+Each end of a stream or a future is of a `TYPE` of its own, marked `{transient}` as each resource's type is: `BYTES_STREAM_READABLE` and `BYTES_STREAM_WRITABLE` for a `stream<u8>`, `RESULT_FUTURE_READABLE` for a `future<result<_, error-code>>`, declared in the namespace of the interface whose functions take or give it, the second of two that would share a name numbered, `RESULT_FUTURE_READABLE_2`.
+It converts to no other type and has no parts, so a handle stays in a variable of its `TYPE`, and a handle inside a result or a variant crosses its word through a `PRIVATE` helper the interface has for its `TYPE`, a `{wasm}` body: `DWORD_TO_TCP_SOCKET` reads one, `TCP_SOCKET_TO_DWORD` packs one.
+Each interface has its own: an end one interface gives is not passed to another's function, though WASI allows it, stdin's stream to stdout's `write-via-stream` for one; a `TYPE` for each end of a WIT type, shared by the interfaces, would allow it.
+What a writer or a reader knows of its stream, its ends, whether it opened it and the reader of its future, is `{transient}`, so a new instance of the component starts it over, see [Pragmas](pragmas.md).
+The block opens a stream again at the next rising edge of `REQ`, unless `CLOSE` ended it; a request under way when the instance changed ends with `ERROR`, and is not made again on its own.
 Each writer and reader has an array form beside it, for bytes that are no text: `WRITE_VIA_STREAM_ARRAY_WRITER` writes the first `COUNT` bytes of an `ARRAY[*] OF BYTE` passed as `IN`, whatever its bounds, from a reference to them, so the host reads them in place and they stay as they are until `DONE`; a `COUNT` past the array raises. `READ_VIA_STREAM_ARRAY_READER` reads into `OUT`, an `ARRAY[0..8191] OF BYTE`, and gives how many came in `COUNT`.
 
 The clocks a module imports are WASI 0.3's, in their core forms, and the host provides them:

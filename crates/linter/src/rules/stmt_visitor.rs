@@ -27,7 +27,7 @@ use super::{
     endless_loop, external_mutation, float_equality, identical_sub_expr, identity_operation,
     input_assignment, loop_var_modified, missing_input_param, missing_return,
     mixed_boolean_operators, negated_comparison, negated_condition, redundant_not, run_lint,
-    self_assignment, self_comparison, string_truncation, sub_self, time_equality,
+    self_assignment, self_comparison, string_truncation, sub_self, time_equality, transient_copy,
     uninitialized_output, unnecessary_else, unnecessary_parens, yoda_condition,
 };
 
@@ -63,6 +63,7 @@ pub fn check<'db>(
         aggregate_copy: crate::rules::is_enabled(config, aggregate_copy::NAME),
         self_assignment: crate::rules::is_enabled(config, self_assignment::NAME),
         string_truncation: crate::rules::is_enabled(config, string_truncation::NAME),
+        transient_copy: crate::rules::is_enabled(config, transient_copy::NAME),
         collapsible_if: crate::rules::is_enabled(config, collapsible_if::NAME),
         empty_if_branch: crate::rules::is_enabled(config, empty_if_branch::NAME),
         empty_loop_body: crate::rules::is_enabled(config, empty_loop_body::NAME),
@@ -136,6 +137,7 @@ struct VisitorCtx<'db> {
     input_assignment: bool,
     self_assignment: bool,
     string_truncation: bool,
+    transient_copy: bool,
     collapsible_if: bool,
     empty_if_branch: bool,
     empty_loop_body: bool,
@@ -175,6 +177,7 @@ impl VisitorCtx<'_> {
             || self.input_assignment
             || self.self_assignment
             || self.string_truncation
+            || self.transient_copy
             || self.collapsible_if
             || self.empty_if_branch
             || self.empty_loop_body
@@ -380,6 +383,11 @@ fn visit_statements<'db>(
                 if ctx.string_truncation {
                     run_lint(string_truncation::NAME, diagnostics, |d| {
                         string_truncation::check_chain(db, body, vars, operations, target, d)
+                    });
+                }
+                if ctx.transient_copy {
+                    run_lint(transient_copy::NAME, diagnostics, |d| {
+                        transient_copy::check_chain(db, body, vars, operations, target, d)
                     });
                 }
                 if ctx.loop_var_modified {
@@ -683,17 +691,24 @@ fn visit_statements<'db>(
                     );
                 }
             }
-            StmtKind::FuncCall(call) if ctx.missing_input_param => {
-                run_lint(missing_input_param::NAME, diagnostics, |d| {
-                    missing_input_param::check_func_call(
-                        db,
-                        body,
-                        *stmt,
-                        *call,
-                        &ctx.written_inputs,
-                        d,
-                    )
-                });
+            StmtKind::FuncCall(call) if ctx.missing_input_param || ctx.transient_copy => {
+                if ctx.missing_input_param {
+                    run_lint(missing_input_param::NAME, diagnostics, |d| {
+                        missing_input_param::check_func_call(
+                            db,
+                            body,
+                            *stmt,
+                            *call,
+                            &ctx.written_inputs,
+                            d,
+                        )
+                    });
+                }
+                if ctx.transient_copy {
+                    run_lint(transient_copy::NAME, diagnostics, |d| {
+                        transient_copy::check_call(db, body, *call, d)
+                    });
+                }
             }
             StmtKind::WasmPragma(decl)
                 if ctx.missing_return

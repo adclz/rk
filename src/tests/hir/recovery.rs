@@ -135,16 +135,20 @@ END_FUNCTION_BLOCK
         "#;
 
     assert_snapshot!(test_diagnostics(&mut with_db, &[source]), @r"
-    [E0102] Error: duplicate name
+    [E0117] Error: duplicate overload
        ,-[ file:///test0.st:7:11 ]
        |
      3 |     FUNCTION fn
        |              ^|
-       |               `-- FUNCTION 'fn' is already declared here
+       |               `-- 'fn()' is declared here
        |
      7 |     FUNCTION fn
        |              ^|
-       |               `-- FUNCTION 'fn' is declared twice
+       |               `-- 'fn()' repeats an overload
+       |
+       | Help: change what one of them takes or gives, or rename it
+       |
+       | Note: overloads are told apart by the types they take and give
     ---'
     [E0201] Error: unknown name
         ,-[ file:///test0.st:14:2 ]

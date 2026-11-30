@@ -82,6 +82,7 @@ pub mod string_truncation;
 pub mod sub_self;
 pub mod task_runs_block;
 pub mod time_equality;
+pub mod transient_copy;
 pub mod uninitialized_output;
 pub mod unnecessary_else;
 pub mod unnecessary_parens;
@@ -201,6 +202,7 @@ pub const ALL_RULE_NAMES: &[&str] = &[
     sub_self::NAME,
     task_runs_block::NAME,
     time_equality::NAME,
+    transient_copy::NAME,
     uninitialized_output::NAME,
     unnecessary_else::NAME,
     unnecessary_parens::NAME,
@@ -730,6 +732,6 @@ mod select_tests {
             .iter()
             .filter(|name| is_recommended(name))
             .count();
-        assert_eq!(recommended, 54);
+        assert_eq!(recommended, 55);
     }
 }

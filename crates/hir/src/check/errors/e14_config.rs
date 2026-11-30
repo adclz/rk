@@ -1456,37 +1456,47 @@ impl<'db> ToIdeDiagnostic<'db> for ConfigError<'db> {
                     .desc(self)
                     .range(crate::denormalize(db, file, &expr.get_span(db)).unwrap_or_default())
                     .call();
-                diag.with_note(
-                    "a partial access applies to a bit string, an integer or a BOOL".to_string(),
-                );
-                // A REAL's bits encode the number: the conversion to the bit
-                // string of its width is what says the encoding is wanted.
-                let normalized = base_type.normalize(db);
-                if let Type::RefTo(target) = normalized
-                    && crate::hir_ty::infer::Infer::infer(&target, db)
-                        .normalize(db)
-                        .takes_partial_access()
-                {
-                    diag.with_help(
-                        "dereference it with '^' and access the parts of what it points to"
+                if base_type.transient_identity(db).is_some() {
+                    diag.with_note(
+                        "a value of a TYPE marked `{transient}` is a handle, whose bits are no \
+                         parts"
                             .to_string(),
                     );
-                }
-                if let Type::Elementary(spec) = normalized {
-                    use crate::hir_def::expressions::spec::ElementarySpec as E;
-                    let bits = match spec {
-                        E::Real => Some(E::DWord),
-                        E::LReal => Some(E::LWord),
-                        E::Char => Some(E::Byte),
-                        _ => None,
-                    };
-                    if let Some(bits) = bits.filter(|bits| bits.explicit_cast(spec)) {
-                        diag.with_help(format!(
-                            "convert it with '{}_TO_{}' and access the parts of the '{}'",
-                            spec.type_name(),
-                            bits.type_name(),
-                            bits.type_name(),
-                        ));
+                    diag.with_help("keep the handle whole, in a variable of its TYPE".to_string());
+                } else {
+                    diag.with_note(
+                        "a partial access applies to a bit string, an integer or a BOOL"
+                            .to_string(),
+                    );
+                    // A REAL's bits encode the number: the conversion to the bit
+                    // string of its width is what says the encoding is wanted.
+                    let normalized = base_type.normalize(db);
+                    if let Type::RefTo(target) = normalized
+                        && crate::hir_ty::infer::Infer::infer(&target, db)
+                            .normalize(db)
+                            .takes_partial_access()
+                    {
+                        diag.with_help(
+                            "dereference it with '^' and access the parts of what it points to"
+                                .to_string(),
+                        );
+                    }
+                    if let Type::Elementary(spec) = normalized {
+                        use crate::hir_def::expressions::spec::ElementarySpec as E;
+                        let bits = match spec {
+                            E::Real => Some(E::DWord),
+                            E::LReal => Some(E::LWord),
+                            E::Char => Some(E::Byte),
+                            _ => None,
+                        };
+                        if let Some(bits) = bits.filter(|bits| bits.explicit_cast(spec)) {
+                            diag.with_help(format!(
+                                "convert it with '{}_TO_{}' and access the parts of the '{}'",
+                                spec.type_name(),
+                                bits.type_name(),
+                                bits.type_name(),
+                            ));
+                        }
                     }
                 }
                 if let Some(var) = var {

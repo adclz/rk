@@ -42,6 +42,12 @@ pub enum Ambiguity<'db> {
     /// An output widens into the variable the call writes it into, from
     /// each of them.
     OutputWidening,
+    /// 0, which a TYPE marked `{transient}` takes for no handle, and the
+    /// type it is declared of for a number: `handle` and `number`.
+    NoHandle {
+        handle: Type<'db>,
+        number: Type<'db>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, salsa::Update)]
@@ -605,6 +611,18 @@ impl<'db> ToIdeDiagnostic<'db> for CallError<'db> {
                         ),
                         None,
                     ),
+                    Ambiguity::NoHandle { handle, number } => (
+                        format!(
+                            "0 is no handle of '{}' and a number of '{}', and an overload takes each",
+                            handle.type_name(db),
+                            number.type_name(db)
+                        ),
+                        Some(format!(
+                            "pass `{}#0` for the number, or a variable of '{}' for no handle",
+                            number.type_name(db),
+                            handle.type_name(db)
+                        )),
+                    ),
                     Ambiguity::Widening => (
                         "an argument widens to each overload".to_string(),
                         Some("pick one with a typed literal, such as `DINT#5`, or a variable of that type".to_string()),
@@ -699,6 +717,50 @@ impl<'db> ToIdeDiagnostic<'db> for CallError<'db> {
                     )
                     .call();
 
+                // What each overload takes, as the reader knows it: its
+                // signature, normalized, but for a handle, which is its TYPE
+                // and no other (`SOCKET`, though declared `: UDINT`).
+                let shown = |declared: &[Type<'db>], normalized: &[Type<'db>]| -> Vec<Type<'db>> {
+                    declared
+                        .iter()
+                        .zip(normalized)
+                        .map(
+                            |(declared, normalized)| match declared.transient_identity(db) {
+                                Some(handle) => Type::DataType(handle),
+                                None => *normalized,
+                            },
+                        )
+                        .collect()
+                };
+                let taken: Vec<(Vec<Type<'db>>, Vec<Type<'db>>)> = candidates
+                    .iter()
+                    .map(|c| {
+                        let signature = crate::hir_ty::head::signature::function_signature(db, *c);
+                        let declared = crate::hir_ty::head::signature::declared_types(db, *c);
+                        (
+                            shown(&declared.params, &signature.params),
+                            shown(&declared.outputs, &signature.outputs),
+                        )
+                    })
+                    .collect();
+                // A handle on one side only, a call's or its overloads': the
+                // TYPE is declared of a type the other side may name.
+                let handles = |types: &mut dyn Iterator<Item = &Type<'db>>| {
+                    types
+                        .filter_map(|ty| ty.transient_identity(db))
+                        .collect::<Vec<_>>()
+                };
+                let given = handles(&mut arg_types.iter().chain(outputs.iter().map(|(_, ty)| ty)));
+                let wanted = handles(
+                    &mut taken
+                        .iter()
+                        .flat_map(|(params, outputs)| params.iter().chain(outputs)),
+                );
+                if given.iter().any(|handle| !wanted.contains(handle))
+                    || wanted.iter().any(|handle| !given.contains(handle))
+                {
+                    diag.with_note(super::e03_type::TRANSIENT_CONVERTS.to_string());
+                }
                 // A set over every elementary type runs to scores of overloads:
                 // a few say what the set takes.
                 const LISTED: usize = 8;
@@ -708,8 +770,7 @@ impl<'db> ToIdeDiagnostic<'db> for CallError<'db> {
                         candidates.len()
                     ));
                 }
-                for c in candidates.iter().take(LISTED) {
-                    let signature = crate::hir_ty::head::signature::function_signature(db, *c);
+                for (c, (params, outputs)) in candidates.iter().zip(&taken).take(LISTED) {
                     let declared: Vec<(Ident, Type<'db>)> = match writes_outputs {
                         false => Vec::new(),
                         true => c
@@ -717,14 +778,11 @@ impl<'db> ToIdeDiagnostic<'db> for CallError<'db> {
                             .iter()
                             .filter(|v| v.is_output(db))
                             .map(|v| v.name_with_case(db))
-                            .zip(signature.outputs.iter().copied())
+                            .zip(outputs.iter().copied())
                             .collect(),
                     };
                     diag.with_related(Related::new(
-                        format!(
-                            "overload accepting ({})",
-                            list(&signature.params, &declared)
-                        ),
+                        format!("overload accepting ({})", list(params, &declared)),
                         c.get_scope_id(db).file(db),
                         c.get_name_span(db),
                     ));

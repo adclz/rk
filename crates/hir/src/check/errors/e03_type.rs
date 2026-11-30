@@ -353,7 +353,9 @@ impl<'db> ToIdeDiagnostic<'db> for TypeError<'db> {
                     .call();
 
                 base_target.with_location(db, &mut diag);
-                if *suggest_cast {
+                let transient =
+                    explain_transient(db, file, *target, *value, *base_target, false, &mut diag);
+                if *suggest_cast && !transient {
                     explicit_cast_suggestion(db, *target, *value, *expr, &mut diag);
                 }
                 explain_struct_in_place(db, *target, *value, &mut diag);
@@ -404,9 +406,12 @@ impl<'db> ToIdeDiagnostic<'db> for TypeError<'db> {
                     .call();
 
                 base_target.with_location(db, &mut diag);
-                if !adjustment
-                    .as_ref()
-                    .is_some_and(|adj| adj.kind == Adjust::Ref)
+                let transient =
+                    explain_transient(db, file, *lhs, *rhs, *base_target, true, &mut diag);
+                if !transient
+                    && !adjustment
+                        .as_ref()
+                        .is_some_and(|adj| adj.kind == Adjust::Ref)
                 {
                     explicit_cast_suggestion(db, *lhs, *rhs, *expr, &mut diag);
                 }
@@ -489,6 +494,13 @@ impl<'db> ToIdeDiagnostic<'db> for TypeError<'db> {
                 // `<>` are what it has.
                 if matches!(typ.normalize(db), Type::RefTo(_) | Type::Null) {
                     diag.with_note("references can only be compared with '=' or '<>'".to_string());
+                }
+                if typ.transient_identity(db).is_some() {
+                    diag.with_note(
+                        "a value of a TYPE marked `{transient}` is a handle, which takes no \
+                         operator but a comparison, with 0 or with its own TYPE"
+                            .to_string(),
+                    );
                 }
                 diag
             }
@@ -1126,6 +1138,74 @@ pub(crate) fn explain_struct_in_place<'db>(
         );
         diag.with_help("declare it once in a TYPE, and use that name in both places".to_string());
     }
+}
+
+/// The rule a value of a TYPE marked `{transient}` meets wherever another
+/// type would take it: E0301, E0302, and E0810 when no overload takes it.
+pub(crate) const TRANSIENT_CONVERTS: &str =
+    "a TYPE marked `{transient}` converts to no other type, and no other type to it";
+
+/// A value of a TYPE marked `{transient}` that meets another type, or the
+/// other way round ([`Type::transient_identity`]): the rule, and what to
+/// change. `target` is where the value goes, which declared of the TYPE
+/// would take it, and `comparing` says the two meet in a comparison. A
+/// cast, which [`explicit_cast_suggestion`] would give, makes a handle no
+/// less stale where a new instance finds it. `file` is the report's: a
+/// declaration of another library, a parameter of Std's, is no place its
+/// reader can change, and the rule is all that is said.
+pub(crate) fn explain_transient<'db>(
+    db: &'db dyn WorkspaceDataBase,
+    file: auto_lsp::default::db::file::File,
+    expected: Type<'db>,
+    actual: Type<'db>,
+    target: Type<'db>,
+    comparing: bool,
+    diag: &mut IdeDiagnostic,
+) -> bool {
+    let (wanted, given) = (
+        expected.transient_identity(db),
+        actual.transient_identity(db),
+    );
+    if wanted == given {
+        return false;
+    }
+    diag.with_note(TRANSIENT_CONVERTS.to_string());
+    let arrays = [expected, actual]
+        .iter()
+        .any(|ty| matches!(ty.normalize(db), Type::Array(_)));
+    let of = |data_type: crate::hir_def::pous::data_type::DataType<'db>| {
+        let name = data_type.name_with_case(db).text(db).to_string();
+        match arrays {
+            true => format!("an array of {name}"),
+            false => name,
+        }
+    };
+    let declared = match target {
+        Type::Variable((var, None)) => Some((var.name_with_case(db), var.get_scope_id(db))),
+        Type::StructElement(element) => {
+            Some((element.name_with_case(db), element.get_scope_id(db)))
+        }
+        _ => None,
+    };
+    let help = match (wanted, given) {
+        (Some(wanted), _) | (None, Some(wanted)) if comparing => {
+            Some(format!("compare it with a {}, or with 0", of(wanted)))
+        }
+        (Some(wanted), _) if arrays => Some(format!("give it {}", of(wanted))),
+        (Some(wanted), _) => Some(format!("give it a value of {}, or 0 for none", of(wanted))),
+        (None, Some(given)) => match declared {
+            Some((name, scope)) if db.library_of(scope.file(db)) == db.library_of(file) => {
+                Some(format!("declare '{}' {}", name.text(db), of(given)))
+            }
+            Some(_) => None,
+            None => Some(format!("keep it in a variable of {}", of(given))),
+        },
+        (None, None) => unreachable!("the two TYPEs differ"),
+    };
+    if let Some(help) = help {
+        diag.with_help(help);
+    }
+    true
 }
 
 pub(crate) fn explicit_cast_suggestion(

@@ -138,6 +138,60 @@ struct Ctx<'a> {
     /// The innermost loops' branch targets; depth from a site with
     /// `open_labels = O` to a target `L` is `O - L`.
     loop_stack: &'a std::cell::RefCell<Vec<LoopTargets>>,
+    /// What `rk.forget` looks in, and its scratch.
+    forgetting: Forgetting<'a>,
+}
+
+/// What `rk.forget` needs of the module and of the function it is in.
+#[derive(Clone, Copy)]
+pub(crate) struct Forgetting<'a> {
+    /// The cells of each handle TYPE, sorted by name
+    /// ([`mir::MirModule::handle_cells`]).
+    pub(crate) cells: &'a [mir::HandleCells],
+    /// The scratch locals; `None` when the body forgets nothing.
+    pub(crate) scratch: Option<ForgetScratch>,
+}
+
+/// The scratch locals of a body's `rk.forget`s.
+#[derive(Clone, Copy)]
+pub(crate) struct ForgetScratch {
+    /// A cell's address, then how many cells are left in its run.
+    place: u32,
+    left: u32,
+    /// The handle's number, read once: a handle of 32 bits or fewer, and one
+    /// of 64 when the body forgets one.
+    number: u32,
+    wide: Option<u32>,
+}
+
+/// The scratch locals of a body's `rk.forget`s ([`Forgetting::scratch`]),
+/// appended to `extra_locals`.
+pub(crate) fn alloc_forget_scratch(
+    body: &[MirStmt],
+    params_len: u32,
+    extra_locals: &mut Vec<(u32, wasm_encoder::ValType)>,
+) -> Option<ForgetScratch> {
+    let (mut found, mut wide) = (false, false);
+    mir::stmt::for_each_stmt(body, &mut |stmt| {
+        if let MirStmt::Forget { elementary, .. } = stmt {
+            found = true;
+            wide |= elementary.is_64bit();
+        }
+    });
+    if !found {
+        return None;
+    }
+    let next = params_len + extra_locals.iter().map(|(c, _)| *c).sum::<u32>();
+    extra_locals.push((3, wasm_encoder::ValType::I32));
+    if wide {
+        extra_locals.push((1, wasm_encoder::ValType::I64));
+    }
+    Some(ForgetScratch {
+        place: next,
+        left: next + 1,
+        number: next + 2,
+        wide: wide.then_some(next + 3),
+    })
 }
 
 /// What the `__TRY` statements of a function need from it.
@@ -312,6 +366,7 @@ pub(crate) fn emit_stmts_with_return(
     fb_recv_tmp: Option<u32>,
     for_scratch: std::collections::VecDeque<(Option<u32>, Option<u32>)>,
     catching: Catching,
+    forgetting: Forgetting<'_>,
 ) -> Vec<(u32, MirSourceLocation)> {
     let lines = std::cell::RefCell::new(Vec::new());
     let for_scratch = std::cell::RefCell::new(for_scratch);
@@ -335,6 +390,7 @@ pub(crate) fn emit_stmts_with_return(
             finally_level: &finally_level,
             open_labels: &open_labels,
             loop_stack: &loop_stack,
+            forgetting,
         };
         emit_stmts(func, stmts, &ctx);
     }
@@ -1096,6 +1152,12 @@ fn emit_stmt(func: &mut wasm_encoder::Function, stmt: &MirStmt, ctx: &Ctx) {
                 func.instruction(&Instruction::LocalSet(*index));
             }
         }
+
+        MirStmt::Forget {
+            handle,
+            ty,
+            elementary,
+        } => emit_forget(func, handle, ty, *elementary, ctx),
 
         MirStmt::DebugTrap { location, .. } => {
             // Position marker: within-body offset → source position. No
@@ -2310,6 +2372,96 @@ fn emit_mem_store(func: &mut wasm_encoder::Function, size: u32, align: u32) {
             }));
         }
     }
+}
+
+/// `rk.forget`: each cell of the handle's TYPE among the variables kept
+/// between scans ([`Forgetting::cells`]) that holds the handle's number is
+/// set to 0, a run of one cell compared where it is, a longer run in a loop
+/// over its cells. The number is read once, before any cell is cleared: the
+/// variable it is read from may be one of them. A handle of 0 is none, and
+/// a TYPE no such variable holds has nothing to look in.
+fn emit_forget(
+    func: &mut wasm_encoder::Function,
+    handle: &MirExpr,
+    ty: &str,
+    elementary: mir::types::MirElementary,
+    ctx: &Ctx,
+) {
+    let Ok(at) = ctx
+        .forgetting
+        .cells
+        .binary_search_by(|cells| cells.ty.as_str().cmp(ty))
+    else {
+        return;
+    };
+    let cells = &ctx.forgetting.cells[at];
+    let cell = mir::types::MirType::Elementary(cells.elementary);
+    let scratch = ctx
+        .forgetting
+        .scratch
+        .expect("a body that forgets has its scratch");
+    let (place, left) = (scratch.place, scratch.left);
+    let (number, equal, zero, none) = match elementary.is_64bit() {
+        true => (
+            scratch
+                .wide
+                .expect("a body that forgets 64 bits has their scratch"),
+            Instruction::I64Eq,
+            Instruction::I64Const(0),
+            Instruction::I64Eqz,
+        ),
+        false => (
+            scratch.number,
+            Instruction::I32Eq,
+            Instruction::I32Const(0),
+            Instruction::I32Eqz,
+        ),
+    };
+    emit_expr(func, handle, ctx.locals, ctx.fn_indices);
+    func.instruction(&Instruction::LocalSet(number));
+    func.instruction(&Instruction::Block(BlockType::Empty));
+    func.instruction(&Instruction::LocalGet(number));
+    func.instruction(&none);
+    func.instruction(&Instruction::BrIf(0));
+    for run in &cells.runs {
+        if run.count == 1 {
+            func.instruction(&Instruction::I32Const(run.addr as i32));
+            crate::emit_expr::emit_typed_mem_load(func, &cell);
+            func.instruction(&Instruction::LocalGet(number));
+            func.instruction(&equal);
+            func.instruction(&Instruction::If(BlockType::Empty));
+            func.instruction(&Instruction::I32Const(run.addr as i32));
+            func.instruction(&zero);
+            emit_typed_mem_store(func, &cell);
+            func.instruction(&Instruction::End);
+            continue;
+        }
+        func.instruction(&Instruction::I32Const(run.addr as i32));
+        func.instruction(&Instruction::LocalSet(place));
+        func.instruction(&Instruction::I32Const(run.count as i32));
+        func.instruction(&Instruction::LocalSet(left));
+        func.instruction(&Instruction::Loop(BlockType::Empty));
+        func.instruction(&Instruction::LocalGet(place));
+        crate::emit_expr::emit_typed_mem_load(func, &cell);
+        func.instruction(&Instruction::LocalGet(number));
+        func.instruction(&equal);
+        func.instruction(&Instruction::If(BlockType::Empty));
+        func.instruction(&Instruction::LocalGet(place));
+        func.instruction(&zero);
+        emit_typed_mem_store(func, &cell);
+        func.instruction(&Instruction::End);
+        func.instruction(&Instruction::LocalGet(place));
+        func.instruction(&Instruction::I32Const(run.stride as i32));
+        func.instruction(&Instruction::I32Add);
+        func.instruction(&Instruction::LocalSet(place));
+        func.instruction(&Instruction::LocalGet(left));
+        func.instruction(&Instruction::I32Const(1));
+        func.instruction(&Instruction::I32Sub);
+        func.instruction(&Instruction::LocalTee(left));
+        func.instruction(&Instruction::BrIf(0));
+        func.instruction(&Instruction::End);
+    }
+    func.instruction(&Instruction::End);
 }
 
 /// Public wrapper for `emit_call`'s extern-result and output-binding stores.

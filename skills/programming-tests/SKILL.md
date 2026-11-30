@@ -26,7 +26,7 @@ END_FUNCTION
 A POU that exists only for tests is not a test — hide it with `FUNCTION PRIVATE` instead.
 
 A test FUNCTION may declare a return type, which nothing reads; it takes no `VAR_INPUT`, `VAR_OUTPUT` or `VAR_IN_OUT` (E1511), since nothing supplies them.
-Two `{test}` functions may not share a name (E0102) — but a name is qualified by its namespaces, so `Deep.Nest.test_x` and a top-level `test_x` coexist, and that path is what `rk test <name>` matches.
+Two `{test}` functions may not share a name (E0117, a duplicate overload) — but a name is qualified by its namespaces, so `Deep.Nest.test_x` and a top-level `test_x` coexist, and that path is what `rk test <name>` matches.
 
 ## Assertions
 

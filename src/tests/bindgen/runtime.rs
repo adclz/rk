@@ -233,7 +233,11 @@ const ECHO: &str = r#"
     VAR
         step : INT;
         closing : BOOL;
-        input, input_end, readable, writable, output_end : UDINT;
+        input : Wasi.Cli.Stdin.BYTES_STREAM_READABLE;
+        input_end : Wasi.Cli.Stdin.RESULT_FUTURE_READABLE;
+        readable : Wasi.Cli.Stdout.BYTES_STREAM_READABLE;
+        writable : Wasi.Cli.Stdout.BYTES_STREAM_WRITABLE;
+        output_end : Wasi.Cli.Stdout.RESULT_FUTURE_READABLE;
         chunk : Wasi.Cli.Stdin.BYTES_STREAM_READ;
         write : Wasi.Cli.Stdout.BYTES_STREAM_WRITE;
         written : Wasi.Cli.Stdout.RESULT_FUTURE_READ;
@@ -435,6 +439,75 @@ fn bytes_copied_by_the_array_reader_and_writer(mut with_db: RootDatabase) {
     assert_eq!(copied, bytes);
 }
 
+/// A CLOSE before the first request keeps the stream from opening: a
+/// request after it is an error for each writer, the text one and the
+/// array one, which write nothing, and `DONE` at once with nothing for the
+/// reader, which reads nothing. 1 when each says so, and otherwise the
+/// number of the check that failed, negative.
+#[rstest]
+fn a_close_before_the_first_request_keeps_the_stream_shut(mut with_db: RootDatabase) {
+    let bindings = generated(&world_of(&[
+        "wasi:cli/stdin@0.3.0",
+        "wasi:cli/stdout@0.3.0",
+    ]));
+    let program = r#"
+        PROGRAM P
+        VAR_EXTERNAL output : DINT; END_VAR
+        VAR
+            step : INT;
+            reader : Wasi.Cli.Stdin.READ_VIA_STREAM_READER;
+            writer : Wasi.Cli.Stdout.WRITE_VIA_STREAM_WRITER;
+            bytes : Wasi.Cli.Stdout.WRITE_VIA_STREAM_ARRAY_WRITER;
+            chunk : ARRAY[0..3] OF BYTE := [16#6C, 16#6F, 16#73, 16#74];
+        END_VAR
+            CASE step OF
+            0:
+                reader(REQ := FALSE, CLOSE := TRUE);
+                writer(REQ := FALSE, IN := 'lost', CLOSE := TRUE);
+                bytes(REQ := FALSE, COUNT := 4, CLOSE := TRUE, IN := chunk);
+                step := 1;
+            1:
+                reader(REQ := TRUE, CLOSE := FALSE);
+                writer(REQ := TRUE, IN := 'lost', CLOSE := FALSE);
+                bytes(REQ := TRUE, COUNT := 4, CLOSE := FALSE, IN := chunk);
+                step := 2;
+            ELSE
+                // A few scans more, for a write or a read that would run.
+                reader(REQ := TRUE);
+                writer(REQ := TRUE, IN := 'lost');
+                bytes(REQ := TRUE, COUNT := 4, IN := chunk);
+                step := step + 1;
+                IF step < 10 THEN RETURN; END_IF;
+                IF NOT writer.ERROR OR writer.BUSY OR writer.DONE THEN output := -1; RETURN; END_IF;
+                IF NOT bytes.ERROR OR bytes.BUSY OR bytes.DONE THEN output := -2; RETURN; END_IF;
+                IF reader.ERROR OR reader.BUSY OR reader.OUT <> '' THEN output := -3; RETURN; END_IF;
+                output := 1;
+            END_CASE;
+        END_PROGRAM
+    "#;
+    let text = "nothing of this is read\n";
+    let stdin = Pipe(Arc::new(Mutex::new(text.bytes().collect())));
+    let stdout = Pipe::default();
+    let mut plc = plc(
+        &mut with_db,
+        &bindings,
+        program,
+        stdin.clone(),
+        stdout.clone(),
+    );
+    assert_eq!(
+        scan_until(&mut plc, 1, 20),
+        1,
+        "the number of the check that failed, negative"
+    );
+    assert!(stdout.0.lock().unwrap().is_empty(), "something was written");
+    assert_eq!(
+        stdin.0.lock().unwrap().len(),
+        text.len(),
+        "something was read"
+    );
+}
+
 /// Bytes that are no text, zeros and invalid UTF-8 among them, copied from
 /// standard input to standard output through an array: each chunk read into
 /// it, then written from it by reference, the count saying how many.
@@ -515,7 +588,10 @@ fn the_errors_of_wasi_s_sockets_are_read_out_of_words(mut with_db: RootDatabase)
         VAR
             step : INT;
             failed : BOOL;
-            socket, readable, writable, sent : UDINT;
+            socket : Wasi.Sockets.Types.TCP_SOCKET;
+            readable : Wasi.Sockets.Types.BYTES_STREAM_READABLE;
+            writable : Wasi.Sockets.Types.BYTES_STREAM_WRITABLE;
+            sent : Wasi.Sockets.Types.RESULT_FUTURE_READABLE;
             error : Wasi.Sockets.Types.ERROR_CODE;
             address : Wasi.Sockets.Types.IP_SOCKET_ADDRESS;
             limit : USINT;
@@ -587,6 +663,243 @@ fn the_errors_of_wasi_s_sockets_are_read_out_of_words(mut with_db: RootDatabase)
     assert_eq!(output, 1, "the number of the check that failed, negative");
 }
 
+/// A socket the host gave, kept in a program's variable, in an array's
+/// elements and in an instance's input, then let go of through the
+/// generated drop: each variable that held it reads 0, and one that holds
+/// another socket keeps it. The socket made next takes its number, which a
+/// variable still holding it would name; a VAR_TEMP, kept for no other
+/// scan, says so. 1 when so, and otherwise the number of the check that
+/// failed, negative.
+#[rstest]
+fn a_socket_let_go_of_is_forgotten_wherever_it_was_kept(mut with_db: RootDatabase) {
+    let bindings = generated(&world_of(&["wasi:sockets/types@0.3.0"]));
+    let program = r#"
+        FUNCTION_BLOCK Holder
+        VAR_INPUT socket : Wasi.Sockets.Types.TCP_SOCKET; END_VAR
+        END_FUNCTION_BLOCK
+
+        PROGRAM P
+        VAR_EXTERNAL output : DINT; END_VAR
+        VAR
+            done : BOOL;
+            failed : BOOL;
+            error : Wasi.Sockets.Types.ERROR_CODE;
+            socket : Wasi.Sockets.Types.TCP_SOCKET;
+            other : Wasi.Sockets.Types.TCP_SOCKET;
+            later : Wasi.Sockets.Types.TCP_SOCKET;
+            copies : ARRAY[0..2] OF Wasi.Sockets.Types.TCP_SOCKET;
+            holder : Holder;
+        END_VAR
+        VAR_TEMP was : Wasi.Sockets.Types.TCP_SOCKET; END_VAR
+            IF done THEN RETURN; END_IF;
+            done := TRUE;
+            Wasi.Sockets.Types.TCP_SOCKET_CREATE(
+                address_family := Wasi.Sockets.Types.IP_ADDRESS_FAMILY#IPV4,
+                failed => failed, value => socket, error => error);
+            IF failed THEN output := -1; RETURN; END_IF;
+            Wasi.Sockets.Types.TCP_SOCKET_CREATE(
+                address_family := Wasi.Sockets.Types.IP_ADDRESS_FAMILY#IPV4,
+                failed => failed, value => other, error => error);
+            IF failed THEN output := -2; RETURN; END_IF;
+            copies[0] := socket;
+            copies[1] := other;
+            copies[2] := socket;
+            holder(socket := socket);
+            was := socket;
+
+            Wasi.Sockets.Types.TCP_SOCKET_DROP(handle := socket);
+            IF socket <> 0 OR copies[0] <> 0 OR copies[2] <> 0 OR holder.socket <> 0 THEN
+                output := -3; RETURN;
+            END_IF;
+            IF other = 0 OR copies[1] <> other THEN output := -4; RETURN; END_IF;
+
+            Wasi.Sockets.Types.TCP_SOCKET_CREATE(
+                address_family := Wasi.Sockets.Types.IP_ADDRESS_FAMILY#IPV4,
+                failed => failed, value => later, error => error);
+            IF failed OR later = 0 OR later = other THEN output := -5; RETURN; END_IF;
+            IF later <> was THEN output := -6; RETURN; END_IF;
+            IF copies[0] <> 0 OR holder.socket <> 0 THEN output := -7; RETURN; END_IF;
+            output := 1;
+        END_PROGRAM
+    "#;
+    let ctx = WasiCtxBuilder::new().allow_tcp(true).build();
+    let mut plc = plc_with(&mut with_db, &bindings, program, ctx);
+    assert_eq!(
+        plc.scan(0),
+        1,
+        "the number of the check that failed, negative"
+    );
+}
+
+/// A stream's ends let go of through the generated drops, each forgotten
+/// first wherever it is kept: the reading end of a writer, let go of
+/// through a copy of the program's own, reads 0 in the writer too, and the
+/// writing end the writer lets go of once a write finds the reader gone
+/// reads 0 in the write block that last wrote on it.
+#[rstest]
+fn an_end_let_go_of_is_forgotten_wherever_it_was_kept(mut with_db: RootDatabase) {
+    let bindings = generated(&world_of(&["wasi:cli/stdout@0.3.0"]));
+    let program = r#"
+        PROGRAM P
+        VAR_EXTERNAL input : DINT; output : DINT; END_VAR
+        VAR
+            w : Wasi.Cli.Stdout.BYTES_STREAM_WRITER;
+            copy : Wasi.Cli.Stdout.BYTES_STREAM_READABLE;
+        END_VAR
+            output := 0;
+            CASE input OF
+            1:
+                w(REQ := FALSE);
+                copy := w.readable;
+                IF copy <> 0 THEN
+                    Wasi.Cli.Stdout.BYTES_STREAM_DROP_READABLE(stream := copy);
+                    output := 1;
+                END_IF;
+            2:
+                w(REQ := TRUE, IN := 'x');
+                IF w.ERROR THEN output := 2; END_IF;
+            END_CASE;
+        END_PROGRAM
+    "#;
+    let configuration = r#"
+        CONFIGURATION Cfg
+        VAR_GLOBAL input AT %ID0 : DINT; output AT %QD0 : DINT; END_VAR
+            RESOURCE Res ON CPU
+                TASK T(INTERVAL := T#10ms, PRIORITY := 1);
+                PROGRAM Main WITH T : P;
+            END_RESOURCE
+        END_CONFIGURATION
+    "#;
+    let (mir, core) = built(&mut with_db, &bindings.files, &[program, configuration]);
+    let component = wrapped(&with_db, &mir, &core);
+    let info = debug_format::DebugInfo::from_wasm(&core);
+    let mut plc = Plc::load(&component.bytes, WasiCtxBuilder::new().build());
+    let read = |plc: &mut Plc, path: &str| {
+        let address = info.resolve(path).expect("a symbol").address;
+        let bytes = plc
+            .read_memory(&[rk::control::Range { address, size: 4 }])
+            .expect("a cell reads");
+        u32::from_le_bytes(bytes.try_into().expect("four bytes"))
+    };
+
+    assert_eq!(plc.scan(1), 1, "the reading end let go of");
+    assert_eq!(read(&mut plc, "Main.copy"), 0);
+    assert_eq!(read(&mut plc, "Main.w.readable"), 0, "the writer's own");
+
+    assert_eq!(
+        (0..10).map(|_| plc.scan(2)).find(|&output| output == 2),
+        Some(2),
+        "a write finds the reader gone"
+    );
+    assert_eq!(read(&mut plc, "Main.w.writable"), 0);
+    assert_eq!(
+        read(&mut plc, "Main.w.write.stream"),
+        0,
+        "the write block's"
+    );
+}
+
+/// A socket handed over through the component's hand-over function, which
+/// the move map names with the socket's cell: its handle leaves the
+/// instance for the host, a socket made meanwhile takes the number it
+/// freed, and the handle taken back gets a number of its own, which the
+/// host writes into the cell. Each socket answers for its own family after.
+#[rstest]
+fn a_socket_is_handed_over_and_taken_back(mut with_db: RootDatabase) {
+    let bindings = generated(&world_of(&["wasi:sockets/types@0.3.0"]));
+    let program = r#"
+        PROGRAM P
+        VAR_EXTERNAL input : DINT; output : DINT; END_VAR
+        VAR
+            failed : BOOL;
+            error : Wasi.Sockets.Types.ERROR_CODE;
+            socket : Wasi.Sockets.Types.TCP_SOCKET;
+            other : Wasi.Sockets.Types.TCP_SOCKET;
+        END_VAR
+            output := 0;
+            CASE input OF
+            1:
+                Wasi.Sockets.Types.TCP_SOCKET_CREATE(
+                    address_family := Wasi.Sockets.Types.IP_ADDRESS_FAMILY#IPV6,
+                    failed => failed, value => socket, error => error);
+                IF NOT failed THEN output := 1; END_IF;
+            2:
+                Wasi.Sockets.Types.TCP_SOCKET_CREATE(
+                    address_family := Wasi.Sockets.Types.IP_ADDRESS_FAMILY#IPV4,
+                    failed => failed, value => other, error => error);
+                IF NOT failed THEN output := 2; END_IF;
+            3:
+                IF Wasi.Sockets.Types.TCP_SOCKET_GET_ADDRESS_FAMILY(self := socket)
+                        = Wasi.Sockets.Types.IP_ADDRESS_FAMILY#IPV6
+                    AND Wasi.Sockets.Types.TCP_SOCKET_GET_ADDRESS_FAMILY(self := other)
+                        = Wasi.Sockets.Types.IP_ADDRESS_FAMILY#IPV4
+                THEN
+                    output := 3;
+                END_IF;
+            END_CASE;
+        END_PROGRAM
+    "#;
+    let configuration = r#"
+        CONFIGURATION Cfg
+        VAR_GLOBAL input AT %ID0 : DINT; output AT %QD0 : DINT; END_VAR
+            RESOURCE Res ON CPU
+                TASK T(INTERVAL := T#10ms, PRIORITY := 1);
+                PROGRAM Main WITH T : P;
+            END_RESOURCE
+        END_CONFIGURATION
+    "#;
+    let (mir, core) = built(&mut with_db, &bindings.files, &[program, configuration]);
+    let component = wrapped(&with_db, &mir, &core);
+    let info = debug_format::DebugInfo::from_wasm(&core);
+    let cell = |path: &str| info.resolve(path).expect("a symbol").address;
+    let handed = mir
+        .move_map
+        .resources
+        .iter()
+        .find(|handed| handed.resource == "wasi:sockets/types@0.3.0#tcp-socket")
+        .expect("the sockets' cells");
+    assert_eq!(
+        handed.ty, "Wasi.Sockets.Types.TCP_SOCKET",
+        "as its namespaces spell it"
+    );
+    let cells: Vec<u32> = handed
+        .runs
+        .iter()
+        .flat_map(|run| (0..run.count).map(move |k| run.addr + k * run.stride))
+        .collect();
+    assert!(cells.contains(&cell("Main.socket")));
+
+    let ctx = WasiCtxBuilder::new().allow_tcp(true).build();
+    let mut plc = Plc::load(&component.bytes, ctx);
+    let read = |plc: &mut Plc, address: u32| {
+        let bytes = plc
+            .read_memory(&[rk::control::Range { address, size: 4 }])
+            .expect("a cell reads");
+        u32::from_le_bytes(bytes.try_into().expect("four bytes"))
+    };
+    assert_eq!(plc.scan(1), 1, "a socket made");
+    let number = read(&mut plc, cell("Main.socket"));
+    assert_ne!(number, 0);
+
+    let handles = plc.hand_over(&handed.interface, &handed.hand_over, vec![number]);
+    assert_eq!(handles.len(), 1);
+    assert_eq!(plc.scan(2), 2, "another socket made");
+    assert_eq!(
+        read(&mut plc, cell("Main.other")),
+        number,
+        "the other socket takes the number the hand-over freed"
+    );
+
+    let numbers = plc.take_back(&handed.interface, &handed.take_back, handles);
+    let [taken] = numbers[..] else {
+        panic!("one number back: {numbers:?}");
+    };
+    assert!(taken != 0 && taken != number);
+    plc.write_memory(cell("Main.socket"), &taken.to_le_bytes())
+        .expect("the cell written");
+    assert_eq!(plc.scan(3), 3, "each socket answers for its own family");
+}
+
 /// The writer of WASI's `send`, on a socket that is not connected: the
 /// future `send` answers with fails, and its `error-code` is the writer's
 /// `ERROR` and `ERRORID`. 1 when it is, and otherwise the number of the
@@ -600,7 +913,7 @@ fn a_writer_reports_the_error_of_the_future_it_reads(mut with_db: RootDatabase) 
         VAR
             step : INT;
             failed : BOOL;
-            socket : UDINT;
+            socket : Wasi.Sockets.Types.TCP_SOCKET;
             error : Wasi.Sockets.Types.ERROR_CODE;
             send : Wasi.Sockets.Types.TCP_SOCKET_SEND_WRITER;
         END_VAR
@@ -651,7 +964,9 @@ fn an_address_passed_to_wasi_s_sockets_comes_back(mut with_db: RootDatabase) {
         VAR
             step : INT;
             failed : BOOL;
-            datagrams, listener, accepted, client : UDINT;
+            datagrams : Wasi.Sockets.Types.UDP_SOCKET;
+            listener, client : Wasi.Sockets.Types.TCP_SOCKET;
+            accepted : Wasi.Sockets.Types.TCP_SOCKET_STREAM_READABLE;
             error : Wasi.Sockets.Types.ERROR_CODE;
             loopback, address : Wasi.Sockets.Types.IP_SOCKET_ADDRESS;
             listening : UINT;
@@ -768,10 +1083,13 @@ fn a_listener_hands_over_the_sockets_it_accepts(mut with_db: RootDatabase) {
         VAR
             step : INT;
             failed : BOOL;
-            // Each socket of its resource's type, a stream's end a UDINT.
+            // Each socket of its resource's type, each end of a stream or
+            // a future of its own.
             listener, client, accepted : Wasi.Sockets.Types.TCP_SOCKET;
-            connections : UDINT;
-            outgoing, sending, sent, incoming, ending : UDINT;
+            connections : Wasi.Sockets.Types.TCP_SOCKET_STREAM_READABLE;
+            outgoing, incoming : Wasi.Sockets.Types.BYTES_STREAM_READABLE;
+            sending : Wasi.Sockets.Types.BYTES_STREAM_WRITABLE;
+            sent, ending : Wasi.Sockets.Types.RESULT_FUTURE_READABLE;
             loopback, address : Wasi.Sockets.Types.IP_SOCKET_ADDRESS;
             listening, peer : UINT;
             connect : Wasi.Sockets.Types.TCP_SOCKET_CONNECT;
@@ -929,7 +1247,7 @@ fn a_datagram_goes_from_the_first_bytes_of_an_array(mut with_db: RootDatabase) {
         VAR
             step : INT;
             failed : BOOL;
-            socket : UDINT;
+            socket : Wasi.Sockets.Types.UDP_SOCKET;
             loopback, target : Wasi.Sockets.Types.IP_SOCKET_ADDRESS;
             frame : ARRAY[0..7] OF BYTE := [16#12, 16#34, 16#00, 16#00, 16#00, 16#06, 16#FF, 16#FF];
             send : Wasi.Sockets.Types.UDP_SOCKET_SEND;

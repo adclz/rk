@@ -246,6 +246,157 @@ fn the_retain_band_survives_a_new_instance(mut with_db: db::RootDatabase) {
     );
 }
 
+/// Blocks that keep one count and lose the other at a power cycle, held by
+/// a program with a count of each kind of its own and by a global: what
+/// each holds that is not `RETAIN` lies in the retain band, between what is.
+const HOLES: &str = r#"
+    FUNCTION_BLOCK Tally
+    VAR RETAIN kept : DINT; END_VAR
+    VAR lost : DINT; END_VAR
+        kept := kept + 1;
+        lost := lost + 1;
+    END_FUNCTION_BLOCK
+
+    PROGRAM P
+    VAR_EXTERNAL own : DINT; first : DINT; third : DINT; held : DINT; shared : Tally; END_VAR
+    VAR count : DINT; tallies : ARRAY[1..3] OF Tally; END_VAR
+    VAR RETAIN scans : DINT; END_VAR
+        scans := scans + 1;
+        count := count + 1;
+        tallies[1]();
+        tallies[2]();
+        tallies[3]();
+        shared();
+        own := scans * 1000 + count;
+        first := tallies[1].kept * 1000 + tallies[1].lost;
+        third := tallies[3].kept * 1000 + tallies[3].lost;
+        held := shared.kept * 1000 + shared.lost;
+    END_PROGRAM
+
+    CONFIGURATION Cfg
+    VAR_GLOBAL
+        own AT %QD0 : DINT;
+        first AT %QD1 : DINT;
+        third AT %QD2 : DINT;
+        held AT %QD3 : DINT;
+        shared : Tally;
+    END_VAR
+        RESOURCE Res ON CPU
+            TASK T(INTERVAL := T#10ms, PRIORITY := 1);
+            PROGRAM Main WITH T : P;
+        END_RESOURCE
+    END_CONFIGURATION
+"#;
+
+/// `restore-retain` brings back what is `RETAIN` and nothing else: the
+/// band holds a retained instance whole, and what that instance holds that
+/// is not retained starts over from its starting value, in a program, in
+/// each element of an array of blocks and in a global.
+#[rstest]
+fn a_warm_start_brings_back_only_what_is_retained(mut with_db: db::RootDatabase) {
+    let wasm = compile_to_wasm(&mut with_db, HOLES);
+    let mut plc = Plc::load(&wasm);
+    plc.init().unwrap();
+    plc.run_task(0, &[]).unwrap();
+    plc.run_task(0, &[]).unwrap();
+    let retained = plc.save_retain();
+
+    let mut restarted = Plc::load(&wasm);
+    restarted.init().unwrap();
+    restarted.restore_retain(&retained);
+    let outputs = restarted.run_task(0, &[]).unwrap();
+    let counts: Vec<i32> = outputs.chunks(4).map(dint).collect();
+    assert_eq!(
+        counts, [3001; 4],
+        "the third scan of what is retained, the first of what is not: \
+         the program's own, the first and last of its array, the global's"
+    );
+}
+
+/// What is transient starts over at a warm start, in a retained section as
+/// anywhere: `restore-retain` gives back the retain map's ranges, which a
+/// transient value is in none of.
+#[rstest]
+fn a_warm_start_starts_what_is_transient_over(mut with_db: db::RootDatabase) {
+    let source = r#"
+        PROGRAM P
+        VAR_EXTERNAL output : DINT; END_VAR
+        VAR RETAIN
+            scans : DINT;
+            {transient} opened : DINT;
+        END_VAR
+            scans := scans + 1;
+            opened := opened + 1;
+            output := scans * 1000 + opened;
+        END_PROGRAM
+
+        CONFIGURATION Cfg
+        VAR_GLOBAL output AT %QD0 : DINT; END_VAR
+            RESOURCE Res ON CPU
+                TASK T(INTERVAL := T#10ms, PRIORITY := 1);
+                PROGRAM Main WITH T : P;
+            END_RESOURCE
+        END_CONFIGURATION
+    "#;
+    let wasm = compile_to_wasm(&mut with_db, source);
+    let mut plc = Plc::load(&wasm);
+    plc.init().unwrap();
+    plc.run_task(0, &[]).unwrap();
+    plc.run_task(0, &[]).unwrap();
+    let retained = plc.save_retain();
+
+    let mut restarted = Plc::load(&wasm);
+    restarted.init().unwrap();
+    restarted.restore_retain(&retained);
+    let outputs = restarted.run_task(0, &[]).unwrap();
+    assert_eq!(dint(&outputs), 3001, "`scans` counted on, `opened` anew");
+}
+
+/// A list that ends before a range of the retain map gives back what it
+/// holds: the range past its end keeps its starting value.
+#[rstest]
+fn a_list_shorter_than_its_band_gives_back_what_it_holds(mut with_db: db::RootDatabase) {
+    let source = r#"
+        PROGRAM P
+        VAR_EXTERNAL output : DINT; END_VAR
+        VAR RETAIN early : DINT; END_VAR
+        VAR between : DINT; END_VAR
+        VAR RETAIN late : DINT := 7; END_VAR
+            early := early + 1;
+            between := between + 1;
+            late := late + 1;
+            output := early * 1000 + late;
+        END_PROGRAM
+
+        CONFIGURATION Cfg
+        VAR_GLOBAL output AT %QD0 : DINT; END_VAR
+            RESOURCE Res ON CPU
+                TASK T(INTERVAL := T#10ms, PRIORITY := 1);
+                PROGRAM Main WITH T : P;
+            END_RESOURCE
+        END_CONFIGURATION
+    "#;
+    let (mir, wasm) = compile_to_mir_and_wasm(&mut with_db, source);
+    let late = mir
+        .retain_map
+        .ranges
+        .iter()
+        .find(|range| range.path == "Main.late")
+        .and_then(|range| range.offset)
+        .expect("`late` is retained");
+    let mut plc = Plc::load(&wasm);
+    plc.init().unwrap();
+    plc.run_task(0, &[]).unwrap();
+    plc.run_task(0, &[]).unwrap();
+    let retained = plc.save_retain();
+
+    let mut restarted = Plc::load(&wasm);
+    restarted.init().unwrap();
+    restarted.restore_retain(&retained[..late as usize]);
+    let outputs = restarted.run_task(0, &[]).unwrap();
+    assert_eq!(dint(&outputs), 3008, "`early` counted on, `late` from 7");
+}
+
 /// A test is run by its place in the `test-manifest`, again and again in
 /// one instance: one that raised and then passes reads as passed.
 #[rstest]

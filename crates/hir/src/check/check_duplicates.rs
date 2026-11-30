@@ -9,17 +9,15 @@ use crate::{
     HasName, HirNodeInfo,
     check::errors::{ToIdeDiagnostic, e01_duplicates::DuplicateError},
     hir_def::{config::ConfigDecl, namespace::NamespaceDecl, pous::pou::Pou, program::ProgramDecl},
-    hir_ty::{
-        head::signature::function_signature,
-        index_graphs::{namespace_pou_candidates, pou_candidates, program_index},
-    },
+    hir_ty::index_graphs::{namespace_pou_candidates, pou_candidates, program_index},
 };
 
 /// Whether two same-named POUs collide (a real duplicate) rather than form a
 /// legal FUNCTION overload set.
 ///
 /// FUNCTIONs may share a name as long as they differ by signature — params,
-/// outputs or return (see [`function_signature`]). Equal signatures are a
+/// outputs or return (see [`crate::hir_ty::head::signature::same_overload`]),
+/// a handle's TYPE told apart from its base. Equal signatures are a
 /// duplicate; any difference is a legal overload (a set differing in outputs
 /// is picked by the variables a call writes them into, a same-params/
 /// different-return set is RETURN-directed: the consuming site's expected
@@ -30,7 +28,7 @@ use crate::{
 fn pous_collide<'db>(db: &'db dyn WorkspaceDataBase, a: Pou<'db>, b: Pou<'db>) -> bool {
     match (a, b) {
         (Pou::Function(fa), Pou::Function(fb)) => {
-            function_signature(db, fa).same_as(db, &function_signature(db, fb))
+            crate::hir_ty::head::signature::same_overload(db, fa, fb)
         }
         _ => true,
     }
@@ -52,6 +50,18 @@ pub(crate) fn is_library_file(
     file: auto_lsp::default::db::file::File,
 ) -> bool {
     db.library_of(file).is_some()
+}
+
+/// What `pou` declared again beside `other` is: one overload twice (E0117)
+/// for two FUNCTIONs, which [`pous_collide`] says take and give the same
+/// types, and one name twice (E0102) for anything else.
+fn duplicate<'db>(pou: Pou<'db>, other: Pou<'db>) -> DuplicateError<'db> {
+    match (pou, other) {
+        (Pou::Function(function), Pou::Function(other)) => {
+            DuplicateError::Overload { function, other }
+        }
+        (pou1, pou2) => DuplicateError::Pou { pou1, pou2 },
+    }
 }
 
 /// Check for duplicate global POU names.
@@ -114,25 +124,13 @@ pub fn check_duplicate_pous<'db>(
             // Cross-origin: only the WORKSPACE side reports, and it reports
             // whether the library declaration came before or after it.
             if !own_is_library && pous_collide(db, pou, other) {
-                errors.push(
-                    DuplicateError::Pou {
-                        pou1: pou,
-                        pou2: other,
-                    }
-                    .to_diagnostic(db, own_file),
-                );
+                errors.push(duplicate(pou, other).to_diagnostic(db, own_file));
                 return;
             }
             continue;
         }
         if !canonical && pous_collide(db, pou, other) {
-            errors.push(
-                DuplicateError::Pou {
-                    pou1: pou,
-                    pou2: other,
-                }
-                .to_diagnostic(db, own_file),
-            );
+            errors.push(duplicate(pou, other).to_diagnostic(db, own_file));
             return;
         }
     }
@@ -406,25 +404,13 @@ pub fn check_duplicate_namespaces<'db>(
                 // Same cross-origin rule as the global check: the workspace
                 // side reports, position in discovery order notwithstanding.
                 if !own_is_library && pous_collide(db, *pou, other) {
-                    errors.push(
-                        DuplicateError::Pou {
-                            pou1: *pou,
-                            pou2: other,
-                        }
-                        .to_diagnostic(db, own_file),
-                    );
+                    errors.push(duplicate(*pou, other).to_diagnostic(db, own_file));
                     break;
                 }
                 continue;
             }
             if !canonical && pous_collide(db, *pou, other) {
-                errors.push(
-                    DuplicateError::Pou {
-                        pou1: *pou,
-                        pou2: other,
-                    }
-                    .to_diagnostic(db, own_file),
-                );
+                errors.push(duplicate(*pou, other).to_diagnostic(db, own_file));
                 break;
             }
         }

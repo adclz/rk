@@ -43,6 +43,11 @@ pub(crate) enum Kind {
     Float(usize),
     /// A bit string, taken as it is: flags.
     Bits(usize),
+    /// A handle: a resource's, or a stream's or a future's end. Its type
+    /// is marked `{transient}`, which converts to and from no other type
+    /// and has no parts, so its 4 bytes move through the helpers rk-bindgen
+    /// writes for it ([`handle_helpers`]).
+    Handle,
 }
 
 /// How a scalar `ty` is read: `None` for what [`shapes::scalar`] has no
@@ -68,7 +73,7 @@ pub(crate) fn kind(resolve: &Resolve, ty: Type) -> Option<Kind> {
             TypeDefKind::Handle(_)
             | TypeDefKind::Resource
             | TypeDefKind::Future(_)
-            | TypeDefKind::Stream(_) => Kind::Unsigned(4),
+            | TypeDefKind::Stream(_) => Kind::Handle,
             _ => return None,
         },
     })
@@ -78,7 +83,7 @@ impl Kind {
     /// Whether the value is converted on its way into or out of a word,
     /// with `Std.Convert`: a flag and a bit string are taken as they are.
     pub(crate) fn converts(self) -> bool {
-        !matches!(self, Kind::Bool | Kind::Bits(_))
+        !matches!(self, Kind::Bool | Kind::Bits(_) | Kind::Handle)
     }
 
     /// What a value that did not come holds.
@@ -94,12 +99,22 @@ impl Kind {
     pub(crate) fn bytes(self) -> usize {
         match self {
             Kind::Bool => 1,
+            Kind::Handle => 4,
             Kind::Unsigned(bytes)
             | Kind::Signed(bytes)
             | Kind::Float(bytes)
             | Kind::Bits(bytes) => bytes,
         }
     }
+}
+
+/// The PRIVATE helpers rk-bindgen writes for a handle of the TYPE `st`,
+/// whose 4 bytes a word of the canonical ABI holds: the handle from them,
+/// and them from the handle. A `{wasm}` body is the one way a TYPE marked
+/// `{transient}` converts, which the generated code alone takes.
+pub(crate) fn handle_helpers(st: &str) -> (String, String) {
+    let tag = st.replace('.', "_");
+    (format!("DWORD_TO_{tag}"), format!("{tag}_TO_DWORD"))
 }
 
 /// The unsigned integer a case is held in, as a value is read.
@@ -118,12 +133,28 @@ pub(crate) fn tag_kind(tag: Int) -> Kind {
 struct Read {
     offset: usize,
     kind: Kind,
+    /// A handle's TYPE, by its place in [`Lifted::handles`].
+    handle: Option<usize>,
 }
 
 impl Read {
+    /// The statement that gives `name` the value, read out of the words
+    /// `word0`, `word1`: converted from the part of the word it is, a
+    /// handle by the helper of its TYPE, `handles` naming each.
+    fn statement(self, name: &str, word: &str, handles: &[String]) -> String {
+        match self.handle {
+            Some(at) => format!(
+                "{name} := {}({});",
+                handle_helpers(&handles[at]).0,
+                self.expression(word)
+            ),
+            None => format!("{name} := {};", self.expression(word)),
+        }
+    }
+
     /// The expression that reads the value out of the words `word0`,
     /// `word1`, 8 bytes each: the part of a word the value is, as the type
-    /// it is.
+    /// it is, or as the bits a handle's own are.
     fn expression(self, word: &str) -> String {
         let whole = format!("{word}{}", self.offset / 8);
         let within = self.offset % 8;
@@ -150,6 +181,7 @@ impl Read {
         match self.kind {
             Kind::Bool => format!("{whole}.%X{}", within * 8),
             Kind::Bits(bytes) => part(bytes),
+            Kind::Handle => part(4),
             Kind::Unsigned(bytes) => converted(
                 [
                     "BYTE_TO_USINT",
@@ -281,6 +313,9 @@ pub struct Lifted {
     pub places: Vec<Place>,
     /// Whether a value of a STRUCT comes back.
     pub structured: bool,
+    /// The TYPE of each handle read out of the words, which a helper of
+    /// its own reads ([`handle_helpers`]).
+    pub handles: Vec<String>,
 }
 
 /// `ty`, a function's result, taken apart, its outputs named in `scope`;
@@ -315,6 +350,7 @@ pub fn lift(
         whole: whole.map(str::to_string),
         returns: None,
         structured: false,
+        handles: Vec::new(),
     };
     let steps = walk.value(ty, 0, "", false, &At::Top)?;
     // The host writes the blocks it is given, in order, into the STRING or
@@ -331,6 +367,7 @@ pub fn lift(
         steps,
         places: walk.places,
         structured: walk.structured,
+        handles: walk.handles,
     })
 }
 
@@ -380,6 +417,7 @@ pub fn unreadable(
         whole: None,
         returns: None,
         structured: false,
+        handles: Vec::new(),
     }
     .value(ty, 0, "case", true, &At::Top)
     .err()
@@ -465,6 +503,7 @@ impl Lifted {
                     ty: st,
                     flat: 1,
                     start: None,
+                    transient: false,
                 };
                 (output, target.to_string())
             })
@@ -480,6 +519,7 @@ impl Lifted {
                 ty: "LWORD".to_string(),
                 flat: 1,
                 start: None,
+                transient: false,
             })
             .collect()
     }
@@ -497,7 +537,7 @@ impl Lifted {
             out.line(&format!("{name} := {zero};"));
         }
         write(out, &self.steps, &|(name, read)| {
-            format!("{name} := {};", read.expression(word))
+            read.statement(name, word, &self.handles)
         });
     }
 }
@@ -652,6 +692,8 @@ struct Walk<'a> {
     returns: Option<String>,
     /// Whether a value of a STRUCT comes back.
     structured: bool,
+    /// The TYPE of each handle read, which [`Read::handle`] points into.
+    handles: Vec<String>,
 }
 
 impl Walk<'_> {
@@ -677,6 +719,7 @@ impl Walk<'_> {
             ty,
             flat: 1,
             start: None,
+            transient: false,
         });
         name
     }
@@ -718,8 +761,24 @@ impl Walk<'_> {
         if let Some(kind) = kind(resolve, ty) {
             let st = shapes::scalar(resolve, ty, self.here)
                 .expect("a value read out of a word has a scalar type");
+            let handle = (kind == Kind::Handle).then(|| {
+                match self.handles.iter().position(|known| *known == st) {
+                    Some(at) => at,
+                    None => {
+                        self.handles.push(st.clone());
+                        self.handles.len() - 1
+                    }
+                }
+            });
             let target = self.target(prefix, st, kind, inside, at);
-            return Ok(vec![Step::Leaf((target, Read { offset, kind }))]);
+            return Ok(vec![Step::Leaf((
+                target,
+                Read {
+                    offset,
+                    kind,
+                    handle,
+                },
+            ))]);
         }
         // A string is not read: the host wrote it into the STRING the call
         // passed, which is empty when none came, cut to fit for a text.
@@ -747,6 +806,7 @@ impl Walk<'_> {
                             ty,
                             flat: 0,
                             start: None,
+                            transient: false,
                         },
                         source,
                         cut: self.in_text,
@@ -777,6 +837,7 @@ impl Walk<'_> {
                                 ty: st,
                                 flat: 1,
                                 start: None,
+                                transient: false,
                             });
                             name
                         }
@@ -793,6 +854,7 @@ impl Walk<'_> {
             let read = Read {
                 offset,
                 kind: Kind::Bool,
+                handle: None,
             };
             (target.clone(), Step::Leaf((target, read)))
         };
@@ -817,6 +879,7 @@ impl Walk<'_> {
                             ty: format!("ARRAY[*] OF {element}"),
                             flat: 0,
                             start: None,
+                            transient: false,
                         },
                         source: None,
                         cut: false,
@@ -832,6 +895,7 @@ impl Walk<'_> {
                 let read = Read {
                     offset: offset + 4,
                     kind,
+                    handle: None,
                 };
                 Ok(vec![Step::Leaf((count, read))])
             }
@@ -975,7 +1039,14 @@ impl Walk<'_> {
                     }
                 }
                 Ok(vec![
-                    Step::Leaf((selector.clone(), Read { offset, kind })),
+                    Step::Leaf((
+                        selector.clone(),
+                        Read {
+                            offset,
+                            kind,
+                            handle: None,
+                        },
+                    )),
                     Step::Cases { selector, arms },
                 ])
             }

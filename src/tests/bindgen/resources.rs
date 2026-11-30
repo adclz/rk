@@ -41,14 +41,25 @@ fn a_resource_s_functions_and_its_drop(mut with_db: RootDatabase) {
     NAMESPACE INTERNAL Acme
     	NAMESPACE Example
     		NAMESPACE Files
-    			TYPE DESCRIPTOR : UDINT; END_TYPE
+    			TYPE {transient} DESCRIPTOR : UDINT; END_TYPE
 
-    			/* Lets go of `handle`, a handle of `descriptor` the host gave. */
+    			/* Lets go of `handle` for `DESCRIPTOR_DROP`. */
     			{extern 'acme:example/files@0.3.0' '[resource-drop]descriptor'}
+    			FUNCTION PRIVATE DESCRIPTOR_DROP_RAW
+    			VAR_INPUT
+    				handle : DESCRIPTOR;
+    			END_VAR
+    			END_FUNCTION
+
+    			/* Lets go of `handle`, a handle of `descriptor` the host gave. Each
+    			   variable of `DESCRIPTOR` kept between scans that holds it is set to 0:
+    			   the instance may give its number to a later handle. */
     			FUNCTION DESCRIPTOR_DROP
     			VAR_INPUT
     				handle : DESCRIPTOR;
     			END_VAR
+    				{wasm 'rk.forget' (params handle)}
+    				DESCRIPTOR_DROP_RAW(handle := handle);
     			END_FUNCTION
 
     			TYPE FILE : DESCRIPTOR; END_TYPE
@@ -140,14 +151,25 @@ fn handles_go_in_and_come_back_as_their_resource_s_type(mut with_db: RootDatabas
     NAMESPACE INTERNAL Acme
     	NAMESPACE Example
     		NAMESPACE Types
-    			TYPE SOCKET : UDINT; END_TYPE
+    			TYPE {transient} SOCKET : UDINT; END_TYPE
 
-    			/* Lets go of `handle`, a handle of `socket` the host gave. */
+    			/* Lets go of `handle` for `SOCKET_DROP`. */
     			{extern 'acme:example/types@0.3.0' '[resource-drop]socket'}
+    			FUNCTION PRIVATE SOCKET_DROP_RAW
+    			VAR_INPUT
+    				handle : SOCKET;
+    			END_VAR
+    			END_FUNCTION
+
+    			/* Lets go of `handle`, a handle of `socket` the host gave. Each variable
+    			   of `SOCKET` kept between scans that holds it is set to 0: the instance
+    			   may give its number to a later handle. */
     			FUNCTION SOCKET_DROP
     			VAR_INPUT
     				handle : SOCKET;
     			END_VAR
+    				{wasm 'rk.forget' (params handle)}
+    				SOCKET_DROP_RAW(handle := handle);
     			END_FUNCTION
     		END_NAMESPACE
     	END_NAMESPACE
@@ -157,14 +179,25 @@ fn handles_go_in_and_come_back_as_their_resource_s_type(mut with_db: RootDatabas
     NAMESPACE INTERNAL Acme
     	NAMESPACE Example
     		NAMESPACE Network
-    			TYPE POOL : UDINT; END_TYPE
+    			TYPE {transient} POOL : UDINT; END_TYPE
 
-    			/* Lets go of `handle`, a handle of `pool` the host gave. */
+    			/* Lets go of `handle` for `POOL_DROP`. */
     			{extern 'acme:example/network@0.3.0' '[resource-drop]pool'}
+    			FUNCTION PRIVATE POOL_DROP_RAW
+    			VAR_INPUT
+    				handle : POOL;
+    			END_VAR
+    			END_FUNCTION
+
+    			/* Lets go of `handle`, a handle of `pool` the host gave. Each variable of
+    			   `POOL` kept between scans that holds it is set to 0: the instance may
+    			   give its number to a later handle. */
     			FUNCTION POOL_DROP
     			VAR_INPUT
     				handle : POOL;
     			END_VAR
+    				{wasm 'rk.forget' (params handle)}
+    				POOL_DROP_RAW(handle := handle);
     			END_FUNCTION
 
     			{extern 'acme:example/network@0.3.0' '[constructor]pool'}
@@ -178,12 +211,26 @@ fn handles_go_in_and_come_back_as_their_resource_s_type(mut with_db: RootDatabas
     			END_VAR
     			END_FUNCTION
 
+    			/* `[method]pool.give` as the host takes it: `POOL_GIVE` forgets `s_`,
+    			   which the host owns from the call on, then calls it. */
     			{extern 'acme:example/network@0.3.0' '[method]pool.give'}
+    			FUNCTION PRIVATE POOL_GIVE_RAW
+    			VAR_INPUT
+    				self : POOL;
+    				s_ : Acme.Example.Types.SOCKET;
+    			END_VAR
+    			END_FUNCTION
+
     			FUNCTION POOL_GIVE
     			VAR_INPUT
     				self : POOL;
     				s_ : Acme.Example.Types.SOCKET;
     			END_VAR
+    				// What the host takes to own: each variable kept between scans that
+    				// holds it is set to 0 before the call, whose answer may take its
+    				// number.
+    				{wasm 'rk.forget' (params s_)}
+    				POOL_GIVE_RAW(self := self, s_ := s_);
     			END_FUNCTION
 
     			{extern 'acme:example/network@0.3.0' '[method]pool.peek'}
@@ -194,12 +241,26 @@ fn handles_go_in_and_come_back_as_their_resource_s_type(mut with_db: RootDatabas
     			END_VAR
     			END_FUNCTION
 
+    			/* `swap` as the host takes it: `SWAP` forgets `a`, which the host owns
+    			   from the call on, then calls it. */
     			{extern 'acme:example/network@0.3.0' 'swap'}
+    			FUNCTION PRIVATE SWAP_RAW : POOL
+    			VAR_INPUT
+    				a : POOL;
+    				b : POOL;
+    			END_VAR
+    			END_FUNCTION
+
     			FUNCTION SWAP : POOL
     			VAR_INPUT
     				a : POOL;
     				b : POOL;
     			END_VAR
+    				// What the host takes to own: each variable kept between scans that
+    				// holds it is set to 0 before the call, whose answer may take its
+    				// number.
+    				{wasm 'rk.forget' (params a)}
+    				SWAP := SWAP_RAW(a := a, b := b);
     			END_FUNCTION
     		END_NAMESPACE
     	END_NAMESPACE
@@ -227,24 +288,46 @@ fn methods_of_one_name_on_two_resources(mut with_db: RootDatabase) {
     NAMESPACE INTERNAL Acme
     	NAMESPACE Example
     		NAMESPACE Pair
-    			TYPE INPUT : UDINT; END_TYPE
+    			TYPE {transient} INPUT : UDINT; END_TYPE
 
-    			/* Lets go of `handle`, a handle of `input` the host gave. */
+    			/* Lets go of `handle` for `INPUT_DROP`. */
     			{extern 'acme:example/pair@0.3.0' '[resource-drop]input'}
-    			FUNCTION INPUT_DROP
+    			FUNCTION PRIVATE INPUT_DROP_RAW
     			VAR_INPUT
     				handle : INPUT;
     			END_VAR
     			END_FUNCTION
 
-    			TYPE OUTPUT : UDINT; END_TYPE
+    			/* Lets go of `handle`, a handle of `input` the host gave. Each variable of
+    			   `INPUT` kept between scans that holds it is set to 0: the instance may
+    			   give its number to a later handle. */
+    			FUNCTION INPUT_DROP
+    			VAR_INPUT
+    				handle : INPUT;
+    			END_VAR
+    				{wasm 'rk.forget' (params handle)}
+    				INPUT_DROP_RAW(handle := handle);
+    			END_FUNCTION
 
-    			/* Lets go of `handle`, a handle of `output` the host gave. */
+    			TYPE {transient} OUTPUT : UDINT; END_TYPE
+
+    			/* Lets go of `handle` for `OUTPUT_DROP`. */
     			{extern 'acme:example/pair@0.3.0' '[resource-drop]output'}
+    			FUNCTION PRIVATE OUTPUT_DROP_RAW
+    			VAR_INPUT
+    				handle : OUTPUT;
+    			END_VAR
+    			END_FUNCTION
+
+    			/* Lets go of `handle`, a handle of `output` the host gave. Each variable
+    			   of `OUTPUT` kept between scans that holds it is set to 0: the instance
+    			   may give its number to a later handle. */
     			FUNCTION OUTPUT_DROP
     			VAR_INPUT
     				handle : OUTPUT;
     			END_VAR
+    				{wasm 'rk.forget' (params handle)}
+    				OUTPUT_DROP_RAW(handle := handle);
     			END_FUNCTION
 
     			{extern 'acme:example/pair@0.3.0' '[method]input.get'}
@@ -259,6 +342,81 @@ fn methods_of_one_name_on_two_resources(mut with_db: RootDatabase) {
     			VAR_INPUT
     				self : OUTPUT;
     			END_VAR
+    			END_FUNCTION
+    		END_NAMESPACE
+    	END_NAMESPACE
+    END_NAMESPACE
+    ");
+}
+
+/// A handle given to the host is forgotten before the call: an answer that
+/// comes back in an output, written into the caller's variable during the
+/// call, may take the number the call frees, and keeps it.
+#[rstest]
+fn a_handle_given_is_forgotten_before_the_call(mut with_db: RootDatabase) {
+    assert_snapshot!(checked(&mut with_db, r#"
+        package acme:example@0.3.0;
+
+        interface pool {
+            resource sock;
+            maybe: func(s: sock) -> option<sock>;
+        }
+
+        world example {
+            import pool;
+        }
+    "#), @r"
+    // acme-example-pool.st
+    NAMESPACE INTERNAL Acme
+    	NAMESPACE Example
+    		NAMESPACE Pool
+    			TYPE {transient} SOCK : UDINT; END_TYPE
+
+    			/* Lets go of `handle` for `SOCK_DROP`. */
+    			{extern 'acme:example/pool@0.3.0' '[resource-drop]sock'}
+    			FUNCTION PRIVATE SOCK_DROP_RAW
+    			VAR_INPUT
+    				handle : SOCK;
+    			END_VAR
+    			END_FUNCTION
+
+    			/* Lets go of `handle`, a handle of `sock` the host gave. Each variable of
+    			   `SOCK` kept between scans that holds it is set to 0: the instance may
+    			   give its number to a later handle. */
+    			FUNCTION SOCK_DROP
+    			VAR_INPUT
+    				handle : SOCK;
+    			END_VAR
+    				{wasm 'rk.forget' (params handle)}
+    				SOCK_DROP_RAW(handle := handle);
+    			END_FUNCTION
+
+    			/* `maybe` as the host takes it: `MAYBE` forgets `s_`, which the host owns
+    			   from the call on, then calls it. */
+    			{extern 'acme:example/pool@0.3.0' 'maybe'}
+    			FUNCTION PRIVATE MAYBE_RAW
+    			VAR_INPUT
+    				s_ : SOCK;
+    			END_VAR
+    			VAR_OUTPUT
+    				is_some : BOOL;
+    				value : SOCK;
+    			END_VAR
+    			END_FUNCTION
+
+    			FUNCTION MAYBE
+    			VAR_INPUT
+    				s_ : SOCK;
+    			END_VAR
+    			VAR_OUTPUT
+    				is_some : BOOL;
+    				value : SOCK;
+    			END_VAR
+    				// What the host takes to own: each variable kept between scans that
+    				// holds it is set to 0 before the call, whose answer may take its
+    				// number.
+    				{wasm 'rk.forget' (params s_)}
+    				MAYBE_RAW(s_ := s_, is_some => is_some, value => value);
     			END_FUNCTION
     		END_NAMESPACE
     	END_NAMESPACE

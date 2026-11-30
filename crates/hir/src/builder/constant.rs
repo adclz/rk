@@ -49,7 +49,10 @@ impl<'db> SemanticIndexBuilder<'db> {
                                     ident,
                                     name.cast(self.ast).into(),
                                     VariableKind::Var,
-                                    Qualifier::CONSTANT,
+                                    Qualifier::CONSTANT
+                                        | super::variables::transient_mark(
+                                            &declaration.variables.cast(self.ast).transient,
+                                        ),
                                     false,
                                     spec_init.spec,
                                     spec_init.init,

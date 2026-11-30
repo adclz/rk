@@ -618,6 +618,169 @@ END_FUNCTION_BLOCK"#;
     ");
 }
 
+/// `{transient}` marks the variable that keeps a value between scans: a
+/// FUNCTION's and a METHOD's variables are gone when the call returns, a
+/// VAR_TEMP starts over at each call, a VAR_IN_OUT and a VAR_EXTERNAL name a
+/// variable declared elsewhere, and a constant keeps the build's value, in a
+/// POU, a namespace or a configuration. A variable of a TYPE marked transient
+/// is no fault there.
+#[rstest]
+fn invalid_transient_without_a_value_of_its_own(mut with_db: RootDatabase) {
+    let source = r#"
+TYPE {transient} SOCKET : UDINT; END_TYPE
+
+VAR_CONSTANT {transient} PORT : UINT := 502; END_VAR
+
+FUNCTION Pause
+VAR {transient} handle : UDINT; socket : SOCKET; END_VAR
+END_FUNCTION
+
+FUNCTION_BLOCK Machine
+VAR_TEMP {transient} scratch : UDINT; END_VAR
+VAR_IN_OUT {transient} shared : UDINT; END_VAR
+METHOD Stop
+VAR {transient} again : UDINT; END_VAR
+END_METHOD
+END_FUNCTION_BLOCK
+
+PROGRAM Main
+VAR_EXTERNAL {transient} listener : UDINT; END_VAR
+VAR CONSTANT {transient} LIMIT : UDINT := 8; END_VAR
+END_PROGRAM
+
+CONFIGURATION Cfg
+VAR_GLOBAL listener : UDINT; END_VAR
+VAR_GLOBAL CONSTANT {transient} TIMEOUT : TIME := T#1s; END_VAR
+    RESOURCE Res ON CPU
+        TASK T(INTERVAL := T#10ms, PRIORITY := 1);
+        PROGRAM P1 WITH T : Main;
+    END_RESOURCE
+END_CONFIGURATION"#;
+
+    assert_snapshot!(test_diagnostics(&mut with_db, &[source]), @r"
+    [E1518] Error: variable that cannot be transient
+       ,-[ file:///test0.st:4:26 ]
+       |
+     4 | VAR_CONSTANT {transient} PORT : UINT := 502; END_VAR
+       |                          ^^|^
+       |                            `--- 'PORT' is a constant
+       |
+       | Help: leave `{transient}` out
+       |
+       | Note: a constant holds the value the program was built with, which no start changes
+    ---'
+    [E1518] Error: variable that cannot be transient
+       ,-[ file:///test0.st:7:17 ]
+       |
+     7 | VAR {transient} handle : UDINT; socket : SOCKET; END_VAR
+       |                 ^^^|^^
+       |                    `---- 'handle' is gone when the FUNCTION returns
+       |
+       | Help: declare it in a PROGRAM, a FUNCTION_BLOCK or a VAR_GLOBAL, or leave `{transient}` out
+       |
+       | Note: a transient value is kept between scans until the next start, warm or cold
+    ---'
+    [E1518] Error: variable that cannot be transient
+        ,-[ file:///test0.st:11:22 ]
+        |
+     11 | VAR_TEMP {transient} scratch : UDINT; END_VAR
+        |                      ^^^|^^^
+        |                         `----- 'scratch' starts over at each call
+        |
+        | Help: declare it in VAR, or leave `{transient}` out
+        |
+        | Note: a transient value is kept between scans until the next start, warm or cold
+    ----'
+    [E1518] Error: variable that cannot be transient
+        ,-[ file:///test0.st:12:24 ]
+        |
+     12 | VAR_IN_OUT {transient} shared : UDINT; END_VAR
+        |                        ^^^|^^
+        |                           `---- 'shared' is bound to its caller's variable at each call
+        |
+        | Help: mark the variable it is bound to
+        |
+        | Note: `{transient}` marks the variable that holds the value
+    ----'
+    [E1518] Error: variable that cannot be transient
+        ,-[ file:///test0.st:14:17 ]
+        |
+     14 | VAR {transient} again : UDINT; END_VAR
+        |                 ^^|^^
+        |                   `---- 'again' is gone when the METHOD returns
+        |
+        | Help: declare it in a PROGRAM, a FUNCTION_BLOCK or a VAR_GLOBAL, or leave `{transient}` out
+        |
+        | Note: a transient value is kept between scans until the next start, warm or cold
+    ----'
+    [E1518] Error: variable that cannot be transient
+        ,-[ file:///test0.st:19:26 ]
+        |
+     19 | VAR_EXTERNAL {transient} listener : UDINT; END_VAR
+        |                          ^^^^|^^^
+        |                              `----- 'listener' names a global declared elsewhere
+        |
+        | Help: mark the global where it is declared
+        |
+        | Note: `{transient}` marks the variable that holds the value
+    ----'
+    [E1518] Error: variable that cannot be transient
+        ,-[ file:///test0.st:20:26 ]
+        |
+     20 | VAR CONSTANT {transient} LIMIT : UDINT := 8; END_VAR
+        |                          ^^|^^
+        |                            `---- 'LIMIT' is a constant
+        |
+        | Help: leave `{transient}` out
+        |
+        | Note: a constant holds the value the program was built with, which no start changes
+    ----'
+    [E1518] Error: variable that cannot be transient
+        ,-[ file:///test0.st:25:33 ]
+        |
+     25 | VAR_GLOBAL CONSTANT {transient} TIMEOUT : TIME := T#1s; END_VAR
+        |                                 ^^^|^^^
+        |                                    `----- 'TIMEOUT' is a constant
+        |
+        | Help: leave `{transient}` out
+        |
+        | Note: a constant holds the value the program was built with, which no start changes
+    ----'
+    ");
+}
+
+/// A PROGRAM's, a FUNCTION_BLOCK's and a global's variables are kept from
+/// one scan to the next, retained or not, and may be transient: marked
+/// themselves, or of a TYPE marked transient.
+#[rstest]
+fn valid_transient_in_instances_and_globals(mut with_db: RootDatabase) {
+    let source = r#"
+TYPE {transient} SOCKET : UDINT; END_TYPE
+
+FUNCTION_BLOCK Writer
+VAR_INPUT {transient} stream : UDINT; END_VAR
+VAR_OUTPUT {transient} readable : UDINT; END_VAR
+VAR {transient} writable, future : UDINT; socket : SOCKET; END_VAR
+VAR RETAIN {transient} opened : BOOL; END_VAR
+END_FUNCTION_BLOCK
+
+PROGRAM Main
+VAR {transient} handle : UDINT; writer : Writer; END_VAR
+VAR RETAIN {transient} kept : UDINT; sockets : ARRAY[0..3] OF SOCKET; END_VAR
+    writer();
+END_PROGRAM
+
+CONFIGURATION Cfg
+VAR_GLOBAL {transient} listener : UDINT; END_VAR
+    RESOURCE Res ON CPU
+        TASK T(INTERVAL := T#10ms, PRIORITY := 1);
+        PROGRAM P1 WITH T : Main;
+    END_RESOURCE
+END_CONFIGURATION"#;
+
+    assert_snapshot!(test_diagnostics(&mut with_db, &[source]), @r"");
+}
+
 /// The host writes an async call's result into its instance at a later
 /// scan: a FUNCTION's and a METHOD's variables and a VAR_TEMP are gone by
 /// then, and an instance holding an async import's is refused there too. A
@@ -2106,6 +2269,70 @@ fn invalid_wasm_result_in_the_wrong_lane(mut with_db: RootDatabase) {
        |                             `------------ 'i32.trunc_sat_f32_s' takes (f32) -> i32, not (IN: REAL (f32)) -> TRUNCATE: REAL (f32)
     ---'
     ");
+}
+
+/// `rk.forget` takes one value of a TYPE marked `{transient}`, whose
+/// variables it looks in, and gives nothing: a number of no such TYPE, a
+/// result and a second operand are refused.
+#[rstest]
+fn invalid_wasm_forget_of_no_handle(mut with_db: RootDatabase) {
+    let source = r#"
+        TYPE {transient} SOCKET : UDINT; END_TYPE
+
+        FUNCTION FORGET_NUMBER
+        VAR_INPUT n : UDINT; END_VAR
+            {wasm 'rk.forget' (params n)}
+        END_FUNCTION
+
+        FUNCTION FORGET_GIVES : SOCKET
+        VAR_INPUT s : SOCKET; END_VAR
+            {wasm 'rk.forget' (params s) (result FORGET_GIVES)}
+        END_FUNCTION
+
+        FUNCTION FORGET_TWO
+        VAR_INPUT a : SOCKET; b : SOCKET; END_VAR
+            {wasm 'rk.forget' (params a b)}
+        END_FUNCTION
+    "#;
+    assert_snapshot!(test_diagnostics(&mut with_db, &[source]), @r"
+    [E1507] Error: wasm operands of the wrong type
+       ,-[ file:///test0.st:6:19 ]
+       |
+     6 |             {wasm 'rk.forget' (params n)}
+       |                   ^^^^^|^^^^^
+       |                        `------- 'rk.forget' takes (a value of a TYPE marked `{transient}`) -> nothing, not (n: UDINT) -> nothing
+    ---'
+    [E1507] Error: wasm operands of the wrong type
+        ,-[ file:///test0.st:11:19 ]
+        |
+     11 |             {wasm 'rk.forget' (params s) (result FORGET_GIVES)}
+        |                   ^^^^^|^^^^^
+        |                        `------- 'rk.forget' takes (a value of a TYPE marked `{transient}`) -> nothing, not (s: SOCKET) -> FORGET_GIVES: SOCKET
+    ----'
+    [E1507] Error: wasm operands of the wrong type
+        ,-[ file:///test0.st:16:19 ]
+        |
+     16 |             {wasm 'rk.forget' (params a b)}
+        |                   ^^^^^|^^^^^
+        |                        `------- 'rk.forget' takes (a value of a TYPE marked `{transient}`) -> nothing, not (a: SOCKET, b: SOCKET) -> nothing
+    ----'
+    ");
+}
+
+/// A handle of the TYPE, under another name of it too, forgotten after a
+/// statement of the body, as rk-bindgen's drop does after its import.
+#[rstest]
+fn valid_wasm_forget_of_a_handle(mut with_db: RootDatabase) {
+    let source = r#"
+        TYPE {transient} SOCKET : UDINT; PEER : SOCKET; END_TYPE
+
+        FUNCTION DROP_PEER : BOOL
+        VAR_INPUT peer : PEER; END_VAR
+            DROP_PEER := peer <> 0;
+            {wasm 'rk.forget' (params peer)}
+        END_FUNCTION
+    "#;
+    assert_snapshot!(test_diagnostics(&mut with_db, &[source]), @"");
 }
 
 #[rstest]

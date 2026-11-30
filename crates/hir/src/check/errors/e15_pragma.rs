@@ -309,6 +309,38 @@ impl ExportForbiddenKind {
     }
 }
 
+/// Where a variable marked `{transient}` is that keeps no value of its own
+/// between scans (E1518).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, salsa::Update)]
+pub enum TransientPlace {
+    /// A FUNCTION's variable, gone when the call returns.
+    Function,
+    /// A METHOD's variable, gone when the call returns.
+    Method,
+    /// A VAR_TEMP, which starts over at each call.
+    Temp,
+    /// A VAR_IN_OUT, bound to its caller's variable at each call.
+    InOut,
+    /// A VAR_EXTERNAL, which names a global declared elsewhere.
+    External,
+    /// A constant, which holds the value the program was built with.
+    Constant,
+}
+
+impl TransientPlace {
+    /// What the variable is, under the caret: why it keeps no value.
+    fn message(self, name: &str) -> String {
+        match self {
+            Self::Function => format!("'{name}' is gone when the FUNCTION returns"),
+            Self::Method => format!("'{name}' is gone when the METHOD returns"),
+            Self::Temp => format!("'{name}' starts over at each call"),
+            Self::InOut => format!("'{name}' is bound to its caller's variable at each call"),
+            Self::External => format!("'{name}' names a global declared elsewhere"),
+            Self::Constant => format!("'{name}' is a constant"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, salsa::Update)]
 pub enum PragmaError<'db> {
     /// `{extern}` on something other than a FUNCTION.
@@ -368,6 +400,14 @@ pub enum PragmaError<'db> {
     AsyncImportInFrame {
         var: VariableDecl<'db>,
         frame: &'static str,
+    },
+    /// A variable marked `{transient}` that keeps no value of its own
+    /// between scans, `place` saying what it is instead: a FUNCTION's or a
+    /// METHOD's variable, a VAR_TEMP, a VAR_IN_OUT or a VAR_EXTERNAL, which
+    /// name a variable declared elsewhere, or a constant.
+    CannotBeTransient {
+        var: VariableDecl<'db>,
+        place: TransientPlace,
     },
     /// An `{extern}`'s module the component model takes no import from: a
     /// plain WIT name, `modbus`, or an interface, `acme:modbus/rtu@1.0.0`,
@@ -566,6 +606,7 @@ impl<'db> ErrorCode for PragmaError<'db> {
             Self::DoneOutput { .. } => "E1514",
             Self::TestDone { .. } => "E1517",
             Self::AsyncImportInFrame { .. } => "E1515",
+            Self::CannotBeTransient { .. } => "E1518",
             Self::StreamBuiltin { .. }
             | Self::StreamWriteVariables { .. }
             | Self::StreamReadVariables { .. }
@@ -1061,6 +1102,49 @@ impl<'db> ToIdeDiagnostic<'db> for PragmaError<'db> {
                 diag.with_help(
                     "declare it in a PROGRAM, a FUNCTION_BLOCK or a VAR_GLOBAL".to_string(),
                 );
+                diag
+            }
+            Self::CannotBeTransient { var, place } => {
+                let mut diag = diag()
+                    .message(place.message(var.name_with_case(db).text(db)))
+                    .severity(DiagnosticSeverity::ERROR)
+                    .desc(self)
+                    .range(crate::denormalize(db, file, &var.get_name_span(db)).unwrap_or_default())
+                    .call();
+                match place {
+                    TransientPlace::InOut | TransientPlace::External => {
+                        diag.with_note(
+                            "`{transient}` marks the variable that holds the value".to_string(),
+                        );
+                        diag.with_help(match place {
+                            TransientPlace::InOut => "mark the variable it is bound to".to_string(),
+                            _ => "mark the global where it is declared".to_string(),
+                        });
+                    }
+                    TransientPlace::Constant => {
+                        diag.with_note(
+                            "a constant holds the value the program was built with, which no \
+                             start changes"
+                                .to_string(),
+                        );
+                        diag.with_help("leave `{transient}` out".to_string());
+                    }
+                    _ => {
+                        diag.with_note(
+                            "a transient value is kept between scans until the next start, warm \
+                             or cold"
+                                .to_string(),
+                        );
+                        diag.with_help(match place {
+                            TransientPlace::Temp => {
+                                "declare it in VAR, or leave `{transient}` out".to_string()
+                            }
+                            _ => "declare it in a PROGRAM, a FUNCTION_BLOCK or a VAR_GLOBAL, or \
+                                  leave `{transient}` out"
+                                .to_string(),
+                        });
+                    }
+                }
                 diag
             }
             Self::TestOutsideFunction { anchor, pou_kind } => {

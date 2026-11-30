@@ -529,12 +529,14 @@ fn run_wasm_opt(wasm_bytes: &[u8], level: &str, verbose: bool) -> Result<Vec<u8>
 }
 
 /// wasm-opt strips custom sections, so re-attach the load-bearing ones:
-/// `retain-map` (per-field RETAIN persistence), `located-map` (which address
-/// is which cell) and `rk.schedule` (what runs).
+/// `retain-map` (per-field RETAIN persistence), `move-map` (what a new
+/// instance takes over), `located-map` (which address is which cell) and
+/// `rk.schedule` (what runs).
 fn preserve_load_bearing_sections(original: &[u8], optimized: Vec<u8>) -> Vec<u8> {
     let mut out = optimized;
     for section in [
         debug_format::RETAIN_MAP_SECTION,
+        debug_format::MOVE_MAP_SECTION,
         debug_format::LOCATED_MAP_SECTION,
         debug_format::SCHEDULE_SECTION,
         // The monitoring tier survives optimization: symbols are addresses,

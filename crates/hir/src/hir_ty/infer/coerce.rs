@@ -154,7 +154,14 @@ impl<'db> Type<'db> {
                 Type::RefTo(spec) => {
                     let capacity_matches = declared_capacity_of(db, written)
                         .is_none_or(|c| string_capacity(db, spec) == Some(c));
-                    return match same_type(db, spec.infer(db).normalize(db), to) && capacity_matches
+                    // A reference to a TYPE marked `{transient}` reaches its
+                    // own TYPE only, or a write through it would copy a
+                    // handle into another type.
+                    let same_identity =
+                        spec.infer(db).transient_identity(db) == written.transient_identity(db);
+                    return match same_type(db, spec.infer(db).normalize(db), to)
+                        && capacity_matches
+                        && same_identity
                     {
                         true => Ok(()),
                         false => Err(CoerceError {
@@ -172,6 +179,19 @@ impl<'db> Type<'db> {
                     });
                 }
             }
+        }
+
+        // A value of a TYPE marked `{transient}` meets its own TYPE only
+        // (`Type::transient_identity`), the literal 0 taking that TYPE where
+        // it meets one (`InferenceTable`): it converts to and from no other
+        // type, so that no copy keeps a handle where a new instance of the
+        // component would find it stale.
+        if self.transient_identity(db) != written.transient_identity(db) {
+            return Err(CoerceError {
+                expected: *self,
+                actual: written,
+                adjustment: None,
+            });
         }
 
         // A number and a type with named values: each reads as the other. Two
@@ -331,7 +351,9 @@ impl<'db> Type<'db> {
             (Type::RefTo(_), Type::Null) => Ok(()),
             // Same invariance for a reference bound from a reference.
             (Type::RefTo(lhs), Type::RefTo(rhs)) => {
-                match same_type(db, Type::RefTo(lhs), Type::RefTo(*rhs)) {
+                match same_type(db, Type::RefTo(lhs), Type::RefTo(*rhs))
+                    && lhs.infer(db).transient_identity(db) == rhs.infer(db).transient_identity(db)
+                {
                     true => Ok(()),
                     false => Err(CoerceError {
                         expected: *self,

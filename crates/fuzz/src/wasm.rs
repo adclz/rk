@@ -190,6 +190,84 @@ pub(crate) fn decode_sections(wasm: &[u8]) -> Result<Sections, Finding> {
         }
     };
 
+    // What a host moves a program with: ranges it writes one by one, each
+    // short enough for one call, which must not overlap, and the words it
+    // waits on.
+    if let Some(data) = custom_section(wasm, debug_format::MOVE_MAP_SECTION) {
+        let m = debug_format::MoveMap::from_msgpack(data)
+            .map_err(|e| bad(debug_format::MOVE_MAP_SECTION, e.to_string()))?;
+        if m.version != debug_format::MOVE_MAP_VERSION {
+            return Err(bad(
+                debug_format::MOVE_MAP_SECTION,
+                format!("version {}", m.version),
+            ));
+        }
+        if let Some(pair) = m
+            .kept
+            .windows(2)
+            .find(|pair| pair[0].addr + pair[0].size > pair[1].addr)
+        {
+            return Err(bad(
+                debug_format::MOVE_MAP_SECTION,
+                format!(
+                    "kept ranges at {} and {} are out of order or overlap",
+                    pair[0].addr, pair[1].addr
+                ),
+            ));
+        }
+        if let Some(range) = m
+            .kept
+            .iter()
+            .find(|range| range.size == 0 || range.size > debug_format::MOVE_RANGE_MAX)
+        {
+            return Err(bad(
+                debug_format::MOVE_MAP_SECTION,
+                format!(
+                    "the kept range at {} is {} bytes long",
+                    range.addr, range.size
+                ),
+            ));
+        }
+        if let Some(word) = m.in_flight.iter().find(|word| {
+            m.kept.iter().any(|range| {
+                word.addr < range.addr + range.size && range.addr < word.addr + word.size
+            })
+        }) {
+            return Err(bad(
+                debug_format::MOVE_MAP_SECTION,
+                format!("the word of `{}` is among the kept ranges", word.path),
+            ));
+        }
+        // A resource's cells take the new instance's own handles: none is
+        // among what is taken over, and the runs come in address order.
+        for handed in &m.resources {
+            if handed
+                .runs
+                .windows(2)
+                .any(|pair| pair[0].addr > pair[1].addr)
+            {
+                return Err(bad(
+                    debug_format::MOVE_MAP_SECTION,
+                    format!("the runs of `{}` are out of order", handed.ty),
+                ));
+            }
+            for run in &handed.runs {
+                for k in 0..run.count {
+                    let at = run.addr + k * run.stride;
+                    if m.kept
+                        .iter()
+                        .any(|range| at < range.addr + range.size && range.addr < at + 4)
+                    {
+                        return Err(bad(
+                            debug_format::MOVE_MAP_SECTION,
+                            format!("a cell of `{}` at {at} is among the kept ranges", handed.ty),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
     macro_rules! decodes {
         ($section:expr, $ty:ty) => {
             if let Some(data) = custom_section(wasm, $section) {

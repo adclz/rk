@@ -187,7 +187,7 @@ fn a_function_named_init_keeps_its_symbol(mut with_db: RootDatabase) {
 
 // Two bodies under one symbol stop lowering rather than let a call run the
 // other one. Two overloads declaring the same inline type are one signature,
-// refused at check (E0102), and both would be `Which$ARRAY[0..4](INT)`.
+// refused at check (E0117), and both would be `Which$ARRAY[0..4](INT)`.
 #[rstest]
 fn two_functions_under_one_symbol_stop_lowering(mut with_db: RootDatabase) {
     let source = r#"
@@ -200,7 +200,7 @@ fn two_functions_under_one_symbol_stop_lowering(mut with_db: RootDatabase) {
         .map(diagnostic_code)
         .collect();
     assert!(
-        !codes.is_empty() && codes.iter().all(|c| c == "E0102"),
+        !codes.is_empty() && codes.iter().all(|c| c == "E0117"),
         "rk check refuses the pair as duplicates: {codes:?}"
     );
     let error = mir::lower::lower_module::lower_module(&with_db, semantic_index(&with_db, file))

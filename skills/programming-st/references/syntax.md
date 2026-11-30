@@ -105,7 +105,7 @@ Calling the FB *type* rather than an instance is E0808.
 Inside a `FUNCTION_BLOCK` or `CLASS` body, `THIS^.Method()`, `SUPER^.Method()` and `SUPER()` are available.
 
 `FUNCTION` overloading is supported: several POUs may share a name as long as their signatures differ, and the call site picks by argument types.
-Two POUs with the *same* signature are E0102.
+Two FUNCTIONs with the *same* signature are a duplicate overload, E0117.
 
 ## Namespaces
 

@@ -184,7 +184,7 @@ Only `FUNCTION` overloads.
 Two `FUNCTION_BLOCK`s with one name are a duplicate (E0102).
 
 Overloads may differ by parameter type, by parameter COUNT, or by RETURN type.
-Two that differ in nothing are a duplicate (E0102).
+Two that differ in nothing are a duplicate overload (E0117).
 
 A set that differs only in its return type is resolved by the CONSUMING site — the type the call is being assigned to picks the overload:
 
@@ -233,7 +233,7 @@ A typed literal is the cheapest fix.
 When an exact match exists it always wins, so `INT#5` and `DINT#5` each select their own overload even where both are declared.
 
 Two overloads must differ in something the CALL can see.
-Differing only by a parameter NAME, or only by a `VAR_OUTPUT`, is a duplicate (E0102) — the overload set is keyed on the input types, the input count and the return.
+Differing only by a parameter's or an output's NAME is a duplicate overload (E0117) — the overload set is keyed on the types of the inputs, of the outputs and of the return.
 
 A default value does not blur an arity overload: given a 1-parameter and a 2-parameter version, `f(a := 1)` takes the 1-parameter one and `f(a := 1, b := 2)` the other, even when the longer one could have defaulted its second input.
 

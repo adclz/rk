@@ -457,7 +457,7 @@ fn pick<'db>(matches: Vec<Import<'db>>) -> PouResolution<'db> {
     // Same-name FUNCTIONs reachable through ONE namespace path are an
     // overload set, not an ambiguity — files reopening a namespace (a
     // library's included) overload each other, and the call site picks by
-    // signature (`select_overload`). Identical signatures are E0102
+    // signature (`select_overload`). Identical signatures are E0117
     // duplicates, equally-viable calls E0809. Matches from DIFFERENT paths,
     // or involving non-overloadable POUs, stay genuinely ambiguous.
     let first_path = matches[0].1;

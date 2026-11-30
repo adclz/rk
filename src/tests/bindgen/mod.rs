@@ -334,7 +334,10 @@ pub(super) fn summary(files: &[rk_bindgen::File]) -> String {
                     line.strip_prefix("FUNCTION_BLOCK ")
                         .or_else(|| line.strip_prefix("FUNCTION PRIVATE "))
                         .or_else(|| line.strip_prefix("FUNCTION "))
-                        .or_else(|| line.strip_prefix("TYPE "))
+                        .or_else(|| {
+                            line.strip_prefix("TYPE ")
+                                .map(|rest| rest.trim_start_matches("{transient} "))
+                        })
                         .and_then(|rest| rest.split([' ', ':']).next())
                 })
                 .collect();

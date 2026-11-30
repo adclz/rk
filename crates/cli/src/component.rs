@@ -706,7 +706,8 @@ pub fn wrap(core: &[u8], project: &str, interfaces: &Interfaces) -> Result<Compo
             interfaces.export_interface
         ));
     }
-    let world = world_text(project, &carried, &own, interfaces);
+    let handed_over = handed_over(core)?;
+    let world = world_text(project, &carried, &own, interfaces, &handed_over);
     let mut resolve = wit_parser::Resolve {
         // WASI's time zone is `@unstable(feature = clocks-timezone)`.
         all_features: true,
@@ -1125,6 +1126,23 @@ fn foreign_resource(
 }
 
 /// What `core` imports, by module: each function's name.
+/// The resources the module hands over, as its `move-map` section lists
+/// them with the functions it exports to do so: none in a module with no
+/// such section.
+fn handed_over(core: &[u8]) -> Result<Vec<debug_format::HandedOver>, String> {
+    for payload in wasmparser::Parser::new(0).parse_all(core) {
+        let payload = payload.map_err(|e| format!("reading the module: {e}"))?;
+        if let wasmparser::Payload::CustomSection(reader) = payload
+            && reader.name() == debug_format::MOVE_MAP_SECTION
+        {
+            let map = debug_format::MoveMap::from_msgpack(reader.data())
+                .map_err(|e| format!("reading the module's move map: {e}"))?;
+            return Ok(map.resources);
+        }
+    }
+    Ok(Vec::new())
+}
+
 fn imported_functions(core: &[u8]) -> Result<BTreeMap<String, BTreeSet<String>>, String> {
     let mut imports: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for payload in wasmparser::Parser::new(0).parse_all(core) {
@@ -1365,12 +1383,14 @@ fn carried(resolve: &wit_parser::Resolve, payload: Option<wit_parser::Type>) -> 
 const INDENT: &str = "  ";
 
 /// The world: what the component imports, and the control interface. An
-/// interface named by a plain name is declared in the world itself.
+/// interface named by a plain name is declared in the world itself: the
+/// project's exports, and the functions that hand each resource over.
 fn world_text(
     project: &str,
     carried: &BTreeSet<&str>,
     own: &BTreeMap<&str, Vec<&HostFunction>>,
     interfaces: &Interfaces,
+    handed_over: &[debug_format::HandedOver],
 ) -> String {
     let (one, two) = (INDENT, INDENT.repeat(2));
     let mut text = format!("package local:{};\n\nworld {WORLD} {{\n", wit_name(project));
@@ -1410,6 +1430,47 @@ fn world_text(
                 "{two}{}: func({}) -> result<{result}, string>;\n",
                 wit_id(&function.name),
                 params_text(&function.params),
+            ));
+        }
+        text.push_str(&format!("{one}}}\n"));
+    }
+    // Each resource under a name of its own, which its two functions take
+    // and give lists of: `hand-over-types-tcp-socket` gives the handles of
+    // `types-tcp-socket`, which is `tcp-socket` of `wasi:sockets/types`.
+    if let Some(first) = handed_over.first() {
+        text.push_str(&format!(
+            "{one}export {}: interface {{\n",
+            wit_id(&first.interface)
+        ));
+        let named = |handed: &debug_format::HandedOver| {
+            handed
+                .hand_over
+                .strip_prefix("hand-over-")
+                .unwrap_or(&handed.hand_over)
+                .to_string()
+        };
+        for handed in handed_over {
+            let (path, resource) = handed
+                .resource
+                .split_once('#')
+                .unwrap_or((handed.resource.as_str(), ""));
+            text.push_str(&format!(
+                "{two}use {}.{{{} as {}}};\n",
+                interface_path(path),
+                wit_id(resource),
+                wit_id(&named(handed))
+            ));
+        }
+        for handed in handed_over {
+            let name = named(handed);
+            let handle = wit_id(&name);
+            text.push_str(&format!(
+                "{two}{}: func(numbers: list<u32>) -> list<{handle}>;\n",
+                wit_id(&handed.hand_over)
+            ));
+            text.push_str(&format!(
+                "{two}{}: func(handles: list<{handle}>) -> list<u32>;\n",
+                wit_id(&handed.take_back)
             ));
         }
         text.push_str(&format!("{one}}}\n"));

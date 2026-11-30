@@ -11,7 +11,7 @@
 use std::sync::Mutex;
 use std::task::{Context, Poll};
 
-use wasmtime::component::{Component, Linker};
+use wasmtime::component::{Component, Linker, ResourceAny};
 use wasmtime_wasi::{ResourceTable, WasiCtx, WasiCtxView, WasiView};
 
 const CONTROL: &str = debug_format::wit::CONTROL_INTERFACE;
@@ -136,6 +136,18 @@ impl Plc {
         P: wasmtime::component::ComponentNamedList + wasmtime::component::Lower + Send + Sync,
         (Result<T, E>,): wasmtime::component::ComponentNamedList + wasmtime::component::Lift,
     {
+        let typed = self.function::<P, (Result<T, E>,)>(name);
+        block_on(typed.call_async(&mut self.store, params))
+            .map(|(result,)| result)
+            .map_err(|trap| format!("{trap:#}"))
+    }
+
+    /// The control interface's function `name`, typed.
+    fn function<P, R>(&mut self, name: &str) -> wasmtime::component::TypedFunc<P, R>
+    where
+        P: wasmtime::component::ComponentNamedList + wasmtime::component::Lower,
+        R: wasmtime::component::ComponentNamedList + wasmtime::component::Lift,
+    {
         let control = self
             .instance
             .get_export_index(&mut self.store, None, CONTROL)
@@ -144,13 +156,104 @@ impl Plc {
             .instance
             .get_export_index(&mut self.store, Some(&control), name)
             .unwrap_or_else(|| panic!("the interface has `{name}`"));
-        let typed = self
+        self.instance
+            .get_typed_func::<P, R>(&mut self.store, &function)
+            .unwrap_or_else(|e| panic!("`{name}`: {e}"))
+    }
+
+    /// The retain area, as `save-retain` gives it.
+    pub(crate) fn save_retain(&mut self) -> Vec<u8> {
+        let save = self.function::<(), (Vec<u8>,)>("save-retain");
+        block_on(save.call_async(&mut self.store, ()))
+            .expect("save-retain returns")
+            .0
+    }
+
+    /// `retained` given back with `restore-retain`, as a warm start does
+    /// after `init`.
+    pub(crate) fn restore_retain(&mut self, retained: &[u8]) {
+        let restore = self.function::<(&[u8],), ()>("restore-retain");
+        block_on(restore.call_async(&mut self.store, (retained,))).expect("restore-retain returns");
+    }
+
+    /// The bytes of `ranges`, one after the other, as `read-memory` gives
+    /// them.
+    pub(crate) fn read_memory(
+        &mut self,
+        ranges: &[rk::control::Range],
+    ) -> Result<Vec<u8>, rk::control::MemoryError> {
+        let read = self
+            .function::<(&[rk::control::Range],), (Result<Vec<u8>, rk::control::MemoryError>,)>(
+                "read-memory",
+            );
+        block_on(read.call_async(&mut self.store, (ranges,)))
+            .expect("read-memory returns")
+            .0
+    }
+
+    /// `bytes` written at `address`, as `write-memory` writes them.
+    pub(crate) fn write_memory(
+        &mut self,
+        address: u32,
+        bytes: &[u8],
+    ) -> Result<(), rk::control::MemoryError> {
+        let write =
+            self.function::<(u32, &[u8]), (Result<(), rk::control::MemoryError>,)>("write-memory");
+        block_on(write.call_async(&mut self.store, (address, bytes)))
+            .expect("write-memory returns")
+            .0
+    }
+
+    /// The handles of `numbers`, which the instance gives up, through the
+    /// hand-over function `function` of `interface`.
+    pub(crate) fn hand_over(
+        &mut self,
+        interface: &str,
+        function: &str,
+        numbers: Vec<u32>,
+    ) -> Vec<ResourceAny> {
+        let typed = self.exported::<(Vec<u32>,), (Vec<ResourceAny>,)>(interface, function);
+        block_on(typed.call_async(&mut self.store, (numbers,)))
+            .unwrap_or_else(|trap| panic!("`{function}` trapped: {trap:#}"))
+            .0
+    }
+
+    /// The numbers the instance gives `handles`, which it takes back
+    /// through `function` of `interface`.
+    pub(crate) fn take_back(
+        &mut self,
+        interface: &str,
+        function: &str,
+        handles: Vec<ResourceAny>,
+    ) -> Vec<u32> {
+        let typed = self.exported::<(Vec<ResourceAny>,), (Vec<u32>,)>(interface, function);
+        block_on(typed.call_async(&mut self.store, (handles,)))
+            .unwrap_or_else(|trap| panic!("`{function}` trapped: {trap:#}"))
+            .0
+    }
+
+    /// The function `name` of the interface `interface` the component
+    /// exports, typed.
+    fn exported<P, R>(
+        &mut self,
+        interface: &str,
+        name: &str,
+    ) -> wasmtime::component::TypedFunc<P, R>
+    where
+        P: wasmtime::component::ComponentNamedList + wasmtime::component::Lower,
+        R: wasmtime::component::ComponentNamedList + wasmtime::component::Lift,
+    {
+        let exported = self
             .instance
-            .get_typed_func::<P, (Result<T, E>,)>(&mut self.store, &function)
-            .unwrap_or_else(|e| panic!("`{name}`: {e}"));
-        block_on(typed.call_async(&mut self.store, params))
-            .map(|(result,)| result)
-            .map_err(|trap| format!("{trap:#}"))
+            .get_export_index(&mut self.store, None, interface)
+            .unwrap_or_else(|| panic!("the component exports `{interface}`"));
+        let function = self
+            .instance
+            .get_export_index(&mut self.store, Some(&exported), name)
+            .unwrap_or_else(|| panic!("`{interface}` has `{name}`"));
+        self.instance
+            .get_typed_func::<P, R>(&mut self.store, &function)
+            .unwrap_or_else(|e| panic!("`{name}`: {e}"))
     }
 
     /// A scan with `input`, and the task's output.

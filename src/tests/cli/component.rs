@@ -425,6 +425,76 @@ fn a_host_reads_and_forces_a_variable_between_scans(mut with_db: db::RootDatabas
     assert_eq!(plc.read_memory(&[limit]), Ok(1i32.to_le_bytes().to_vec()));
 }
 
+/// A task holding more variables than the scratch area takes in one call:
+/// 25 000 samples, 100 000 bytes, which it fills at an input of 1.
+const SAMPLES: &str = r#"
+    PROGRAM P
+    VAR_EXTERNAL input : DINT; output : DINT; END_VAR
+    VAR samples : ARRAY[0..24999] OF DINT; i : DINT; END_VAR
+        IF input = 1 THEN
+            FOR i := 0 TO 24999 DO
+                samples[i] := i;
+            END_FOR;
+        END_IF;
+        output := samples[12345] + samples[24999];
+    END_PROGRAM
+
+    CONFIGURATION Cfg
+    VAR_GLOBAL
+        input AT %ID0 : DINT;
+        output AT %QD0 : DINT;
+    END_VAR
+        RESOURCE Res ON CPU
+            TASK T(INTERVAL := T#10ms, PRIORITY := 1);
+            PROGRAM Main WITH T : P;
+        END_RESOURCE
+    END_CONFIGURATION
+"#;
+
+/// A move of a program larger than the scratch area: the `move-map`
+/// section gives its variables in ranges of 32 KiB at most, each read with
+/// one call of `read-memory` and written with one of `write-memory`, and the
+/// new instance goes on with the samples the old one took.
+#[rstest]
+fn a_move_takes_a_large_array_over_a_range_a_call(mut with_db: db::RootDatabase) {
+    let (mir, wasm) = compile_to_mir_and_wasm_as_built(&mut with_db, SAMPLES);
+    let map = &mir.move_map;
+    assert!(
+        map.kept.len() > 3
+            && map
+                .kept
+                .iter()
+                .all(|range| range.size <= debug_format::MOVE_RANGE_MAX),
+        "the samples in ranges of 32 KiB at most"
+    );
+    let component = wrap(&wasm);
+    let output =
+        |outputs: Vec<u8>| i32::from_le_bytes(outputs[..4].try_into().expect("four bytes"));
+    let mut old = Plc::load(&component.bytes);
+    old.init().unwrap();
+    assert_eq!(
+        output(old.run_task(0, &1i32.to_le_bytes()).unwrap()),
+        12345 + 24999
+    );
+
+    let mut new = Plc::load(&component.bytes);
+    new.init().unwrap();
+    for range in &map.kept {
+        let bytes = old
+            .read_memory(&[Range {
+                address: range.addr,
+                size: range.size,
+            }])
+            .expect("a kept range reads in one call");
+        new.write_memory(range.addr, &bytes)
+            .expect("a kept range writes in one call");
+    }
+    assert_eq!(
+        output(new.run_task(0, &0i32.to_le_bytes()).unwrap()),
+        12345 + 24999
+    );
+}
+
 /// A read past the end of the memory and a write outside the variables are
 /// errors, which leave the component running. The variables end where the
 /// string literals start: their last byte can be written, the next cannot,

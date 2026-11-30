@@ -306,6 +306,10 @@ fn lower_struct_fields<'db>(
             offset: narrow(*offset)?,
             by_ref: false,
             constant: false,
+            transient: hir::hir_ty::transient::is_transient_type(db, element.spec(db).infer(db)),
+            handle: hir::hir_ty::transient::handle_type_name(db, element.spec(db).infer(db))
+                .map(Into::into),
+            marked: false,
         });
     }
 
@@ -474,6 +478,17 @@ pub(crate) fn edge_field(db: &dyn WorkspaceDataBase, name: Ident) -> Ident {
 /// next call, as `R_TRIG` and `F_TRIG` keep their `M`.
 pub(crate) fn edge_memory_field(db: &dyn WorkspaceDataBase, name: Ident) -> Ident {
     Ident::new(db, CompactString::from(format!("{}$m", name.text(db))))
+}
+
+/// Is `field` an edge input's memory ([`edge_memory_field`])?
+pub(crate) fn is_edge_memory(db: &dyn WorkspaceDataBase, field: &MirStructField) -> bool {
+    field.name(db).text(db).ends_with("$m")
+}
+
+/// Is `field` what an async import's instance keeps of its call
+/// ([`async_field`] of [`hir::hir_ty::layout::Part::AsyncState`])?
+pub(crate) fn is_async_state(db: &dyn WorkspaceDataBase, field: &MirStructField) -> bool {
+    field.name(db).text(db).ends_with("$async")
 }
 
 pub fn lower_fb_type<'db>(
@@ -719,6 +734,14 @@ fn instance_struct<'db>(
             by_ref,
             constant: field.part == Part::Value
                 && var.qualifier(db).contains(hir::Qualifier::CONSTANT),
+            transient: field.part == Part::Value && hir::hir_ty::transient::is_transient(db, var),
+            handle: match field.part {
+                Part::Value => hir::hir_ty::transient::handle_type_name(db, var.spec(db).infer(db))
+                    .map(Into::into),
+                _ => None,
+            },
+            marked: field.part == Part::Value
+                && var.qualifier(db).contains(hir::Qualifier::TRANSIENT),
         });
     }
     Ok(MirType::Struct(MirStructType {

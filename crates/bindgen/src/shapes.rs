@@ -41,6 +41,10 @@ pub struct Var {
     /// The value it starts with, for an input a call may leave out: what
     /// is only passed with its case.
     pub start: Option<&'static str>,
+    /// Declared `{transient}`: the value belongs to the instance of the
+    /// component that made it, a handle or what a block knows of one, which
+    /// a new instance starts over.
+    pub transient: bool,
 }
 
 /// What a function gives back.
@@ -174,7 +178,8 @@ pub fn what(resolve: &Resolve, ty: Type) -> &'static str {
 /// The ST type of a scalar `ty`: a number or a BOOL, an enum, flags, a
 /// variant none of whose cases holds a value, an alias of one, a handle,
 /// which its resource's type names, a UDINT, or a stream's or a future's
-/// end, a UDINT. `None` for anything else.
+/// reading end, of the TYPE its interface names it with. `None` for
+/// anything else.
 pub fn scalar(resolve: &Resolve, ty: Type, here: Option<TypeOwner>) -> Option<String> {
     let ty = through_uses(resolve, ty);
     let elementary = match ty {
@@ -210,7 +215,22 @@ pub fn scalar(resolve: &Resolve, ty: Type, here: Option<TypeOwner>) -> Option<St
                     }
                 }
                 TypeDefKind::Resource => Some(named(resolve)),
-                TypeDefKind::Future(_) | TypeDefKind::Stream(_) => Some("UDINT".to_string()),
+                // The reading end, which a function takes or gives, of the
+                // TYPE the interface names it with (`BYTES_STREAM_READABLE`).
+                TypeDefKind::Future(payload) => Some(crate::end_type(
+                    resolve,
+                    here,
+                    crate::Carrier::Future,
+                    *payload,
+                    false,
+                )),
+                TypeDefKind::Stream(payload) => Some(crate::end_type(
+                    resolve,
+                    here,
+                    crate::Carrier::Stream,
+                    *payload,
+                    false,
+                )),
                 _ => None,
             };
         }
@@ -241,6 +261,7 @@ pub fn single(
         ty: st,
         flat,
         start: None,
+        transient: false,
     })
 }
 
@@ -265,6 +286,7 @@ pub fn result(
                 ty: st,
                 flat: 1,
                 start: None,
+                transient: false,
             })
             .ok_or_else(|| what(resolve, ty))
     };
@@ -275,6 +297,7 @@ pub fn result(
                 ty: st,
                 flat: 1,
                 start: None,
+                transient: false,
             }]),
             false => Shape::Return(st),
         });
@@ -284,6 +307,7 @@ pub fn result(
         ty: "BOOL".to_string(),
         flat: 1,
         start: None,
+        transient: false,
     };
     // A value of a STRUCT comes back whole, read by the generated code
     // ([`crate::lift`]).

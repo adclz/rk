@@ -12,6 +12,7 @@ PROFILE debug                       rk compile
 ├─ test-manifest                    the {test} functions
 ├─ debug-symbols                    a variable to its address
 ├─ retain-map
+├─ move-map
 ├─ rk.schedule
 └─ the memory layout                the same in both
 PROFILE release                     rk compile --release
@@ -19,6 +20,7 @@ PROFILE release                     rk compile --release
 ├─ name                             a function to its name
 ├─ debug-symbols                    a variable to its address
 ├─ retain-map
+├─ move-map
 ├─ rk.schedule
 └─ the memory layout                the same in both
 ```

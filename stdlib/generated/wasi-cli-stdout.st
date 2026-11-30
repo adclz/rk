@@ -2,6 +2,24 @@
 NAMESPACE INTERNAL Wasi
 	NAMESPACE Cli
 		NAMESPACE Stdout
+			/* The reading end of a stream of `u8`. */
+			TYPE {transient} BYTES_STREAM_READABLE : UDINT; END_TYPE
+
+			/* The writing end of a stream of `u8`. */
+			TYPE {transient} BYTES_STREAM_WRITABLE : UDINT; END_TYPE
+
+			/* The reading end of a future of `result<_, error-code>`. */
+			TYPE {transient} RESULT_FUTURE_READABLE : UDINT; END_TYPE
+
+			/* `write-via-stream` as the host takes it: `WRITE_VIA_STREAM` forgets
+			   `data`, which the host owns from the call on, then calls it. */
+			{extern 'wasi:cli/stdout@0.3.0' 'write-via-stream'}
+			FUNCTION PRIVATE WRITE_VIA_STREAM_RAW : RESULT_FUTURE_READABLE
+			VAR_INPUT
+				data : BYTES_STREAM_READABLE;
+			END_VAR
+			END_FUNCTION
+
 			/* Write the given stream to stdout.
 
 			   If the stream's writable end is dropped this function will either return
@@ -10,19 +28,23 @@ NAMESPACE INTERNAL Wasi
 
 			   Otherwise if there is an error the readable end of the stream will be
 			   dropped and this function will return an error-code. */
-			{extern 'wasi:cli/stdout@0.3.0' 'write-via-stream'}
-			FUNCTION WRITE_VIA_STREAM : UDINT
+			FUNCTION WRITE_VIA_STREAM : RESULT_FUTURE_READABLE
 			VAR_INPUT
-				data : UDINT;
+				data : BYTES_STREAM_READABLE;
 			END_VAR
+				// What the host takes to own: each variable kept between scans that
+				// holds it is set to 0 before the call, whose answer may take its
+				// number.
+				{wasm 'rk.forget' (params data)}
+				WRITE_VIA_STREAM := WRITE_VIA_STREAM_RAW(data := data);
 			END_FUNCTION
 
 			/* Makes a stream of `u8`, and gives its reading end, then its writing end. */
 			{extern 'wasi:cli/stdout@0.3.0' '[stream-new-0]write-via-stream'}
 			FUNCTION BYTES_STREAM_NEW
 			VAR_OUTPUT
-				readable : UDINT;
-				writable : UDINT;
+				readable : BYTES_STREAM_READABLE;
+				writable : BYTES_STREAM_WRITABLE;
 			END_VAR
 			END_FUNCTION
 
@@ -31,7 +53,7 @@ NAMESPACE INTERNAL Wasi
 			{extern async 'wasi:cli/stdout@0.3.0' '[stream-write-0]write-via-stream'}
 			FUNCTION_BLOCK BYTES_STREAM_WRITE
 			VAR_INPUT
-				stream : UDINT;
+				stream : BYTES_STREAM_WRITABLE;
 				data : STRING[4096];
 			END_VAR
 			VAR_OUTPUT
@@ -48,7 +70,7 @@ NAMESPACE INTERNAL Wasi
 			{extern async 'wasi:cli/stdout@0.3.0' '[stream-write-0]write-via-stream'}
 			FUNCTION_BLOCK BYTES_STREAM_WRITE_ARRAY
 			VAR_INPUT
-				stream : UDINT;
+				stream : BYTES_STREAM_WRITABLE;
 				data : REF_TO BYTE;
 				count : UDINT;
 			END_VAR
@@ -59,20 +81,42 @@ NAMESPACE INTERNAL Wasi
 			END_VAR
 			END_FUNCTION_BLOCK
 
-			/* Lets go of the stream's reading end, `stream`. */
+			/* Lets go of `stream` for `BYTES_STREAM_DROP_READABLE`. */
 			{extern 'wasi:cli/stdout@0.3.0' '[stream-drop-readable-0]write-via-stream'}
-			FUNCTION BYTES_STREAM_DROP_READABLE
+			FUNCTION PRIVATE BYTES_STREAM_DROP_READABLE_RAW
 			VAR_INPUT
-				stream : UDINT;
+				stream : BYTES_STREAM_READABLE;
 			END_VAR
 			END_FUNCTION
 
-			/* Lets go of the stream's writing end, `stream`. */
+			/* Lets go of the stream's reading end, `stream`. Each variable of its TYPE
+			   kept between scans that holds it is set to 0 first: the instance may
+			   give its number to a later handle. */
+			FUNCTION BYTES_STREAM_DROP_READABLE
+			VAR_INPUT
+				stream : BYTES_STREAM_READABLE;
+			END_VAR
+				{wasm 'rk.forget' (params stream)}
+				BYTES_STREAM_DROP_READABLE_RAW(stream := stream);
+			END_FUNCTION
+
+			/* Lets go of `stream` for `BYTES_STREAM_DROP_WRITABLE`. */
 			{extern 'wasi:cli/stdout@0.3.0' '[stream-drop-writable-0]write-via-stream'}
+			FUNCTION PRIVATE BYTES_STREAM_DROP_WRITABLE_RAW
+			VAR_INPUT
+				stream : BYTES_STREAM_WRITABLE;
+			END_VAR
+			END_FUNCTION
+
+			/* Lets go of the stream's writing end, `stream`. Each variable of its TYPE
+			   kept between scans that holds it is set to 0 first: the instance may
+			   give its number to a later handle. */
 			FUNCTION BYTES_STREAM_DROP_WRITABLE
 			VAR_INPUT
-				stream : UDINT;
+				stream : BYTES_STREAM_WRITABLE;
 			END_VAR
+				{wasm 'rk.forget' (params stream)}
+				BYTES_STREAM_DROP_WRITABLE_RAW(stream := stream);
 			END_FUNCTION
 
 			/* The bytes `IN` holds, which `BYTES_STREAM_WRITER` counts. */
@@ -104,41 +148,53 @@ NAMESPACE INTERNAL Wasi
 				REQ : BOOL;
 				/* The text to write. */
 				IN : STRING[4096];
-				/* A rising edge ends the stream, once no write is under way. */
+				/* A rising edge ends the stream, once no write is under way, or before it
+				   opens: a request after it is an error. */
 				CLOSE : BOOL;
 			END_VAR
 			VAR_OUTPUT
-				/* The stream's reading end, to hand to the function that reads it. */
-				readable : UDINT;
+				/* The stream's reading end, to hand to the function that reads it. A new
+				   instance of the component makes a new one, to hand over again. */
+				readable : BYTES_STREAM_READABLE;
 				/* TRUE while the reader has not taken all of `IN`. */
 				BUSY : BOOL;
 				/* TRUE in the call where the reader has taken all of `IN`, at once for an
 				   empty text. */
 				DONE : BOOL;
-				/* TRUE once a write finds the reader gone, or a request comes after
-				   `CLOSE`: the stream does not open again. */
+				/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
+				   or a new instance of the component cut the write under way, and until
+				   the next request. The stream does not open again after `CLOSE`, nor in
+				   the same instance of the component once the reader went, and a request
+				   then turns it TRUE again. */
 				ERROR : BOOL;
 			END_VAR
 			VAR
-				writable : UDINT;
+				writable : BYTES_STREAM_WRITABLE;
 				requested : BOOL;
 				closing : BOOL;
 				shut : BOOL;
 				closed : BOOL;
+				{transient} gone : BOOL;
 				rest : STRING[4096];
 				write : BYTES_STREAM_WRITE;
 			END_VAR
 			VAR_TEMP
 				again : BOOL;
 			END_VAR
-				IF writable = 0 AND NOT closed THEN
+				// A new instance of the component cut the write under way: the
+				// stream went with the old one, and the request ends with ERROR.
+				IF BUSY AND writable = 0 THEN
+					BUSY := FALSE;
+					ERROR := TRUE;
+				END_IF;
+				IF writable = 0 AND NOT closed AND NOT gone THEN
 					BYTES_STREAM_NEW(readable => readable, writable => writable);
 				END_IF;
 				DONE := FALSE;
 				// An edge while BUSY is ignored.
 				IF REQ AND NOT requested AND NOT BUSY THEN
-					ERROR := closed;
-					IF NOT closed THEN
+					ERROR := closed OR gone;
+					IF NOT (closed OR gone) THEN
 						// A write of no bytes asks the reader whether it is ready,
 						// which it may answer late: an empty text is done here.
 						IF BYTES_STREAM_TEXT_LEN(IN) = 0 THEN
@@ -162,7 +218,7 @@ NAMESPACE INTERNAL Wasi
 								// The reader left: the writing end goes too.
 								BYTES_STREAM_DROP_WRITABLE(stream := writable);
 								writable := 0;
-								closed := TRUE;
+								gone := TRUE;
 								BUSY := FALSE;
 								ERROR := TRUE;
 							ELSIF write.written < BYTES_STREAM_TEXT_LEN(rest) THEN
@@ -230,7 +286,8 @@ NAMESPACE INTERNAL Wasi
 				REQ : BOOL;
 				/* How many bytes of `IN` a request writes, from its first on. */
 				COUNT : UDINT;
-				/* A rising edge ends the stream, once no write is under way. */
+				/* A rising edge ends the stream, once no write is under way, or before it
+				   opens: a request after it is an error. */
 				CLOSE : BOOL;
 			END_VAR
 			VAR_IN_OUT
@@ -239,23 +296,28 @@ NAMESPACE INTERNAL Wasi
 				IN : ARRAY[*] OF BYTE;
 			END_VAR
 			VAR_OUTPUT
-				/* The stream's reading end, to hand to the function that reads it. */
-				readable : UDINT;
+				/* The stream's reading end, to hand to the function that reads it. A new
+				   instance of the component makes a new one, to hand over again. */
+				readable : BYTES_STREAM_READABLE;
 				/* TRUE while the reader has not taken all `COUNT` bytes. */
 				BUSY : BOOL;
 				/* TRUE in the call where the reader has taken all `COUNT` bytes, at once
 				   for none. */
 				DONE : BOOL;
-				/* TRUE once a write finds the reader gone, or a request comes after
-				   `CLOSE`: the stream does not open again. */
+				/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
+				   or a new instance of the component cut the write under way, and until
+				   the next request. The stream does not open again after `CLOSE`, nor in
+				   the same instance of the component once the reader went, and a request
+				   then turns it TRUE again. */
 				ERROR : BOOL;
 			END_VAR
 			VAR
-				writable : UDINT;
+				writable : BYTES_STREAM_WRITABLE;
 				requested : BOOL;
 				closing : BOOL;
 				shut : BOOL;
 				closed : BOOL;
+				{transient} gone : BOOL;
 				total : UDINT;
 				sent : UDINT;
 				base : LINT;
@@ -265,14 +327,20 @@ NAMESPACE INTERNAL Wasi
 				again : BOOL;
 				offset : LINT;
 			END_VAR
-				IF writable = 0 AND NOT closed THEN
+				// A new instance of the component cut the write under way: the
+				// stream went with the old one, and the request ends with ERROR.
+				IF BUSY AND writable = 0 THEN
+					BUSY := FALSE;
+					ERROR := TRUE;
+				END_IF;
+				IF writable = 0 AND NOT closed AND NOT gone THEN
 					BYTES_STREAM_NEW(readable => readable, writable => writable);
 				END_IF;
 				DONE := FALSE;
 				// An edge while BUSY is ignored.
 				IF REQ AND NOT requested AND NOT BUSY THEN
-					ERROR := closed;
-					IF NOT closed THEN
+					ERROR := closed OR gone;
+					IF NOT (closed OR gone) THEN
 						// A write of no bytes asks the reader whether it is ready,
 						// which it may answer late: none is done here.
 						IF COUNT = 0 THEN
@@ -302,7 +370,7 @@ NAMESPACE INTERNAL Wasi
 								// The reader left: the writing end goes too.
 								BYTES_STREAM_DROP_WRITABLE(stream := writable);
 								writable := 0;
-								closed := TRUE;
+								gone := TRUE;
 								BUSY := FALSE;
 								ERROR := TRUE;
 							ELSIF write.written < total - sent THEN
@@ -337,7 +405,7 @@ NAMESPACE INTERNAL Wasi
 			{extern async 'wasi:cli/stdout@0.3.0' '[future-read-1]write-via-stream'}
 			FUNCTION_BLOCK RESULT_FUTURE_READ
 			VAR_INPUT
-				future : UDINT;
+				future : RESULT_FUTURE_READABLE;
 			END_VAR
 			VAR_OUTPUT
 				DONE : BOOL;
@@ -346,12 +414,23 @@ NAMESPACE INTERNAL Wasi
 			END_VAR
 			END_FUNCTION_BLOCK
 
-			/* Lets go of the future's reading end, `future`. */
+			/* Lets go of `future` for `RESULT_FUTURE_DROP_READABLE`. */
 			{extern 'wasi:cli/stdout@0.3.0' '[future-drop-readable-1]write-via-stream'}
+			FUNCTION PRIVATE RESULT_FUTURE_DROP_READABLE_RAW
+			VAR_INPUT
+				future : RESULT_FUTURE_READABLE;
+			END_VAR
+			END_FUNCTION
+
+			/* Lets go of the future's reading end, `future`. Each variable of its TYPE
+			   kept between scans that holds it is set to 0 first: the instance may
+			   give its number to a later handle. */
 			FUNCTION RESULT_FUTURE_DROP_READABLE
 			VAR_INPUT
-				future : UDINT;
+				future : RESULT_FUTURE_READABLE;
 			END_VAR
+				{wasm 'rk.forget' (params future)}
+				RESULT_FUTURE_DROP_READABLE_RAW(future := future);
 			END_FUNCTION
 
 			/* Reads the value the future holds, which comes back after `DONE`, then
@@ -359,7 +438,7 @@ NAMESPACE INTERNAL Wasi
 			   call with `future` 0 does nothing. */
 			FUNCTION_BLOCK RESULT_FUTURE_GET
 			VAR_IN_OUT
-				future : UDINT;
+				future : RESULT_FUTURE_READABLE;
 			END_VAR
 			VAR_OUTPUT
 				DONE : BOOL;
@@ -391,7 +470,8 @@ NAMESPACE INTERNAL Wasi
 				REQ : BOOL;
 				/* The text to write. */
 				IN : STRING[4096];
-				/* A rising edge ends the stream, once no write is under way. */
+				/* A rising edge ends the stream, once no write is under way, or before it
+				   opens: a request after it is an error. */
 				CLOSE : BOOL;
 			END_VAR
 			VAR_OUTPUT
@@ -401,8 +481,12 @@ NAMESPACE INTERNAL Wasi
 				   empty text. */
 				DONE : BOOL;
 				/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
-				   or the `result<_, error-code>` from `write-via-stream` is an error,
-				   whose `error-code` is in `ERRORID`. */
+				   a new instance of the component cut the request under way, or the
+				   `result<_, error-code>` from `write-via-stream` is an error, whose
+				   `error-code` is in `ERRORID`. It stays TRUE until the next request,
+				   which turns it TRUE again after `CLOSE`, and in the same instance of the
+				   component once the reader went or the `result<_, error-code>` was an
+				   error. */
 				ERROR : BOOL;
 				/* The `error-code` of the `result<_, error-code>` from `write-via-stream`,
 				   when it is an error, which turns `ERROR` TRUE. */
@@ -412,16 +496,36 @@ NAMESPACE INTERNAL Wasi
 				ENDED : BOOL;
 			END_VAR
 			VAR
-				open : BOOL;
+				{transient} open : BOOL;
+				requested : BOOL;
+				closed : BOOL;
 				stream : BYTES_STREAM_WRITER;
-				future : UDINT;
-				answer : RESULT_FUTURE_GET;
+				future : RESULT_FUTURE_READABLE;
+				{transient} answer : RESULT_FUTURE_GET;
 			END_VAR
-				// The stream, made at the first request and handed to the function.
-				IF REQ AND NOT open THEN
-					stream(REQ := FALSE, IN := IN, CLOSE := FALSE);
-					future := Wasi.Cli.Stdout.WRITE_VIA_STREAM(data := stream.readable);
-					open := TRUE;
+				DONE := FALSE;
+				// A new instance of the component cut the request under way: the
+				// stream went with the old one, and the request ends with ERROR.
+				IF BUSY AND NOT open THEN
+					BUSY := FALSE;
+					ERROR := TRUE;
+				END_IF;
+				// The stream, made at the first request and handed to the function,
+				// and again at the first request a new instance of the component
+				// sees. After CLOSE, none is made, and a request is an error.
+				IF REQ AND NOT requested AND NOT open THEN
+					IF closed THEN
+						ERROR := TRUE;
+					ELSE
+						stream(REQ := FALSE, IN := IN, CLOSE := FALSE);
+						future := Wasi.Cli.Stdout.WRITE_VIA_STREAM(data := stream.readable);
+						ENDED := FALSE;
+						open := TRUE;
+					END_IF;
+				END_IF;
+				requested := REQ;
+				IF CLOSE THEN
+					closed := TRUE;
 				END_IF;
 				IF open THEN
 					stream(REQ := REQ, IN := IN, CLOSE := CLOSE);
@@ -447,7 +551,8 @@ NAMESPACE INTERNAL Wasi
 				REQ : BOOL;
 				/* How many bytes of `IN` a request writes, from its first on. */
 				COUNT : UDINT;
-				/* A rising edge ends the stream, once no write is under way. */
+				/* A rising edge ends the stream, once no write is under way, or before it
+				   opens: a request after it is an error. */
 				CLOSE : BOOL;
 			END_VAR
 			VAR_IN_OUT
@@ -462,8 +567,12 @@ NAMESPACE INTERNAL Wasi
 				   for none. */
 				DONE : BOOL;
 				/* TRUE once a write finds the reader gone, a request comes after `CLOSE`,
-				   or the `result<_, error-code>` from `write-via-stream` is an error,
-				   whose `error-code` is in `ERRORID`. */
+				   a new instance of the component cut the request under way, or the
+				   `result<_, error-code>` from `write-via-stream` is an error, whose
+				   `error-code` is in `ERRORID`. It stays TRUE until the next request,
+				   which turns it TRUE again after `CLOSE`, and in the same instance of the
+				   component once the reader went or the `result<_, error-code>` was an
+				   error. */
 				ERROR : BOOL;
 				/* The `error-code` of the `result<_, error-code>` from `write-via-stream`,
 				   when it is an error, which turns `ERROR` TRUE. */
@@ -473,16 +582,36 @@ NAMESPACE INTERNAL Wasi
 				ENDED : BOOL;
 			END_VAR
 			VAR
-				open : BOOL;
+				{transient} open : BOOL;
+				requested : BOOL;
+				closed : BOOL;
 				stream : BYTES_STREAM_ARRAY_WRITER;
-				future : UDINT;
-				answer : RESULT_FUTURE_GET;
+				future : RESULT_FUTURE_READABLE;
+				{transient} answer : RESULT_FUTURE_GET;
 			END_VAR
-				// The stream, made at the first request and handed to the function.
-				IF REQ AND NOT open THEN
-					stream(REQ := FALSE, COUNT := COUNT, CLOSE := FALSE, IN := IN);
-					future := Wasi.Cli.Stdout.WRITE_VIA_STREAM(data := stream.readable);
-					open := TRUE;
+				DONE := FALSE;
+				// A new instance of the component cut the request under way: the
+				// stream went with the old one, and the request ends with ERROR.
+				IF BUSY AND NOT open THEN
+					BUSY := FALSE;
+					ERROR := TRUE;
+				END_IF;
+				// The stream, made at the first request and handed to the function,
+				// and again at the first request a new instance of the component
+				// sees. After CLOSE, none is made, and a request is an error.
+				IF REQ AND NOT requested AND NOT open THEN
+					IF closed THEN
+						ERROR := TRUE;
+					ELSE
+						stream(REQ := FALSE, COUNT := COUNT, CLOSE := FALSE, IN := IN);
+						future := Wasi.Cli.Stdout.WRITE_VIA_STREAM(data := stream.readable);
+						ENDED := FALSE;
+						open := TRUE;
+					END_IF;
+				END_IF;
+				requested := REQ;
+				IF CLOSE THEN
+					closed := TRUE;
 				END_IF;
 				IF open THEN
 					stream(REQ := REQ, COUNT := COUNT, CLOSE := CLOSE, IN := IN);
@@ -501,5 +630,7 @@ NAMESPACE INTERNAL Wasi
 	END_NAMESPACE
 END_NAMESPACE
 /* Not generated:
-   - `BYTES_STREAM_CANCEL_WRITE`: a cancel blocks the scan.
-   - `RESULT_FUTURE_CANCEL_READ`: a cancel blocks the scan. */
+   - `BYTES_STREAM_CANCEL_WRITE`: rk has no asynchronous cancel yet, and a
+     synchronous one traps on an end a copy waits on.
+   - `RESULT_FUTURE_CANCEL_READ`: rk has no asynchronous cancel yet, and a
+     synchronous one traps on an end a copy waits on. */

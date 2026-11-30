@@ -189,11 +189,11 @@ Both draw the same line.
 ## Reopening a library namespace
 
 A workspace file may reopen `Std.Convert` (or any library namespace) and add to it.
-Declaring a POU the library ALREADY defines is `E0102`, reported on the workspace declaration with the library's as the related span:
+Declaring a POU the library ALREADY defines is `E0102`, or `E0117` for a FUNCTION that takes and gives what the library's does, reported on the workspace declaration with the library's as the related span:
 
-```iecst expect=E0102
+```iecst expect=E0117
 NAMESPACE Std.Convert                // the stdlib already has this one
-	FUNCTION LINT_TO_DINT : DINT     // E0102: duplicate name
+	FUNCTION LINT_TO_DINT : DINT     // E0117: duplicate overload
 		VAR_INPUT IN : LINT; END_VAR
 		LINT_TO_DINT := 999;
 	END_FUNCTION
@@ -201,7 +201,7 @@ END_NAMESPACE
 ```
 
 The error lands on the workspace side whichever file the compiler reads first — the library is never the one told to rename.
-A duplicate between two WORKSPACE files is the same `E0102`.
+A duplicate between two WORKSPACE files is the same error.
 
 What the workspace adds is the workspace's: the library's own code does not see it.
 A library sees its own declarations and the standard library's, nothing of another library or of the workspace (`E1008`).

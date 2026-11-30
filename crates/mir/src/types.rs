@@ -136,6 +136,19 @@ pub struct MirStructField {
     /// A member the instance's POU declares `CONSTANT`: no host writes its
     /// bytes ([`crate::MirModule::constant_ranges`]).
     pub constant: bool,
+    /// A member declared `{transient}`, or of a TYPE marked so: what it holds
+    /// belongs to the instance of the component that made it, and a new one
+    /// starts it over ([`crate::MirModule::move_map`]).
+    pub transient: bool,
+    /// The TYPE marked `{transient}` the member's values are handles of, an
+    /// array's elements' too, by its name: where `rk.forget` looks
+    /// ([`crate::MirModule::handle_cells`]). `None` for any other member, one
+    /// declared `{transient}` itself among them.
+    pub handle: Option<compact_str::CompactString>,
+    /// A member declared `{transient}` itself, whatever its type: it starts
+    /// over at a move by the program's choice, and the handles it holds
+    /// close with the old instance ([`debug_format::MoveMap::resources`]).
+    pub marked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

@@ -31,6 +31,34 @@ fn overloaded_functions_execute_independently(mut with_db: db::RootDatabase) {
     assert_eq!(result, 18, "add/1(10) = 11, add/2(3, 4) = 7");
 }
 
+// A handle's TYPE beside the type it is declared of: `Close(SOCKET)` and
+// `Close(UDINT)` are two overloads, lowered to two symbols, and a call
+// routes by what it passes, another name of the TYPE among them.
+#[rstest]
+fn a_handle_s_type_and_its_base_are_two_overloads(mut with_db: db::RootDatabase) {
+    let source = r#"
+        TYPE {transient} SOCKET : UDINT; PEER : SOCKET; END_TYPE
+
+        FUNCTION Close : INT
+        VAR_INPUT s : SOCKET; END_VAR
+            Close := 1;
+        END_FUNCTION
+
+        FUNCTION Close : INT
+        VAR_INPUT s : UDINT; END_VAR
+            Close := 2;
+        END_FUNCTION
+
+        FUNCTION test : INT
+        VAR socket : SOCKET; peer : PEER; n : UDINT := 7; END_VAR
+            test := 100 * Close(s := socket) + 10 * Close(s := n) + Close(s := peer);
+        END_FUNCTION
+    "#;
+
+    let result: i32 = super::run(&mut with_db, source, "test", ());
+    assert_eq!(result, 121, "SOCKET, UDINT, then PEER, which is SOCKET");
+}
+
 // Overloading works for non-integer types too — two REAL overloads, one per
 // arity, each lowered and called independently.
 #[rstest]

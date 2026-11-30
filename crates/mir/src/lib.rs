@@ -90,6 +90,14 @@ pub struct MirModule {
     pub constant_ranges: Vec<(u32, u32)>,
     pub constant_ranges_at: u32,
 
+    /// What `restore-retain` writes back: the retain map's ranges, sorted
+    /// and joined, `[from, to)` from the start of the retain band each. The
+    /// rest of the band, what a retained instance holds that is not
+    /// retained, keeps the value `__init` gave it. Held as a table of `u32`
+    /// pairs at [`Self::retain_runs_at`], past the variables.
+    pub retain_runs: Vec<(u32, u32)>,
+    pub retain_runs_at: u32,
+
     /// Resolved task schedule of the module's CONFIGURATION; `None` without one.
     pub schedule: Option<schedule::MirSchedule>,
 
@@ -108,6 +116,17 @@ pub struct MirModule {
     /// Per-field RETAIN map: which byte ranges of the retain band persist
     /// (see `retain_map`), emitted as the `retain-map` section.
     pub retain_map: debug_format::RetainMap,
+
+    /// What a new instance of the component takes over from the one it
+    /// replaces, and the words that tell when it may, emitted as the
+    /// `move-map` section in every build.
+    pub move_map: debug_format::MoveMap,
+
+    /// The cells of each TYPE marked `{transient}` among the variables kept
+    /// between scans, by the TYPE's name: where `rk.forget` looks for a
+    /// handle the program gave up ([`stmt::MirStmt::Forget`]). Sorted by
+    /// name; a TYPE no such variable holds has no entry.
+    pub handle_cells: Vec<HandleCells>,
 
     /// Which located (`AT %…`) variable sits where inside the three bands,
     /// emitted as the `located-map` section. Empty when the workspace
@@ -133,6 +152,30 @@ pub struct MirModule {
     /// variable, a parameter, a field or an element: the longest string a
     /// host can write into a STRING a call passes.
     pub largest_string: u32,
+}
+
+/// The cells of one TYPE marked `{transient}` among the variables kept
+/// between scans ([`MirModule::handle_cells`]): each of its values that a
+/// global, a program, an instance or a STRUCT in them holds, an array's
+/// elements included.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandleCells {
+    /// The TYPE, by its path from the root and its name
+    /// ([`hir::hir_ty::transient::handle_type_name`]).
+    pub ty: compact_str::CompactString,
+    /// The elementary type its values are stored as: how a cell is read.
+    pub elementary: types::MirElementary,
+    /// Where they are, in runs: `count` cells `stride` bytes apart from
+    /// `addr`, in the order of their addresses.
+    pub runs: Vec<CellRun>,
+}
+
+/// `count` cells, `stride` bytes apart, from `addr` ([`HandleCells`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CellRun {
+    pub addr: u32,
+    pub count: u32,
+    pub stride: u32,
 }
 
 /// Instance type layout for a FUNCTION_BLOCK or CLASS.

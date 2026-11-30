@@ -369,6 +369,14 @@ const PSEUDO: &[&str] = &["nop", "cast"];
 /// into an integer of any type.
 pub const ARRAY: &[&str] = &["array.dimensions", "array.lower_bound", "array.upper_bound"];
 
+/// A handle the program has given up, forgotten: its operand is a value of
+/// a TYPE marked `{transient}`, and every variable of that TYPE kept
+/// between scans that holds the same number is set to 0, so that none
+/// names whatever the instance hands that number to next. rk-bindgen
+/// writes it in a resource's drop and after a call that gives the host a
+/// handle to own.
+pub const FORGET: &str = "rk.forget";
+
 /// Whether the emitter does something DEFINED with `name` as written.
 pub fn known(name: &str) -> bool {
     PSEUDO.contains(&name)
@@ -376,6 +384,7 @@ pub fn known(name: &str) -> bool {
         || RK_PSEUDO.contains(&name)
         || RK_BYTE_SWAP.contains(&name)
         || ARRAY.contains(&name)
+        || name == FORGET
         || BUILTINS.iter().any(|(n, _, _)| *n == name)
 }
 
@@ -711,6 +720,35 @@ pub fn check_signature<'db>(
                 true => "(an array, an integer) -> an integer".to_string(),
                 false => "(an array) -> an integer".to_string(),
             },
+            format!("({}) -> {result}", given.join(", ")),
+        );
+    }
+
+    // A handle given up: one value of a TYPE marked `{transient}`, which
+    // names the variables to look in, an integer, and no result.
+    if name == FORGET {
+        let fits = match params {
+            [(_, ty)] => {
+                ty.transient_identity(db).is_some()
+                    && operand_lanes(db, *ty)
+                        .is_some_and(|lanes| matches!(lanes[..], [Lane::I32] | [Lane::I64]))
+            }
+            _ => false,
+        } && result.is_none();
+        if fits {
+            return None;
+        }
+        let given: Vec<String> = params
+            .iter()
+            .map(|(ident, ty)| format!("{}: {}", ident.text(db), ty.type_name(db)))
+            .collect();
+        let result = match &result {
+            Some((ident, ty)) => format!("{}: {}", ident.text(db), ty.type_name(db)),
+            None => "nothing".to_string(),
+        };
+        return mismatch(
+            &name,
+            "(a value of a TYPE marked `{transient}`) -> nothing".to_string(),
             format!("({}) -> {result}", given.join(", ")),
         );
     }

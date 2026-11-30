@@ -520,7 +520,7 @@ fn a_future_of_each_scalar_crosses() {
         (String::new(), String::new(), String::new(), Vec::new());
     for (ty, _, read, value) in SCALARS {
         vars.push_str(&format!(
-            "    h_{ty} : UDINT;\n    r_{ty} : Acme.Values.Values.{read}_FUTURE_READ;\n    \
+            "    h_{ty} : Acme.Values.Values.{read}_FUTURE_READABLE;\n    r_{ty} : Acme.Values.Values.{read}_FUTURE_READ;\n    \
              ok_{ty} : BOOL;\n"
         ));
         starts.push_str(&format!(
@@ -974,8 +974,8 @@ FUNCTION_BLOCK test_feed
 VAR_OUTPUT DONE : BOOL; END_VAR
 VAR
     started : BOOL;
-    tail : UDINT;
-    later : UDINT;
+    tail : Acme.Feed.Feed.BYTES_STREAM_READABLE;
+    later : Acme.Feed.Feed.U32_FUTURE_READABLE;
     bytes : Acme.Feed.Feed.BYTES_STREAM_READ_ARRAY;
     value : Acme.Feed.Feed.U32_FUTURE_READ;
     received : ARRAY[0..15] OF BYTE;
@@ -984,7 +984,7 @@ VAR
     counted : BOOL;
     closing : BOOL;
     ended : BOOL;
-    ready : UDINT;
+    ready : Acme.Feed.Feed.UNIT_FUTURE_READABLE;
     signal : Acme.Feed.Feed.UNIT_FUTURE_READ;
     signalled : BOOL;
 END_VAR
@@ -1045,8 +1045,8 @@ FUNCTION_BLOCK test_sink
 VAR_OUTPUT DONE : BOOL; END_VAR
 VAR
     started : BOOL;
-    readable : UDINT;
-    writable : UDINT;
+    readable : Acme.Feed.Feed.BYTES_STREAM_READABLE;
+    writable : Acme.Feed.Feed.BYTES_STREAM_WRITABLE;
     write : Acme.Feed.Feed.BYTES_STREAM_WRITE;
     written : BOOL;
 END_VAR
@@ -1206,8 +1206,8 @@ FUNCTION_BLOCK test_cancelled_read
 VAR_OUTPUT DONE : BOOL; END_VAR
 VAR
     started : BOOL;
-    readable : UDINT;
-    writable : UDINT;
+    readable : Acme.Wait.Wait.BYTES_STREAM_READABLE;
+    writable : Acme.Wait.Wait.BYTES_STREAM_WRITABLE;
     stop : Acme.Wait.Wait.STOP_LISTENING;
 END_VAR
     IF NOT started THEN
@@ -1229,7 +1229,7 @@ FUNCTION_BLOCK test_cancelled_write
 VAR_OUTPUT DONE : BOOL; END_VAR
 VAR
     started : BOOL;
-    unread : UDINT;
+    unread : Acme.Wait.Wait.BYTES_STREAM_READABLE;
     stop : Acme.Wait.Wait.STOP_FLOODING;
 END_VAR
     IF NOT started THEN
@@ -1253,7 +1253,7 @@ FUNCTION_BLOCK test_reader_left
 VAR_OUTPUT DONE : BOOL; END_VAR
 VAR
     opened : BOOL;
-    unread : UDINT;
+    unread : Acme.Wait.Wait.BYTES_STREAM_READABLE;
 END_VAR
     IF NOT opened THEN
         unread := Acme.Wait.Wait.OPEN();
@@ -1298,8 +1298,8 @@ FUNCTION_BLOCK test_get_reads_once
 VAR_OUTPUT DONE : BOOL; END_VAR
 VAR
     started : BOOL;
-    later : UDINT;
-    ready : UDINT;
+    later : Acme.Feed.Feed.U32_FUTURE_READABLE;
+    ready : Acme.Feed.Feed.UNIT_FUTURE_READABLE;
     value : Acme.Feed.Feed.U32_FUTURE_GET;
     signal : Acme.Feed.Feed.UNIT_FUTURE_GET;
     got : BOOL;
@@ -1336,8 +1336,8 @@ FUNCTION_BLOCK test_get_lets_go
 VAR_OUTPUT DONE : BOOL; END_VAR
 VAR
     started : BOOL;
-    later : UDINT;
-    kept : UDINT;
+    later : Acme.Feed.Feed.U32_FUTURE_READABLE;
+    kept : Acme.Feed.Feed.U32_FUTURE_READABLE;
     value : Acme.Feed.Feed.U32_FUTURE_GET;
 END_VAR
     IF NOT started THEN
@@ -1357,7 +1357,7 @@ FUNCTION_BLOCK test_read_keeps
 VAR_OUTPUT DONE : BOOL; END_VAR
 VAR
     started : BOOL;
-    later : UDINT;
+    later : Acme.Feed.Feed.U32_FUTURE_READABLE;
     value : Acme.Feed.Feed.U32_FUTURE_READ;
 END_VAR
     IF NOT started THEN
@@ -1449,7 +1449,8 @@ FUNCTION_BLOCK test_reader_lets_go_when_its_writer_left
 VAR_OUTPUT DONE : BOOL; END_VAR
 VAR
     step : INT;
-    status, held : UDINT;
+    status : UDINT;
+    held : Acme.Feed.Feed.BYTES_STREAM_READABLE;
     r : Acme.Feed.Feed.TAIL_READER;
 END_VAR
     CASE step OF
@@ -1478,7 +1479,7 @@ FUNCTION_BLOCK test_reader_lets_go_on_close
 VAR_OUTPUT DONE : BOOL; END_VAR
 VAR
     step : INT;
-    held : UDINT;
+    held : Acme.Feed.Feed.BYTES_STREAM_READABLE;
     r : Acme.Feed.Feed.TAIL_READER;
 END_VAR
     CASE step OF
@@ -1919,7 +1920,7 @@ FUNCTION_BLOCK test_writer_lets_go_when_its_reader_left
 VAR_OUTPUT DONE : BOOL; END_VAR
 VAR
     started : BOOL;
-    held : UDINT;
+    held : Acme.Drain.Drain.BYTES_STREAM_WRITABLE;
     w : Acme.Drain.Drain.BYTES_STREAM_WRITER;
 END_VAR
     IF NOT started THEN
@@ -2012,21 +2013,24 @@ END_VAR
 END_FUNCTION_BLOCK
 
 {test}
-FUNCTION_BLOCK test_function_writer_waits_for_a_request
+FUNCTION_BLOCK test_function_writer_closed_before_a_request
 VAR_OUTPUT DONE : BOOL; END_VAR
 VAR
     w : Acme.Drain.Drain.TAKE_WRITER;
     cycles : INT;
 END_VAR
-    // A CLOSE before any request ends no stream: there is none yet, and
-    // the first request makes one and writes it.
+    // A CLOSE before any request opens nothing, and does nothing more: the
+    // request after it is an error, and writes nothing.
     cycles := cycles + 1;
     IF cycles < 4 THEN
         w(CLOSE := TRUE);
+        IF w.ERROR OR w.BUSY OR w.DONE THEN
+            __RAISE('a CLOSE alone did something');
+        END_IF;
     ELSE
         w(REQ := TRUE, IN := 'x', CLOSE := FALSE);
-        IF w.ERROR OR NOT w.DONE THEN
-            __RAISE('a CLOSE before any request ended the stream');
+        IF NOT w.ERROR OR w.BUSY OR w.DONE THEN
+            __RAISE('a request after CLOSE is no error');
         END_IF;
         DONE := TRUE;
     END_IF;
@@ -2050,7 +2054,8 @@ END_FUNCTION_BLOCK
 /// A function's writer, `<NAME>_WRITER`, makes the stream the function
 /// takes at the first request, calls the function with it and with its
 /// other inputs, writes it, and gives the value of the future the function
-/// answers with once it comes; nothing happens before a request.
+/// answers with once it comes; a CLOSE before any request opens nothing,
+/// and a request after it is an error.
 #[test]
 fn a_function_s_writer_opens_writes_and_reads_the_answer() {
     super::disable_stdlib();
@@ -2062,8 +2067,8 @@ fn a_function_s_writer_opens_writes_and_reads_the_answer() {
     write(&ws, &[("main.st", FUNCTION_WRITER_TESTS)]);
     let _builds = super::Builds::of(&ws);
     tested(&ws, Some("test_function_writer_answers")).expect("the text goes, the answer comes");
-    tested(&ws, Some("test_function_writer_waits_for_a_request"))
-        .expect("nothing opens before a request");
+    tested(&ws, Some("test_function_writer_closed_before_a_request"))
+        .expect("a request after an early CLOSE is an error");
     tested(
         &ws,
         Some("test_function_writer_is_busy_while_the_reader_waits"),
