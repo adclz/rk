@@ -110,3 +110,29 @@ An output of the variable's own type is an exact match.
 An output that widens into the variable is a widening, as for an argument.
 An overload whose output does not convert into the variable is not a candidate.
 A call that writes none of the outputs the overloads differ in is ambiguous (`E0809`).
+
+## Handles
+
+A `TYPE` marked `{transient}` converts to no other type, so an overload may take it beside the type it is declared of, and a call picks by what it passes:
+
+```iecst
+TYPE {transient} SOCKET : UDINT; END_TYPE
+
+FUNCTION Close : INT
+VAR_INPUT s : SOCKET; END_VAR
+    Close := 1;
+END_FUNCTION
+
+FUNCTION Close : INT
+VAR_INPUT s : UDINT; END_VAR
+    Close := 2;
+END_FUNCTION
+
+FUNCTION Example : INT
+VAR socket : SOCKET; count : UDINT; END_VAR
+    Example := Close(s := socket) + Close(s := count) + Close(s := UDINT#0);
+END_FUNCTION
+```
+
+Another name of the `TYPE`, `PEER : SOCKET`, is the `TYPE`, and a `TYPE` declared of `UDINT` with no mark is `UDINT`: an overload for one of those beside these is a duplicate (`E0102`).
+`0` is no handle of `SOCKET` and a number of `UDINT`, and both overloads take it: `Close(s := 0)` is ambiguous (`E0809`), and `UDINT#0` picks the number.
