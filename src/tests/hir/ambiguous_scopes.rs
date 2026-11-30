@@ -66,16 +66,20 @@ fn duplicate_in_same_namespace_is_one_error_not_ambiguity(mut with_db: RootDatab
         END_FUNCTION
     "#;
     assert_snapshot!(test_diagnostics(&mut with_db, &[source]), @r"
-    [E0102] Error: duplicate name
+    [E0117] Error: duplicate overload
        ,-[ file:///test0.st:9:22 ]
        |
      3 |             FUNCTION SharedName : INT
        |                      ^^^^^|^^^^
-       |                           `------ FUNCTION 'SharedName' is already declared here
+       |                           `------ 'SharedName() : INT' is declared here
        |
      9 |             FUNCTION SharedName : INT
        |                      ^^^^^|^^^^
-       |                           `------ FUNCTION 'SharedName' is declared twice
+       |                           `------ 'SharedName() : INT' repeats an overload
+       |
+       | Help: change what one of them takes or gives, or rename it
+       |
+       | Note: overloads are told apart by the types they take and give
     ---'
     ");
 }

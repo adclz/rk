@@ -146,17 +146,114 @@ END_FUNCTION
 "#;
 
     assert_snapshot!(test_diagnostics(&mut with_db, &[source]), @r"
-    [E0102] Error: duplicate name
+    [E0117] Error: duplicate overload
        ,-[ file:///test0.st:7:10 ]
        |
      2 | FUNCTION foo : INT
        |          ^|^
-       |           `--- FUNCTION 'foo' is already declared here
+       |           `--- 'foo(a := INT) : INT' is declared here
        |
      7 | FUNCTION foo : INT
        |          ^|^
-       |           `--- FUNCTION 'foo' is declared twice
+       |           `--- 'foo(b := INT) : INT' repeats an overload
+       |
+       | Help: change what one of them takes or gives, or rename it
+       |
+       | Note: overloads are told apart by the types they take and give
     ---'
+    ");
+}
+
+/// A duplicate overload whose declarations name different types says the
+/// rule that makes them one, once: another name of a TYPE, at any depth or
+/// as the value, and a subrange TYPE. Beside a handle's TYPE the rule says
+/// the exception, and says it alone.
+#[rstest]
+fn duplicate_overload_names_the_rule_that_makes_two_types_one(mut with_db: RootDatabase) {
+    let source = r#"
+TYPE {transient} SOCKET : UDINT; END_TYPE
+TYPE PEER : SOCKET; END_TYPE
+TYPE SPEED : INT; END_TYPE
+TYPE PERCENT : INT (0..100); END_TYPE
+
+FUNCTION Mixed : INT VAR_INPUT s : SOCKET; n : INT; END_VAR Mixed := 1; END_FUNCTION
+FUNCTION Mixed : INT VAR_INPUT s : PEER; n : SPEED; END_VAR Mixed := 2; END_FUNCTION
+
+FUNCTION Ranged : INT VAR_INPUT x : INT; END_VAR Ranged := 1; END_FUNCTION
+FUNCTION Ranged : INT VAR_INPUT x : PERCENT; END_VAR Ranged := 2; END_FUNCTION
+
+FUNCTION Pointed : INT VAR_INPUT r : REF_TO INT; END_VAR Pointed := 1; END_FUNCTION
+FUNCTION Pointed : INT VAR_INPUT r : REF_TO SPEED; END_VAR Pointed := 2; END_FUNCTION
+
+FUNCTION Valued : INT VAR_INPUT x : BOOL; END_VAR Valued := 1; END_FUNCTION
+FUNCTION Valued : SPEED VAR_INPUT x : BOOL; END_VAR Valued := 2; END_FUNCTION
+"#;
+
+    assert_snapshot!(test_diagnostics(&mut with_db, &[source]), @r"
+    [E0117] Error: duplicate overload
+       ,-[ file:///test0.st:8:10 ]
+       |
+     7 | FUNCTION Mixed : INT VAR_INPUT s : SOCKET; n : INT; END_VAR Mixed := 1; END_FUNCTION
+       |          ^^|^^
+       |            `---- 'Mixed(s := SOCKET, n := INT) : INT' is declared here
+     8 | FUNCTION Mixed : INT VAR_INPUT s : PEER; n : SPEED; END_VAR Mixed := 2; END_FUNCTION
+       |          ^^|^^
+       |            `---- 'Mixed(s := PEER, n := SPEED) : INT' repeats an overload
+       |
+       | Help: change what one of them takes or gives, or rename it
+       |
+       | Note 1: overloads are told apart by the types they take and give
+       |
+       | Note 2: a TYPE declared of another type is that type, unless it is marked `{transient}`
+    ---'
+    [E0117] Error: duplicate overload
+        ,-[ file:///test0.st:11:10 ]
+        |
+     10 | FUNCTION Ranged : INT VAR_INPUT x : INT; END_VAR Ranged := 1; END_FUNCTION
+        |          ^^^|^^
+        |             `---- 'Ranged(x := INT) : INT' is declared here
+     11 | FUNCTION Ranged : INT VAR_INPUT x : PERCENT; END_VAR Ranged := 2; END_FUNCTION
+        |          ^^^|^^
+        |             `---- 'Ranged(x := PERCENT) : INT' repeats an overload
+        |
+        | Help: change what one of them takes or gives, or rename it
+        |
+        | Note 1: overloads are told apart by the types they take and give
+        |
+        | Note 2: a TYPE declared of another type is that type
+    ----'
+    [E0117] Error: duplicate overload
+        ,-[ file:///test0.st:14:10 ]
+        |
+     13 | FUNCTION Pointed : INT VAR_INPUT r : REF_TO INT; END_VAR Pointed := 1; END_FUNCTION
+        |          ^^^|^^^
+        |             `----- 'Pointed(r := REF_TO INT) : INT' is declared here
+     14 | FUNCTION Pointed : INT VAR_INPUT r : REF_TO SPEED; END_VAR Pointed := 2; END_FUNCTION
+        |          ^^^|^^^
+        |             `----- 'Pointed(r := REF_TO SPEED) : INT' repeats an overload
+        |
+        | Help: change what one of them takes or gives, or rename it
+        |
+        | Note 1: overloads are told apart by the types they take and give
+        |
+        | Note 2: a TYPE declared of another type is that type
+    ----'
+    [E0117] Error: duplicate overload
+        ,-[ file:///test0.st:17:10 ]
+        |
+     16 | FUNCTION Valued : INT VAR_INPUT x : BOOL; END_VAR Valued := 1; END_FUNCTION
+        |          ^^^|^^
+        |             `---- 'Valued(x := BOOL) : INT' is declared here
+     17 | FUNCTION Valued : SPEED VAR_INPUT x : BOOL; END_VAR Valued := 2; END_FUNCTION
+        |          ^^^|^^
+        |             `---- 'Valued(x := BOOL) : SPEED' repeats an overload
+        |
+        | Help: change what one of them takes or gives, or rename it
+        |
+        | Note 1: overloads are told apart by the types they take and give
+        |
+        | Note 2: a TYPE declared of another type is that type
+    ----'
     ");
 }
 

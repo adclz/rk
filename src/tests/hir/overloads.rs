@@ -434,7 +434,7 @@ END_FUNCTION
 
 // -- RETURN-directed overloads: same params, different returns ---------------
 
-// The pair is legal (E0102 compares params AND return), and the consuming
+// The pair is legal (E0117 compares params AND return), and the consuming
 // site's type picks: each assignment resolves its own overload.
 #[rstest]
 fn valid_return_overloads_pick_by_target(mut with_db: RootDatabase) {
@@ -976,15 +976,19 @@ FUNCTION Dup : INT VAR_INPUT r : REF_TO INT; END_VAR Dup := 1; END_FUNCTION
 FUNCTION Dup : INT VAR_INPUT r : REF_TO INT; END_VAR Dup := 2; END_FUNCTION
 "#;
     assert_snapshot!(test_diagnostics(&mut with_db, &[source]), @r"
-    [E0102] Error: duplicate name
+    [E0117] Error: duplicate overload
        ,-[ file:///test0.st:3:10 ]
        |
      2 | FUNCTION Dup : INT VAR_INPUT r : REF_TO INT; END_VAR Dup := 1; END_FUNCTION
        |          ^|^
-       |           `--- FUNCTION 'Dup' is already declared here
+       |           `--- 'Dup(r := REF_TO INT) : INT' is declared here
      3 | FUNCTION Dup : INT VAR_INPUT r : REF_TO INT; END_VAR Dup := 2; END_FUNCTION
        |          ^|^
-       |           `--- FUNCTION 'Dup' is declared twice
+       |           `--- 'Dup(r := REF_TO INT) : INT' repeats an overload
+       |
+       | Help: change what one of them takes or gives, or rename it
+       |
+       | Note: overloads are told apart by the types they take and give
     ---'
     ");
 }
@@ -1161,45 +1165,63 @@ FUNCTION_BLOCK Fb
 END_FUNCTION_BLOCK
 "#;
     assert_snapshot!(test_diagnostics(&mut with_db, &[source]), @r"
-    [E0102] Error: duplicate name
+    [E0117] Error: duplicate overload
        ,-[ file:///test0.st:3:10 ]
        |
      2 | FUNCTION Cap : INT VAR_INPUT s : STRING[8]; END_VAR Cap := 1; END_FUNCTION
        |          ^|^
-       |           `--- FUNCTION 'Cap' is already declared here
+       |           `--- 'Cap(s := STRING) : INT' is declared here
      3 | FUNCTION Cap : INT VAR_INPUT s : STRING[80]; END_VAR Cap := 2; END_FUNCTION
        |          ^|^
-       |           `--- FUNCTION 'Cap' is declared twice
+       |           `--- 'Cap(s := STRING) : INT' repeats an overload
+       |
+       | Help: change what one of them takes or gives, or rename it
+       |
+       | Note: overloads are told apart by the types they take and give
     ---'
-    [E0102] Error: duplicate name
+    [E0117] Error: duplicate overload
        ,-[ file:///test0.st:6:10 ]
        |
      5 | FUNCTION Sub : INT VAR_INPUT x : INT (0..10); END_VAR Sub := 1; END_FUNCTION
        |          ^|^
-       |           `--- FUNCTION 'Sub' is already declared here
+       |           `--- 'Sub(x := INT (0..10)) : INT' is declared here
      6 | FUNCTION Sub : INT VAR_INPUT x : INT; END_VAR Sub := 2; END_FUNCTION
        |          ^|^
-       |           `--- FUNCTION 'Sub' is declared twice
+       |           `--- 'Sub(x := INT) : INT' repeats an overload
+       |
+       | Help: change what one of them takes or gives, or rename it
+       |
+       | Note 1: overloads are told apart by the types they take and give
+       |
+       | Note 2: a subrange is the integer type it narrows
     ---'
-    [E0102] Error: duplicate name
+    [E0117] Error: duplicate overload
        ,-[ file:///test0.st:9:10 ]
        |
      8 | FUNCTION Kind : INT VAR_INPUT x : INT; END_VAR Kind := 1; END_FUNCTION
        |          ^^|^
-       |            `--- FUNCTION 'Kind' is already declared here
+       |            `--- 'Kind(x := INT) : INT' is declared here
      9 | FUNCTION Kind : INT VAR_IN_OUT x : INT; END_VAR Kind := 2; END_FUNCTION
        |          ^^|^
-       |            `--- FUNCTION 'Kind' is declared twice
+       |            `--- 'Kind(x := INT) : INT' repeats an overload
+       |
+       | Help: change what one of them takes or gives, or rename it
+       |
+       | Note: overloads are told apart by the types they take and give
     ---'
-    [E0102] Error: duplicate name
+    [E0117] Error: duplicate overload
         ,-[ file:///test0.st:12:10 ]
         |
      11 | FUNCTION Named : INT VAR_INPUT a : INT; b : REAL; END_VAR Named := 1; END_FUNCTION
         |          ^^|^^
-        |            `---- FUNCTION 'Named' is already declared here
+        |            `---- 'Named(a := INT, b := REAL) : INT' is declared here
      12 | FUNCTION Named : INT VAR_INPUT b : INT; a : REAL; END_VAR Named := 2; END_FUNCTION
         |          ^^|^^
-        |            `---- FUNCTION 'Named' is declared twice
+        |            `---- 'Named(b := INT, a := REAL) : INT' repeats an overload
+        |
+        | Help: change what one of them takes or gives, or rename it
+        |
+        | Note: overloads are told apart by the types they take and give
     ----'
     [E0108] Error: duplicate method declaration
         ,-[ file:///test0.st:16:19 ]
@@ -1437,25 +1459,35 @@ FUNCTION Aliased VAR_OUTPUT q : INT; END_VAR q := 1; END_FUNCTION
 FUNCTION Aliased VAR_OUTPUT q : Count; END_VAR q := 2; END_FUNCTION
 "#;
     assert_snapshot!(test_diagnostics(&mut with_db, &[source]), @r"
-    [E0102] Error: duplicate name
+    [E0117] Error: duplicate overload
        ,-[ file:///test0.st:5:10 ]
        |
      4 | FUNCTION Renamed VAR_OUTPUT a : INT; END_VAR a := 1; END_FUNCTION
        |          ^^^|^^^
-       |             `----- FUNCTION 'Renamed' is already declared here
+       |             `----- 'Renamed(a => INT)' is declared here
      5 | FUNCTION Renamed VAR_OUTPUT b : INT; END_VAR b := 2; END_FUNCTION
        |          ^^^|^^^
-       |             `----- FUNCTION 'Renamed' is declared twice
+       |             `----- 'Renamed(b => INT)' repeats an overload
+       |
+       | Help: change what one of them takes or gives, or rename it
+       |
+       | Note: overloads are told apart by the types they take and give
     ---'
-    [E0102] Error: duplicate name
+    [E0117] Error: duplicate overload
        ,-[ file:///test0.st:8:10 ]
        |
      7 | FUNCTION Aliased VAR_OUTPUT q : INT; END_VAR q := 1; END_FUNCTION
        |          ^^^|^^^
-       |             `----- FUNCTION 'Aliased' is already declared here
+       |             `----- 'Aliased(q => INT)' is declared here
      8 | FUNCTION Aliased VAR_OUTPUT q : Count; END_VAR q := 2; END_FUNCTION
        |          ^^^|^^^
-       |             `----- FUNCTION 'Aliased' is declared twice
+       |             `----- 'Aliased(q => Count)' repeats an overload
+       |
+       | Help: change what one of them takes or gives, or rename it
+       |
+       | Note 1: overloads are told apart by the types they take and give
+       |
+       | Note 2: a TYPE declared of another type is that type
     ---'
     ");
 }

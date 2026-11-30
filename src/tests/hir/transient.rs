@@ -440,27 +440,39 @@ VAR closed : INT; END_VAR
     closed := Close(s := 0);
 END_PROGRAM"#;
     assert_snapshot!(test_diagnostics(&mut with_db, &[source]), @r"
-    [E0102] Error: duplicate name
+    [E0117] Error: duplicate overload
         ,-[ file:///test0.st:18:10 ]
         |
       8 | FUNCTION Close : INT
         |          ^^|^^
-        |            `---- FUNCTION 'Close' is already declared here
+        |            `---- 'Close(s := SOCKET) : INT' is declared here
         |
      18 | FUNCTION Close : INT
         |          ^^|^^
-        |            `---- FUNCTION 'Close' is declared twice
+        |            `---- 'Close(s := PEER) : INT' repeats an overload
+        |
+        | Help: change what one of them takes or gives, or rename it
+        |
+        | Note 1: overloads are told apart by the types they take and give
+        |
+        | Note 2: a TYPE declared of another type is that type, unless it is marked `{transient}`
     ----'
-    [E0102] Error: duplicate name
+    [E0117] Error: duplicate overload
         ,-[ file:///test0.st:23:10 ]
         |
      13 | FUNCTION Close : INT
         |          ^^|^^
-        |            `---- FUNCTION 'Close' is already declared here
+        |            `---- 'Close(s := UDINT) : INT' is declared here
         |
      23 | FUNCTION Close : INT
         |          ^^|^^
-        |            `---- FUNCTION 'Close' is declared twice
+        |            `---- 'Close(s := COUNT) : INT' repeats an overload
+        |
+        | Help: change what one of them takes or gives, or rename it
+        |
+        | Note 1: overloads are told apart by the types they take and give
+        |
+        | Note 2: a TYPE declared of another type is that type
     ----'
     [E0809] Error: ambiguous overloaded call
         ,-[ file:///test0.st:30:15 ]

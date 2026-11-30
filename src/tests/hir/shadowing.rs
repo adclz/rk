@@ -8,8 +8,9 @@ use rstest::rstest;
 use crate::tests::utils::{test_diagnostics, test_diagnostics_with_library, with_db};
 
 // Workspace vs library, and file scope vs USING — the two rulings:
-// * a workspace declaration in the SAME namespace as a library's is E0102,
-//   reported on the WORKSPACE side (the library is never the one flagged);
+// * a workspace declaration in the SAME namespace as a library's is E0102
+//   (E0117 for a FUNCTION repeating an overload), reported on the
+//   WORKSPACE side (the library is never the one flagged);
 // * a file-scope declaration SHADOWS a USING import (local wins, silently),
 //   while the qualified path still reaches the import.
 
