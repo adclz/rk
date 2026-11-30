@@ -1247,9 +1247,13 @@ fn lower_module_from_pous<'db>(
                     stride: run.stride,
                 })
                 .collect(),
+            interface: String::new(),
+            hand_over: String::new(),
+            take_back: String::new(),
         })
     })
-    .collect();
+    .collect::<Vec<_>>();
+    let resources = hand_over_functions(db, resources);
     // What a new instance of the component takes over from the one it
     // replaces, the calls a move would cut, and the handles it may hand
     // over.
@@ -2065,6 +2069,39 @@ pub(crate) fn scalar_base(ty: &MirType) -> Option<crate::types::MirElementary> {
         MirType::Enum(e) => Some(e.storage),
         _ => None,
     }
+}
+
+/// The functions the component hands each resource's handles over with
+/// ([`debug_format::HandedOver`]), in `<project>-hand-over`, an interface
+/// the project's own `{export}` FUNCTIONs are never in: `hand-over-` and
+/// `take-back-`, then its interface's name and its own as WIT names them,
+/// `hand-over-types-tcp-socket`. Of two that would be one to a host, the
+/// later takes a number on its last word, `types-socket2`.
+fn hand_over_functions(
+    db: &dyn WorkspaceDataBase,
+    mut resources: Vec<debug_format::HandedOver>,
+) -> Vec<debug_format::HandedOver> {
+    let interface = format!("{}-hand-over", hir::hir_ty::exports::export_interface(db));
+    let mut keys = rustc_hash::FxHashSet::default();
+    for handed in &mut resources {
+        let (path, resource) = handed
+            .resource
+            .split_once('#')
+            .unwrap_or((handed.resource.as_str(), ""));
+        let of = path.rsplit('/').next().unwrap_or(path);
+        let of = of.split('@').next().unwrap_or(of);
+        let stem = format!("{of}-{resource}");
+        let mut name = stem.clone();
+        let mut number = 1;
+        while !keys.insert(hir::hir_ty::exports::wit_key(&name)) {
+            number += 1;
+            name = format!("{stem}{number}");
+        }
+        handed.interface = interface.clone();
+        handed.hand_over = format!("hand-over-{name}");
+        handed.take_back = format!("take-back-{name}");
+    }
+    resources
 }
 
 /// The path of the `k`-th element of the array `a` at `path`, by the indices
