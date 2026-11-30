@@ -15,7 +15,7 @@ All these tables are stored as custom sections, encoded with [MessagePack](https
 | `debug-locals` | debug only | wasm local slot → variable name and type |
 | `rk.schedule` | every build | tasks, periods, the bit each `SINGLE` reads, priorities, instance addresses |
 | `retain-map` | every build | the byte ranges a power cycle must preserve |
-| `move-map` | every build | the byte ranges a new instance takes over, and the calls a move would cut |
+| `move-map` | every build | the byte ranges a new instance takes over, the calls a move would cut, and the cells of each resource's handles |
 | `test-manifest` | debug only, when there are tests | the tests `rk test` runs, in the order `run-test` numbers them |
 
 > [!WARNING]
