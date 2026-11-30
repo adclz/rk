@@ -2213,15 +2213,22 @@ fn function_writer(
     match answer {
         Answer::Call(_) => {
             out.line("// The stream, made at the first request, and again at the first");
-            out.line("// request a new instance of the component sees, unless CLOSE ended it.");
+            out.line("// request a new instance of the component sees. After CLOSE, none");
+            out.line("// is made, and a request is an error.");
         }
         _ => {
             out.line("// The stream, made at the first request and handed to the function,");
             out.line("// and again at the first request a new instance of the component");
-            out.line("// sees, unless CLOSE ended it.");
+            out.line("// sees. After CLOSE, none is made, and a request is an error.");
         }
     }
-    out.line("IF REQ AND NOT requested AND NOT open AND NOT closed THEN");
+    out.line("IF REQ AND NOT requested AND NOT open THEN");
+    out.depth += 1;
+    out.line("IF closed THEN");
+    out.depth += 1;
+    out.line("ERROR := TRUE;");
+    out.depth -= 1;
+    out.line("ELSE");
     out.depth += 1;
     // Every input passed, none requested yet: the call only makes the
     // stream.
@@ -2241,19 +2248,23 @@ fn function_writer(
     out.line("open := TRUE;");
     out.depth -= 1;
     out.line("END_IF;");
+    out.depth -= 1;
+    out.line("END_IF;");
     out.line("requested := REQ;");
-    out.line("IF open OR closed THEN");
-    out.depth += 1;
+    // From the first call on: a CLOSE before any request keeps the stream
+    // from opening, and the block from calling its stream at all.
     out.line("IF CLOSE THEN");
     out.depth += 1;
     out.line("closed := TRUE;");
     out.depth -= 1;
     out.line("END_IF;");
+    out.line("IF open THEN");
+    out.depth += 1;
     if let Answer::Call(_) = answer {
         // A call of the block once it has returned would start another.
         out.line("// The call, started with the stream's reading end at the first");
         out.line("// request and followed to its end, once.");
-        out.line("IF open AND NOT ENDED THEN");
+        out.line("IF NOT ENDED THEN");
         out.depth += 1;
         out.line(&format!("call({arguments});"));
         out.line("IF call.DONE THEN");
@@ -2664,7 +2675,7 @@ fn function_reader(
         ),
         documented(
             var("CLOSE", "BOOL"),
-            "A rising edge lets go of the stream, once no read is under way.".to_string(),
+            "A rising edge lets go of the stream, once no read is under way, or before it is given: a request after it is `DONE` at once, with nothing.".to_string(),
         ),
     ];
     inputs_documented.extend(
@@ -2862,14 +2873,21 @@ fn function_reader(
     out.line(&format!("{drop}(stream := stream);"));
     out.line("stream := 0;");
     out.depth -= 3;
+    for (depth, line) in [(2, "END_IF;"), (1, "END_IF;"), (0, "END_IF;")] {
+        out.depth += depth;
+        out.line(line);
+        out.depth -= depth;
+    }
+    out.depth -= 1;
+    out.line("END_IF;");
+    // From the first call on: a CLOSE before any request keeps the stream
+    // from being given, and a request then finds it ended.
     let lines = [
-        (2, "END_IF;"),
-        (1, "END_IF;"),
-        (0, "END_IF;"),
         (
             0,
-            "// The reading end goes on CLOSE, once no read is under way.",
+            "// The reading end goes on CLOSE, once no read is under way, and none",
         ),
+        (0, "// is given after it."),
         (0, "IF CLOSE AND NOT closing THEN"),
         (1, "shut := TRUE;"),
         (0, "END_IF;"),
@@ -2921,8 +2939,6 @@ fn function_reader(
     }
     out.depth -= 1;
     out.line("END_IF;");
-    out.depth -= 1;
-    out.line("END_IF;");
     out.line("requested := REQ;");
     out.depth -= 1;
     out.line("END_FUNCTION_BLOCK");
@@ -2932,7 +2948,7 @@ fn function_reader(
 /// What the inputs and outputs every writer of a stream of bytes declares
 /// are, shown on hover.
 const WRITER_IN: &str = "The text to write.";
-const WRITER_CLOSE: &str = "A rising edge ends the stream, once no write is under way.";
+const WRITER_CLOSE: &str = "A rising edge ends the stream, once no write is under way, or before it opens: a request after it is an error.";
 const WRITER_BUSY: &str = "TRUE while the reader has not taken all of `IN`.";
 const WRITER_DONE: &str =
     "TRUE in the call where the reader has taken all of `IN`, at once for an empty text.";
