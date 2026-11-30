@@ -52,6 +52,7 @@ A host keeps one monotonic clock for all the instances it moves a program betwee
 
 The section also gives a word for each call of the host and each copy on a stream or a future that a move would cut, with the path of the block that makes it, and a host moves the program at a scan where every word is 0.
 A call kept in a `{transient}` variable is not listed: it belongs to the old instance, and the new one starts it over, as a writer does with its read of the answer that comes when its stream ends.
+A write the reader never takes keeps its word set, and rk has no cancel for it: the component model's asynchronous cancel is behind a wasmtime option off by default, `wasm_component_model_more_async_builtins`, and a synchronous one traps on an end a copy waits on. A host that wants to move such a program lets go of its reading end, which ends the write: the writer's `ERROR` turns TRUE, and the word goes back to 0.
 
 Inside the component, one core module does the work:
 
@@ -358,6 +359,7 @@ The call of an `async func` is started the same way and its block called until i
 When what it keeps is a `result`, an error turns the writer's `ERROR` TRUE and its value is `ERRORID`, as a stream the reader left does: `WRITE_VIA_STREAM_WRITER` gives the `error-code` of the `result<_, error-code>` that `write-via-stream`'s future holds.
 A function that gives a stream of bytes, alone or in a tuple beside a future, has a reader, `READ_VIA_STREAM_READER` for stdin's `read-via-stream`: at the first rising edge of `REQ` it calls the function, then reads what comes at each rising edge with the stream's read into a STRING, `OUT`; once the stream has ended a request is done at once, `OUT` empty, and the reader lets go of the reading end once the writer left, or on a rising edge of `CLOSE`.
 Its future is read with its `_GET`, as a writer's is.
+`CLOSE` holds from the first call on: before any request it keeps the stream from opening, and a writer's request after it is an error, a reader's done at once with nothing.
 A writer's `ERROR` stays TRUE until the next request, which turns it TRUE again when the stream cannot open: after `CLOSE`, and in the same instance of the component once the reader went or the function's answer was an error. A reader's, from a read a new instance cut, lasts until a request opens the stream again.
 Each end of a stream or a future is of a `TYPE` of its own, marked `{transient}` as each resource's type is: `BYTES_STREAM_READABLE` and `BYTES_STREAM_WRITABLE` for a `stream<u8>`, `RESULT_FUTURE_READABLE` for a `future<result<_, error-code>>`, declared in the namespace of the interface whose functions take or give it, the second of two that would share a name numbered, `RESULT_FUTURE_READABLE_2`.
 It converts to no other type and has no parts, so a handle stays in a variable of its `TYPE`, and a handle inside a result or a variant crosses its word through a `PRIVATE` helper the interface has for its `TYPE`, a `{wasm}` body: `DWORD_TO_TCP_SOCKET` reads one, `TCP_SOCKET_TO_DWORD` packs one.
