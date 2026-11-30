@@ -38,17 +38,19 @@ pub fn is_transient_type<'db>(db: &'db dyn WorkspaceDataBase, ty: Type<'db>) -> 
 pub fn handle_type_name<'db>(db: &'db dyn WorkspaceDataBase, ty: Type<'db>) -> Option<String> {
     use crate::HirNodeInfo;
     let data_type = ty.transient_identity(db)?;
-    let namespace =
-        crate::hir_ty::resolver::name::enclosing_namespace_path(db, data_type.get_scope_id(db));
-    let name = data_type.name_with_case(db).text(db).to_string();
+    let name = data_type.name_with_case(db).text(db);
+    // As its declarations spell it: the path is matched folded.
     Some(
-        namespace
-            .iter()
-            .flat_map(|path| path.fragments(db).iter())
-            .map(|fragment| fragment.text(db).to_string())
-            .chain(std::iter::once(name))
-            .collect::<Vec<_>>()
-            .join("."),
+        match crate::hir_ty::resolver::name::enclosing_namespace_path(
+            db,
+            data_type.get_scope_id(db),
+        ) {
+            Some(path) => format!(
+                "{}.{name}",
+                crate::hir_ty::display::namespace_spelling(db, path)
+            ),
+            None => name.to_string(),
+        },
     )
 }
 
