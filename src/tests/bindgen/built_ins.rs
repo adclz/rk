@@ -163,20 +163,42 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     			END_VAR
     			END_FUNCTION_BLOCK
 
-    			/* Lets go of the stream's reading end, `stream`. */
+    			/* Lets go of `stream` for `BYTES_STREAM_DROP_READABLE`. */
     			{extern 'acme:example/pipe@0.3.0' '[stream-drop-readable-0]send'}
-    			FUNCTION BYTES_STREAM_DROP_READABLE
+    			FUNCTION PRIVATE BYTES_STREAM_DROP_READABLE_RAW
     			VAR_INPUT
     				stream : BYTES_STREAM_READABLE;
     			END_VAR
     			END_FUNCTION
 
-    			/* Lets go of the stream's writing end, `stream`. */
+    			/* Lets go of the stream's reading end, `stream`. Each variable of its TYPE
+    			   kept between scans that holds it is set to 0 first: the instance may
+    			   give its number to a later handle. */
+    			FUNCTION BYTES_STREAM_DROP_READABLE
+    			VAR_INPUT
+    				stream : BYTES_STREAM_READABLE;
+    			END_VAR
+    				{wasm 'rk.forget' (params stream)}
+    				BYTES_STREAM_DROP_READABLE_RAW(stream := stream);
+    			END_FUNCTION
+
+    			/* Lets go of `stream` for `BYTES_STREAM_DROP_WRITABLE`. */
     			{extern 'acme:example/pipe@0.3.0' '[stream-drop-writable-0]send'}
+    			FUNCTION PRIVATE BYTES_STREAM_DROP_WRITABLE_RAW
+    			VAR_INPUT
+    				stream : BYTES_STREAM_WRITABLE;
+    			END_VAR
+    			END_FUNCTION
+
+    			/* Lets go of the stream's writing end, `stream`. Each variable of its TYPE
+    			   kept between scans that holds it is set to 0 first: the instance may
+    			   give its number to a later handle. */
     			FUNCTION BYTES_STREAM_DROP_WRITABLE
     			VAR_INPUT
     				stream : BYTES_STREAM_WRITABLE;
     			END_VAR
+    				{wasm 'rk.forget' (params stream)}
+    				BYTES_STREAM_DROP_WRITABLE_RAW(stream := stream);
     			END_FUNCTION
 
     			/* The bytes `IN` holds, which `BYTES_STREAM_WRITER` counts. */
@@ -474,12 +496,23 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     			END_VAR
     			END_FUNCTION_BLOCK
 
-    			/* Lets go of the future's reading end, `future`. */
+    			/* Lets go of `future` for `RESULT_FUTURE_DROP_READABLE`. */
     			{extern 'acme:example/pipe@0.3.0' '[future-drop-readable-1]send'}
+    			FUNCTION PRIVATE RESULT_FUTURE_DROP_READABLE_RAW
+    			VAR_INPUT
+    				future : RESULT_FUTURE_READABLE;
+    			END_VAR
+    			END_FUNCTION
+
+    			/* Lets go of the future's reading end, `future`. Each variable of its TYPE
+    			   kept between scans that holds it is set to 0 first: the instance may
+    			   give its number to a later handle. */
     			FUNCTION RESULT_FUTURE_DROP_READABLE
     			VAR_INPUT
     				future : RESULT_FUTURE_READABLE;
     			END_VAR
+    				{wasm 'rk.forget' (params future)}
+    				RESULT_FUTURE_DROP_READABLE_RAW(future := future);
     			END_FUNCTION
 
     			/* Reads the value the future holds, which comes back after `DONE`, then
@@ -994,20 +1027,42 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     			END_VAR
     			END_FUNCTION_BLOCK
 
-    			/* Lets go of the stream's reading end, `stream`. */
+    			/* Lets go of `stream` for `BYTES_STREAM_DROP_READABLE`. */
     			{extern 'acme:example/other@0.3.0' '[stream-drop-readable-0]relay'}
-    			FUNCTION BYTES_STREAM_DROP_READABLE
+    			FUNCTION PRIVATE BYTES_STREAM_DROP_READABLE_RAW
     			VAR_INPUT
     				stream : BYTES_STREAM_READABLE;
     			END_VAR
     			END_FUNCTION
 
-    			/* Lets go of the stream's writing end, `stream`. */
+    			/* Lets go of the stream's reading end, `stream`. Each variable of its TYPE
+    			   kept between scans that holds it is set to 0 first: the instance may
+    			   give its number to a later handle. */
+    			FUNCTION BYTES_STREAM_DROP_READABLE
+    			VAR_INPUT
+    				stream : BYTES_STREAM_READABLE;
+    			END_VAR
+    				{wasm 'rk.forget' (params stream)}
+    				BYTES_STREAM_DROP_READABLE_RAW(stream := stream);
+    			END_FUNCTION
+
+    			/* Lets go of `stream` for `BYTES_STREAM_DROP_WRITABLE`. */
     			{extern 'acme:example/other@0.3.0' '[stream-drop-writable-0]relay'}
+    			FUNCTION PRIVATE BYTES_STREAM_DROP_WRITABLE_RAW
+    			VAR_INPUT
+    				stream : BYTES_STREAM_WRITABLE;
+    			END_VAR
+    			END_FUNCTION
+
+    			/* Lets go of the stream's writing end, `stream`. Each variable of its TYPE
+    			   kept between scans that holds it is set to 0 first: the instance may
+    			   give its number to a later handle. */
     			FUNCTION BYTES_STREAM_DROP_WRITABLE
     			VAR_INPUT
     				stream : BYTES_STREAM_WRITABLE;
     			END_VAR
+    				{wasm 'rk.forget' (params stream)}
+    				BYTES_STREAM_DROP_WRITABLE_RAW(stream := stream);
     			END_FUNCTION
 
     			/* The bytes `IN` holds, which `BYTES_STREAM_WRITER` counts. */
@@ -1305,12 +1360,23 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     			END_VAR
     			END_FUNCTION_BLOCK
 
-    			/* Lets go of the future's reading end, `future`. */
+    			/* Lets go of `future` for `RESULT_FUTURE_DROP_READABLE`. */
     			{extern 'acme:example/other@0.3.0' '[future-drop-readable-1]relay'}
+    			FUNCTION PRIVATE RESULT_FUTURE_DROP_READABLE_RAW
+    			VAR_INPUT
+    				future : RESULT_FUTURE_READABLE;
+    			END_VAR
+    			END_FUNCTION
+
+    			/* Lets go of the future's reading end, `future`. Each variable of its TYPE
+    			   kept between scans that holds it is set to 0 first: the instance may
+    			   give its number to a later handle. */
     			FUNCTION RESULT_FUTURE_DROP_READABLE
     			VAR_INPUT
     				future : RESULT_FUTURE_READABLE;
     			END_VAR
+    				{wasm 'rk.forget' (params future)}
+    				RESULT_FUTURE_DROP_READABLE_RAW(future := future);
     			END_FUNCTION
 
     			/* Reads the value the future holds, which comes back after `DONE`, then
@@ -1605,20 +1671,42 @@ fn the_place_counts_streams_and_futures_together(mut with_db: RootDatabase) {
     			END_VAR
     			END_FUNCTION
 
-    			/* Lets go of the future's reading end, `future`. */
+    			/* Lets go of `future` for `U32_FUTURE_DROP_READABLE`. */
     			{extern 'acme:example/copy@0.3.0' '[future-drop-readable-0][method]channel.transfer'}
-    			FUNCTION U32_FUTURE_DROP_READABLE
+    			FUNCTION PRIVATE U32_FUTURE_DROP_READABLE_RAW
     			VAR_INPUT
     				future : U32_FUTURE_READABLE;
     			END_VAR
     			END_FUNCTION
 
-    			/* Lets go of the future's writing end, `future`. */
+    			/* Lets go of the future's reading end, `future`. Each variable of its TYPE
+    			   kept between scans that holds it is set to 0 first: the instance may
+    			   give its number to a later handle. */
+    			FUNCTION U32_FUTURE_DROP_READABLE
+    			VAR_INPUT
+    				future : U32_FUTURE_READABLE;
+    			END_VAR
+    				{wasm 'rk.forget' (params future)}
+    				U32_FUTURE_DROP_READABLE_RAW(future := future);
+    			END_FUNCTION
+
+    			/* Lets go of `future` for `U32_FUTURE_DROP_WRITABLE`. */
     			{extern 'acme:example/copy@0.3.0' '[future-drop-writable-0][method]channel.transfer'}
+    			FUNCTION PRIVATE U32_FUTURE_DROP_WRITABLE_RAW
+    			VAR_INPUT
+    				future : U32_FUTURE_WRITABLE;
+    			END_VAR
+    			END_FUNCTION
+
+    			/* Lets go of the future's writing end, `future`. Each variable of its TYPE
+    			   kept between scans that holds it is set to 0 first: the instance may
+    			   give its number to a later handle. */
     			FUNCTION U32_FUTURE_DROP_WRITABLE
     			VAR_INPUT
     				future : U32_FUTURE_WRITABLE;
     			END_VAR
+    				{wasm 'rk.forget' (params future)}
+    				U32_FUTURE_DROP_WRITABLE_RAW(future := future);
     			END_FUNCTION
 
     			/* Makes a stream of `u8`, and gives its reading end, then its writing end. */
@@ -1663,20 +1751,42 @@ fn the_place_counts_streams_and_futures_together(mut with_db: RootDatabase) {
     			END_VAR
     			END_FUNCTION_BLOCK
 
-    			/* Lets go of the stream's reading end, `stream`. */
+    			/* Lets go of `stream` for `BYTES_STREAM_DROP_READABLE`. */
     			{extern 'acme:example/copy@0.3.0' '[stream-drop-readable-1][method]channel.transfer'}
-    			FUNCTION BYTES_STREAM_DROP_READABLE
+    			FUNCTION PRIVATE BYTES_STREAM_DROP_READABLE_RAW
     			VAR_INPUT
     				stream : BYTES_STREAM_READABLE;
     			END_VAR
     			END_FUNCTION
 
-    			/* Lets go of the stream's writing end, `stream`. */
+    			/* Lets go of the stream's reading end, `stream`. Each variable of its TYPE
+    			   kept between scans that holds it is set to 0 first: the instance may
+    			   give its number to a later handle. */
+    			FUNCTION BYTES_STREAM_DROP_READABLE
+    			VAR_INPUT
+    				stream : BYTES_STREAM_READABLE;
+    			END_VAR
+    				{wasm 'rk.forget' (params stream)}
+    				BYTES_STREAM_DROP_READABLE_RAW(stream := stream);
+    			END_FUNCTION
+
+    			/* Lets go of `stream` for `BYTES_STREAM_DROP_WRITABLE`. */
     			{extern 'acme:example/copy@0.3.0' '[stream-drop-writable-1][method]channel.transfer'}
+    			FUNCTION PRIVATE BYTES_STREAM_DROP_WRITABLE_RAW
+    			VAR_INPUT
+    				stream : BYTES_STREAM_WRITABLE;
+    			END_VAR
+    			END_FUNCTION
+
+    			/* Lets go of the stream's writing end, `stream`. Each variable of its TYPE
+    			   kept between scans that holds it is set to 0 first: the instance may
+    			   give its number to a later handle. */
     			FUNCTION BYTES_STREAM_DROP_WRITABLE
     			VAR_INPUT
     				stream : BYTES_STREAM_WRITABLE;
     			END_VAR
+    				{wasm 'rk.forget' (params stream)}
+    				BYTES_STREAM_DROP_WRITABLE_RAW(stream := stream);
     			END_FUNCTION
 
     			/* The bytes `IN` holds, which `BYTES_STREAM_WRITER` counts. */
@@ -2042,12 +2152,23 @@ fn a_stream_of_handles_is_read_into_an_array(mut with_db: RootDatabase) {
     			END_VAR
     			END_FUNCTION_BLOCK
 
-    			/* Lets go of the stream's reading end, `stream`. */
+    			/* Lets go of `stream` for `CONNECTION_STREAM_DROP_READABLE`. */
     			{extern 'acme:example/feeds@0.3.0' '[stream-drop-readable-0]accept'}
+    			FUNCTION PRIVATE CONNECTION_STREAM_DROP_READABLE_RAW
+    			VAR_INPUT
+    				stream : CONNECTION_STREAM_READABLE;
+    			END_VAR
+    			END_FUNCTION
+
+    			/* Lets go of the stream's reading end, `stream`. Each variable of its TYPE
+    			   kept between scans that holds it is set to 0 first: the instance may
+    			   give its number to a later handle. */
     			FUNCTION CONNECTION_STREAM_DROP_READABLE
     			VAR_INPUT
     				stream : CONNECTION_STREAM_READABLE;
     			END_VAR
+    				{wasm 'rk.forget' (params stream)}
+    				CONNECTION_STREAM_DROP_READABLE_RAW(stream := stream);
     			END_FUNCTION
     		END_NAMESPACE
     	END_NAMESPACE
@@ -2218,20 +2339,42 @@ fn a_stream_of_anything_else_is_made_and_dropped(mut with_db: RootDatabase) {
     			END_VAR
     			END_FUNCTION
 
-    			/* Lets go of the stream's reading end, `stream`. */
+    			/* Lets go of `stream` for `U32_STREAM_DROP_READABLE`. */
     			{extern 'acme:example/feeds@0.3.0' '[stream-drop-readable-0]numbers'}
-    			FUNCTION U32_STREAM_DROP_READABLE
+    			FUNCTION PRIVATE U32_STREAM_DROP_READABLE_RAW
     			VAR_INPUT
     				stream : U32_STREAM_READABLE;
     			END_VAR
     			END_FUNCTION
 
-    			/* Lets go of the stream's writing end, `stream`. */
+    			/* Lets go of the stream's reading end, `stream`. Each variable of its TYPE
+    			   kept between scans that holds it is set to 0 first: the instance may
+    			   give its number to a later handle. */
+    			FUNCTION U32_STREAM_DROP_READABLE
+    			VAR_INPUT
+    				stream : U32_STREAM_READABLE;
+    			END_VAR
+    				{wasm 'rk.forget' (params stream)}
+    				U32_STREAM_DROP_READABLE_RAW(stream := stream);
+    			END_FUNCTION
+
+    			/* Lets go of `stream` for `U32_STREAM_DROP_WRITABLE`. */
     			{extern 'acme:example/feeds@0.3.0' '[stream-drop-writable-0]numbers'}
+    			FUNCTION PRIVATE U32_STREAM_DROP_WRITABLE_RAW
+    			VAR_INPUT
+    				stream : U32_STREAM_WRITABLE;
+    			END_VAR
+    			END_FUNCTION
+
+    			/* Lets go of the stream's writing end, `stream`. Each variable of its TYPE
+    			   kept between scans that holds it is set to 0 first: the instance may
+    			   give its number to a later handle. */
     			FUNCTION U32_STREAM_DROP_WRITABLE
     			VAR_INPUT
     				stream : U32_STREAM_WRITABLE;
     			END_VAR
+    				{wasm 'rk.forget' (params stream)}
+    				U32_STREAM_DROP_WRITABLE_RAW(stream := stream);
     			END_FUNCTION
 
     			{extern 'acme:example/feeds@0.3.0' 'events'}
@@ -2248,20 +2391,42 @@ fn a_stream_of_anything_else_is_made_and_dropped(mut with_db: RootDatabase) {
     			END_VAR
     			END_FUNCTION
 
-    			/* Lets go of the stream's reading end, `stream`. */
+    			/* Lets go of `stream` for `EVENT_STREAM_DROP_READABLE`. */
     			{extern 'acme:example/feeds@0.3.0' '[stream-drop-readable-0]events'}
-    			FUNCTION EVENT_STREAM_DROP_READABLE
+    			FUNCTION PRIVATE EVENT_STREAM_DROP_READABLE_RAW
     			VAR_INPUT
     				stream : EVENT_STREAM_READABLE;
     			END_VAR
     			END_FUNCTION
 
-    			/* Lets go of the stream's writing end, `stream`. */
+    			/* Lets go of the stream's reading end, `stream`. Each variable of its TYPE
+    			   kept between scans that holds it is set to 0 first: the instance may
+    			   give its number to a later handle. */
+    			FUNCTION EVENT_STREAM_DROP_READABLE
+    			VAR_INPUT
+    				stream : EVENT_STREAM_READABLE;
+    			END_VAR
+    				{wasm 'rk.forget' (params stream)}
+    				EVENT_STREAM_DROP_READABLE_RAW(stream := stream);
+    			END_FUNCTION
+
+    			/* Lets go of `stream` for `EVENT_STREAM_DROP_WRITABLE`. */
     			{extern 'acme:example/feeds@0.3.0' '[stream-drop-writable-0]events'}
+    			FUNCTION PRIVATE EVENT_STREAM_DROP_WRITABLE_RAW
+    			VAR_INPUT
+    				stream : EVENT_STREAM_WRITABLE;
+    			END_VAR
+    			END_FUNCTION
+
+    			/* Lets go of the stream's writing end, `stream`. Each variable of its TYPE
+    			   kept between scans that holds it is set to 0 first: the instance may
+    			   give its number to a later handle. */
     			FUNCTION EVENT_STREAM_DROP_WRITABLE
     			VAR_INPUT
     				stream : EVENT_STREAM_WRITABLE;
     			END_VAR
+    				{wasm 'rk.forget' (params stream)}
+    				EVENT_STREAM_DROP_WRITABLE_RAW(stream := stream);
     			END_FUNCTION
 
     			/* `count` as the host takes it: `COUNT` forgets `numbers`, which the host
@@ -2353,12 +2518,12 @@ fn a_write_left_out_says_why(mut with_db: RootDatabase) {
     let (mir, module) = built(&mut with_db, &bindings.files, &[]);
     assert_abi(&bindings, &mir, &module);
     assert_snapshot!(summary(&bindings.files), @r"
-    acme-example-hand.st: CONNECTION_STREAM_READABLE, CONNECTION_STREAM_WRITABLE, U32_FUTURE_READABLE, U32_FUTURE_WRITABLE, CONNECTION, CONNECTION_DROP_RAW, CONNECTION_DROP, ACCEPT, CONNECTION_STREAM_NEW, CONNECTION_STREAM_READ, CONNECTION_STREAM_DROP_READABLE, CONNECTION_STREAM_DROP_WRITABLE, HAND_OVER_RAW, HAND_OVER, LATER, U32_FUTURE_NEW, U32_FUTURE_READ, U32_FUTURE_DROP_READABLE, U32_FUTURE_DROP_WRITABLE, U32_FUTURE_GET, GIVE_RAW, GIVE
+    acme-example-hand.st: CONNECTION_STREAM_READABLE, CONNECTION_STREAM_WRITABLE, U32_FUTURE_READABLE, U32_FUTURE_WRITABLE, CONNECTION, CONNECTION_DROP_RAW, CONNECTION_DROP, ACCEPT, CONNECTION_STREAM_NEW, CONNECTION_STREAM_READ, CONNECTION_STREAM_DROP_READABLE_RAW, CONNECTION_STREAM_DROP_READABLE, CONNECTION_STREAM_DROP_WRITABLE_RAW, CONNECTION_STREAM_DROP_WRITABLE, HAND_OVER_RAW, HAND_OVER, LATER, U32_FUTURE_NEW, U32_FUTURE_READ, U32_FUTURE_DROP_READABLE_RAW, U32_FUTURE_DROP_READABLE, U32_FUTURE_DROP_WRITABLE_RAW, U32_FUTURE_DROP_WRITABLE, U32_FUTURE_GET, GIVE_RAW, GIVE
         left out `CONNECTION_STREAM_WRITE`: a stream's write moves bytes only
         left out `CONNECTION_STREAM_CANCEL_READ` and `CONNECTION_STREAM_CANCEL_WRITE`: rk has no asynchronous cancel yet, and a synchronous one traps on an end a copy waits on
         left out `U32_FUTURE_WRITE`: a future's write is not imported yet
         left out `U32_FUTURE_CANCEL_READ` and `U32_FUTURE_CANCEL_WRITE`: rk has no asynchronous cancel yet, and a synchronous one traps on an end a copy waits on
-    acme-example-keep.st: CONNECTION_STREAM_READABLE, U32_FUTURE_READABLE, CONNECTION, CONNECTION_DROP_RAW, CONNECTION_DROP, ACCEPT, CONNECTION_STREAM_READ, CONNECTION_STREAM_DROP_READABLE, LATER, U32_FUTURE_READ, U32_FUTURE_DROP_READABLE, U32_FUTURE_GET
+    acme-example-keep.st: CONNECTION_STREAM_READABLE, U32_FUTURE_READABLE, CONNECTION, CONNECTION_DROP_RAW, CONNECTION_DROP, ACCEPT, CONNECTION_STREAM_READ, CONNECTION_STREAM_DROP_READABLE_RAW, CONNECTION_STREAM_DROP_READABLE, LATER, U32_FUTURE_READ, U32_FUTURE_DROP_READABLE_RAW, U32_FUTURE_DROP_READABLE, U32_FUTURE_GET
         left out `CONNECTION_STREAM_CANCEL_READ`: rk has no asynchronous cancel yet, and a synchronous one traps on an end a copy waits on
         left out `U32_FUTURE_CANCEL_READ`: rk has no asynchronous cancel yet, and a synchronous one traps on an end a copy waits on
     ");
@@ -3995,12 +4160,23 @@ fn a_future_s_value_comes_back_as_outputs(mut with_db: RootDatabase) {
     			END_VAR
     			END_FUNCTION_BLOCK
 
-    			/* Lets go of the future's reading end, `future`. */
+    			/* Lets go of `future` for `UNIT_FUTURE_DROP_READABLE`. */
     			{extern 'acme:example/promises@0.3.0' '[future-drop-readable-0]ready'}
+    			FUNCTION PRIVATE UNIT_FUTURE_DROP_READABLE_RAW
+    			VAR_INPUT
+    				future : UNIT_FUTURE_READABLE;
+    			END_VAR
+    			END_FUNCTION
+
+    			/* Lets go of the future's reading end, `future`. Each variable of its TYPE
+    			   kept between scans that holds it is set to 0 first: the instance may
+    			   give its number to a later handle. */
     			FUNCTION UNIT_FUTURE_DROP_READABLE
     			VAR_INPUT
     				future : UNIT_FUTURE_READABLE;
     			END_VAR
+    				{wasm 'rk.forget' (params future)}
+    				UNIT_FUTURE_DROP_READABLE_RAW(future := future);
     			END_FUNCTION
 
     			/* Reads the value the future holds, which comes back after `DONE`, then
@@ -4043,12 +4219,23 @@ fn a_future_s_value_comes_back_as_outputs(mut with_db: RootDatabase) {
     			END_VAR
     			END_FUNCTION_BLOCK
 
-    			/* Lets go of the future's reading end, `future`. */
+    			/* Lets go of `future` for `U32_FUTURE_DROP_READABLE`. */
     			{extern 'acme:example/promises@0.3.0' '[future-drop-readable-0]count'}
+    			FUNCTION PRIVATE U32_FUTURE_DROP_READABLE_RAW
+    			VAR_INPUT
+    				future : U32_FUTURE_READABLE;
+    			END_VAR
+    			END_FUNCTION
+
+    			/* Lets go of the future's reading end, `future`. Each variable of its TYPE
+    			   kept between scans that holds it is set to 0 first: the instance may
+    			   give its number to a later handle. */
     			FUNCTION U32_FUTURE_DROP_READABLE
     			VAR_INPUT
     				future : U32_FUTURE_READABLE;
     			END_VAR
+    				{wasm 'rk.forget' (params future)}
+    				U32_FUTURE_DROP_READABLE_RAW(future := future);
     			END_FUNCTION
 
     			/* Reads the value the future holds, which comes back after `DONE`, then
@@ -4094,12 +4281,23 @@ fn a_future_s_value_comes_back_as_outputs(mut with_db: RootDatabase) {
     			END_VAR
     			END_FUNCTION_BLOCK
 
-    			/* Lets go of the future's reading end, `future`. */
+    			/* Lets go of `future` for `RESULT_FUTURE_DROP_READABLE`. */
     			{extern 'acme:example/promises@0.3.0' '[future-drop-readable-0]outcome'}
+    			FUNCTION PRIVATE RESULT_FUTURE_DROP_READABLE_RAW
+    			VAR_INPUT
+    				future : RESULT_FUTURE_READABLE;
+    			END_VAR
+    			END_FUNCTION
+
+    			/* Lets go of the future's reading end, `future`. Each variable of its TYPE
+    			   kept between scans that holds it is set to 0 first: the instance may
+    			   give its number to a later handle. */
     			FUNCTION RESULT_FUTURE_DROP_READABLE
     			VAR_INPUT
     				future : RESULT_FUTURE_READABLE;
     			END_VAR
+    				{wasm 'rk.forget' (params future)}
+    				RESULT_FUTURE_DROP_READABLE_RAW(future := future);
     			END_FUNCTION
 
     			/* Reads the value the future holds, which comes back after `DONE`, then
@@ -4147,12 +4345,23 @@ fn a_future_s_value_comes_back_as_outputs(mut with_db: RootDatabase) {
     			END_VAR
     			END_FUNCTION_BLOCK
 
-    			/* Lets go of the future's reading end, `future`. */
+    			/* Lets go of `future` for `OPTION_S64_FUTURE_DROP_READABLE`. */
     			{extern 'acme:example/promises@0.3.0' '[future-drop-readable-0]maybe'}
+    			FUNCTION PRIVATE OPTION_S64_FUTURE_DROP_READABLE_RAW
+    			VAR_INPUT
+    				future : OPTION_S64_FUTURE_READABLE;
+    			END_VAR
+    			END_FUNCTION
+
+    			/* Lets go of the future's reading end, `future`. Each variable of its TYPE
+    			   kept between scans that holds it is set to 0 first: the instance may
+    			   give its number to a later handle. */
     			FUNCTION OPTION_S64_FUTURE_DROP_READABLE
     			VAR_INPUT
     				future : OPTION_S64_FUTURE_READABLE;
     			END_VAR
+    				{wasm 'rk.forget' (params future)}
+    				OPTION_S64_FUTURE_DROP_READABLE_RAW(future := future);
     			END_FUNCTION
 
     			/* Reads the value the future holds, which comes back after `DONE`, then
@@ -4221,12 +4430,23 @@ fn a_future_s_value_comes_back_as_outputs(mut with_db: RootDatabase) {
     				END_IF;
     			END_FUNCTION_BLOCK
 
-    			/* Lets go of the future's reading end, `future`. */
+    			/* Lets go of `future` for `POINT_FUTURE_DROP_READABLE`. */
     			{extern 'acme:example/promises@0.3.0' '[future-drop-readable-0]where-is'}
+    			FUNCTION PRIVATE POINT_FUTURE_DROP_READABLE_RAW
+    			VAR_INPUT
+    				future : POINT_FUTURE_READABLE;
+    			END_VAR
+    			END_FUNCTION
+
+    			/* Lets go of the future's reading end, `future`. Each variable of its TYPE
+    			   kept between scans that holds it is set to 0 first: the instance may
+    			   give its number to a later handle. */
     			FUNCTION POINT_FUTURE_DROP_READABLE
     			VAR_INPUT
     				future : POINT_FUTURE_READABLE;
     			END_VAR
+    				{wasm 'rk.forget' (params future)}
+    				POINT_FUTURE_DROP_READABLE_RAW(future := future);
     			END_FUNCTION
 
     			/* Reads the value the future holds, which comes back after `DONE`, then
@@ -4259,12 +4479,23 @@ fn a_future_s_value_comes_back_as_outputs(mut with_db: RootDatabase) {
     			FUNCTION NAME : STRING_FUTURE_READABLE
     			END_FUNCTION
 
-    			/* Lets go of the future's reading end, `future`. */
+    			/* Lets go of `future` for `STRING_FUTURE_DROP_READABLE`. */
     			{extern 'acme:example/promises@0.3.0' '[future-drop-readable-0]name'}
+    			FUNCTION PRIVATE STRING_FUTURE_DROP_READABLE_RAW
+    			VAR_INPUT
+    				future : STRING_FUTURE_READABLE;
+    			END_VAR
+    			END_FUNCTION
+
+    			/* Lets go of the future's reading end, `future`. Each variable of its TYPE
+    			   kept between scans that holds it is set to 0 first: the instance may
+    			   give its number to a later handle. */
     			FUNCTION STRING_FUTURE_DROP_READABLE
     			VAR_INPUT
     				future : STRING_FUTURE_READABLE;
     			END_VAR
+    				{wasm 'rk.forget' (params future)}
+    				STRING_FUTURE_DROP_READABLE_RAW(future := future);
     			END_FUNCTION
 
     			{extern 'acme:example/promises@0.3.0' 'both'}
@@ -4313,12 +4544,23 @@ fn a_future_s_value_comes_back_as_outputs(mut with_db: RootDatabase) {
     				END_IF;
     			END_FUNCTION_BLOCK
 
-    			/* Lets go of the future's reading end, `future`. */
+    			/* Lets go of `future` for `RESULT_U64_FUTURE_DROP_READABLE`. */
     			{extern 'acme:example/promises@0.3.0' '[future-drop-readable-0]both'}
+    			FUNCTION PRIVATE RESULT_U64_FUTURE_DROP_READABLE_RAW
+    			VAR_INPUT
+    				future : RESULT_U64_FUTURE_READABLE;
+    			END_VAR
+    			END_FUNCTION
+
+    			/* Lets go of the future's reading end, `future`. Each variable of its TYPE
+    			   kept between scans that holds it is set to 0 first: the instance may
+    			   give its number to a later handle. */
     			FUNCTION RESULT_U64_FUTURE_DROP_READABLE
     			VAR_INPUT
     				future : RESULT_U64_FUTURE_READABLE;
     			END_VAR
+    				{wasm 'rk.forget' (params future)}
+    				RESULT_U64_FUTURE_DROP_READABLE_RAW(future := future);
     			END_FUNCTION
 
     			/* Reads the value the future holds, which comes back after `DONE`, then
@@ -4396,7 +4638,7 @@ fn a_built_in_named_like_a_function_gives_way(mut with_db: RootDatabase) {
     let (mir, module) = built(&mut with_db, &bindings.files, &[]);
     assert_abi(&bindings, &mir, &module);
     assert_snapshot!(summary(&bindings.files), @r"
-    acme-example-feeds.st: EVENT_STREAM_READABLE, EVENT, EVENT_STREAM_DROP_READABLE, FEED, EVENT_STREAM_DROP_READABLE_
+    acme-example-feeds.st: EVENT_STREAM_READABLE, EVENT, EVENT_STREAM_DROP_READABLE, FEED, EVENT_STREAM_DROP_READABLE_RAW, EVENT_STREAM_DROP_READABLE_
         left out `EVENT_STREAM_READ`: a stream's read moves bytes or handles only
         left out `EVENT_STREAM_CANCEL_READ`: rk has no asynchronous cancel yet, and a synchronous one traps on an end a copy waits on
     ");
@@ -4496,12 +4738,23 @@ fn a_future_s_value_keeps_away_from_its_block_s_names(mut with_db: RootDatabase)
     				END_IF;
     			END_FUNCTION_BLOCK
 
-    			/* Lets go of the future's reading end, `future`. */
+    			/* Lets go of `future` for `STATE_FUTURE_DROP_READABLE`. */
     			{extern 'acme:example/progress@0.3.0' '[future-drop-readable-0]watch'}
+    			FUNCTION PRIVATE STATE_FUTURE_DROP_READABLE_RAW
+    			VAR_INPUT
+    				future : STATE_FUTURE_READABLE;
+    			END_VAR
+    			END_FUNCTION
+
+    			/* Lets go of the future's reading end, `future`. Each variable of its TYPE
+    			   kept between scans that holds it is set to 0 first: the instance may
+    			   give its number to a later handle. */
     			FUNCTION STATE_FUTURE_DROP_READABLE
     			VAR_INPUT
     				future : STATE_FUTURE_READABLE;
     			END_VAR
+    				{wasm 'rk.forget' (params future)}
+    				STATE_FUTURE_DROP_READABLE_RAW(future := future);
     			END_FUNCTION
 
     			/* Reads the value the future holds, which comes back after `DONE`, then
@@ -4574,12 +4827,23 @@ fn a_future_s_value_keeps_away_from_its_block_s_names(mut with_db: RootDatabase)
     				END_IF;
     			END_FUNCTION_BLOCK
 
-    			/* Lets go of the future's reading end, `future`. */
+    			/* Lets go of `future` for `REPORT_FUTURE_DROP_READABLE`. */
     			{extern 'acme:example/progress@0.3.0' '[future-drop-readable-0]follow'}
+    			FUNCTION PRIVATE REPORT_FUTURE_DROP_READABLE_RAW
+    			VAR_INPUT
+    				future : REPORT_FUTURE_READABLE;
+    			END_VAR
+    			END_FUNCTION
+
+    			/* Lets go of the future's reading end, `future`. Each variable of its TYPE
+    			   kept between scans that holds it is set to 0 first: the instance may
+    			   give its number to a later handle. */
     			FUNCTION REPORT_FUTURE_DROP_READABLE
     			VAR_INPUT
     				future : REPORT_FUTURE_READABLE;
     			END_VAR
+    				{wasm 'rk.forget' (params future)}
+    				REPORT_FUTURE_DROP_READABLE_RAW(future := future);
     			END_FUNCTION
 
     			/* Reads the value the future holds, which comes back after `DONE`, then
@@ -4713,20 +4977,42 @@ fn std_s_built_ins() {
     			END_VAR
     			END_FUNCTION_BLOCK
 
-    			/* Lets go of the stream's reading end, `stream`. */
+    			/* Lets go of `stream` for `BYTES_STREAM_DROP_READABLE`. */
     			{extern 'wasi:cli/stdout@0.3.0' '[stream-drop-readable-0]write-via-stream'}
-    			FUNCTION BYTES_STREAM_DROP_READABLE
+    			FUNCTION PRIVATE BYTES_STREAM_DROP_READABLE_RAW
     			VAR_INPUT
     				stream : BYTES_STREAM_READABLE;
     			END_VAR
     			END_FUNCTION
 
-    			/* Lets go of the stream's writing end, `stream`. */
+    			/* Lets go of the stream's reading end, `stream`. Each variable of its TYPE
+    			   kept between scans that holds it is set to 0 first: the instance may
+    			   give its number to a later handle. */
+    			FUNCTION BYTES_STREAM_DROP_READABLE
+    			VAR_INPUT
+    				stream : BYTES_STREAM_READABLE;
+    			END_VAR
+    				{wasm 'rk.forget' (params stream)}
+    				BYTES_STREAM_DROP_READABLE_RAW(stream := stream);
+    			END_FUNCTION
+
+    			/* Lets go of `stream` for `BYTES_STREAM_DROP_WRITABLE`. */
     			{extern 'wasi:cli/stdout@0.3.0' '[stream-drop-writable-0]write-via-stream'}
+    			FUNCTION PRIVATE BYTES_STREAM_DROP_WRITABLE_RAW
+    			VAR_INPUT
+    				stream : BYTES_STREAM_WRITABLE;
+    			END_VAR
+    			END_FUNCTION
+
+    			/* Lets go of the stream's writing end, `stream`. Each variable of its TYPE
+    			   kept between scans that holds it is set to 0 first: the instance may
+    			   give its number to a later handle. */
     			FUNCTION BYTES_STREAM_DROP_WRITABLE
     			VAR_INPUT
     				stream : BYTES_STREAM_WRITABLE;
     			END_VAR
+    				{wasm 'rk.forget' (params stream)}
+    				BYTES_STREAM_DROP_WRITABLE_RAW(stream := stream);
     			END_FUNCTION
 
     			/* The bytes `IN` holds, which `BYTES_STREAM_WRITER` counts. */
@@ -5024,12 +5310,23 @@ fn std_s_built_ins() {
     			END_VAR
     			END_FUNCTION_BLOCK
 
-    			/* Lets go of the future's reading end, `future`. */
+    			/* Lets go of `future` for `RESULT_FUTURE_DROP_READABLE`. */
     			{extern 'wasi:cli/stdout@0.3.0' '[future-drop-readable-1]write-via-stream'}
+    			FUNCTION PRIVATE RESULT_FUTURE_DROP_READABLE_RAW
+    			VAR_INPUT
+    				future : RESULT_FUTURE_READABLE;
+    			END_VAR
+    			END_FUNCTION
+
+    			/* Lets go of the future's reading end, `future`. Each variable of its TYPE
+    			   kept between scans that holds it is set to 0 first: the instance may
+    			   give its number to a later handle. */
     			FUNCTION RESULT_FUTURE_DROP_READABLE
     			VAR_INPUT
     				future : RESULT_FUTURE_READABLE;
     			END_VAR
+    				{wasm 'rk.forget' (params future)}
+    				RESULT_FUTURE_DROP_READABLE_RAW(future := future);
     			END_FUNCTION
 
     			/* Reads the value the future holds, which comes back after `DONE`, then

@@ -731,6 +731,74 @@ fn a_socket_let_go_of_is_forgotten_wherever_it_was_kept(mut with_db: RootDatabas
     );
 }
 
+/// A stream's ends let go of through the generated drops, each forgotten
+/// first wherever it is kept: the reading end of a writer, let go of
+/// through a copy of the program's own, reads 0 in the writer too, and the
+/// writing end the writer lets go of once a write finds the reader gone
+/// reads 0 in the write block that last wrote on it.
+#[rstest]
+fn an_end_let_go_of_is_forgotten_wherever_it_was_kept(mut with_db: RootDatabase) {
+    let bindings = generated(&world_of(&["wasi:cli/stdout@0.3.0"]));
+    let program = r#"
+        PROGRAM P
+        VAR_EXTERNAL input : DINT; output : DINT; END_VAR
+        VAR
+            w : Wasi.Cli.Stdout.BYTES_STREAM_WRITER;
+            copy : Wasi.Cli.Stdout.BYTES_STREAM_READABLE;
+        END_VAR
+            output := 0;
+            CASE input OF
+            1:
+                w(REQ := FALSE);
+                copy := w.readable;
+                IF copy <> 0 THEN
+                    Wasi.Cli.Stdout.BYTES_STREAM_DROP_READABLE(stream := copy);
+                    output := 1;
+                END_IF;
+            2:
+                w(REQ := TRUE, IN := 'x');
+                IF w.ERROR THEN output := 2; END_IF;
+            END_CASE;
+        END_PROGRAM
+    "#;
+    let configuration = r#"
+        CONFIGURATION Cfg
+        VAR_GLOBAL input AT %ID0 : DINT; output AT %QD0 : DINT; END_VAR
+            RESOURCE Res ON CPU
+                TASK T(INTERVAL := T#10ms, PRIORITY := 1);
+                PROGRAM Main WITH T : P;
+            END_RESOURCE
+        END_CONFIGURATION
+    "#;
+    let (mir, core) = built(&mut with_db, &bindings.files, &[program, configuration]);
+    let component = wrapped(&with_db, &mir, &core);
+    let info = debug_format::DebugInfo::from_wasm(&core);
+    let mut plc = Plc::load(&component.bytes, WasiCtxBuilder::new().build());
+    let read = |plc: &mut Plc, path: &str| {
+        let address = info.resolve(path).expect("a symbol").address;
+        let bytes = plc
+            .read_memory(&[rk::control::Range { address, size: 4 }])
+            .expect("a cell reads");
+        u32::from_le_bytes(bytes.try_into().expect("four bytes"))
+    };
+
+    assert_eq!(plc.scan(1), 1, "the reading end let go of");
+    assert_eq!(read(&mut plc, "Main.copy"), 0);
+    assert_eq!(read(&mut plc, "Main.w.readable"), 0, "the writer's own");
+
+    assert_eq!(
+        (0..10).map(|_| plc.scan(2)).find(|&output| output == 2),
+        Some(2),
+        "a write finds the reader gone"
+    );
+    assert_eq!(read(&mut plc, "Main.w.writable"), 0);
+    assert_eq!(
+        read(&mut plc, "Main.w.write.stream"),
+        0,
+        "the write block's"
+    );
+}
+
 /// A socket handed over through the component's hand-over function, which
 /// the move map names with the socket's cell: its handle leaves the
 /// instance for the host, a socket made meanwhile takes the number it
