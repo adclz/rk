@@ -127,7 +127,7 @@ impl Slot {
 /// A value to pack: the input it is, where the canonical ABI has it, in
 /// bytes among the parameters in memory and in values after its
 /// parameter's first, and how it is held.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Put {
     source: String,
     offset: usize,
@@ -135,6 +135,9 @@ struct Put {
     kind: Kind,
     /// A handle's TYPE, whose helper packs it ([`lift::handle_helpers`]).
     handle: Option<String>,
+    /// A handle the host takes to own ([`owned`]), which the call gives it
+    /// when it passes the value.
+    owned: bool,
 }
 
 /// The input that says how many of the first elements of a list passed in
@@ -168,10 +171,29 @@ pub struct Lowered {
     /// The TYPE of each handle packed into a word, which a helper of its
     /// own packs ([`lift::handle_helpers`]).
     pub handles: Vec<String>,
-    /// The inputs that give the host a handle to own, an `own<R>` or the
-    /// reading end of a stream or a future, passed as it is: the host's
-    /// once the call has it, so the program forgets it (`rk.forget`).
-    pub owned: Vec<String>,
+    /// What gives the host a handle to own, an `own<R>` or the reading end
+    /// of a stream or a future, passed as it is: an input, or a field of a
+    /// record passed as values. The host's once the call has it, so the
+    /// program forgets it (`rk.forget`).
+    pub owned: Vec<Owned>,
+    /// The same for the handles packed into words, as the packing passes
+    /// them: under the flag or the case that passes each, by the member
+    /// each is and its TYPE.
+    pub(crate) forgets: Vec<Step<(String, String)>>,
+    /// The inputs [`Lowered::forgets`] reads.
+    pub forget_inputs: Vec<Var>,
+}
+
+/// A handle the host takes to own that a call passes as it is.
+#[derive(Debug, Clone)]
+pub struct Owned {
+    /// The import's parameter it is.
+    pub param: String,
+    /// Where a call takes it from: its input, or the member of the STRUCT
+    /// it is in (`pair.item`).
+    pub source: String,
+    /// Its TYPE.
+    pub ty: String,
 }
 
 /// Whether `ty` is a handle the host takes to own, through the aliases that
@@ -203,6 +225,57 @@ fn byte_list(resolve: &Resolve, ty: Type) -> bool {
 }
 
 impl Lowered {
+    /// Whether a call gives the host a handle to own, which the program
+    /// forgets first.
+    pub fn gives(&self) -> bool {
+        !self.owned.is_empty() || !self.forgets.is_empty()
+    }
+
+    /// The TYPEs of the handles a FUNCTION forgets through a local, a
+    /// `{wasm}` operand naming a variable and no member: those packed into
+    /// words, and with `members`, those passed as fields of a record.
+    pub fn forgotten_types(&self, members: bool) -> Vec<String> {
+        let mut types: Vec<String> = Vec::new();
+        let mut add = |ty: &String| {
+            if !types.contains(ty) {
+                types.push(ty.clone());
+            }
+        };
+        if members {
+            self.owned
+                .iter()
+                .filter(|owned| owned.source.contains('.'))
+                .for_each(|owned| add(&owned.ty));
+        }
+        fn leaves(steps: &[Step<(String, String)>], add: &mut dyn FnMut(&String)) {
+            for step in steps {
+                match step {
+                    Step::Leaf((_, ty)) => add(ty),
+                    Step::Either {
+                        then, otherwise, ..
+                    } => {
+                        leaves(then, add);
+                        leaves(otherwise, add);
+                    }
+                    Step::Cases { arms, .. } => {
+                        arms.iter().for_each(|(_, steps)| leaves(steps, add));
+                    }
+                }
+            }
+        }
+        leaves(&self.forgets, &mut add);
+        types
+    }
+
+    /// Writes the statements that forget each handle packed into words
+    /// that a call gives the host, under what passes it, through the
+    /// locals of `types` ([`Lowered::forgotten_types`]).
+    pub(crate) fn write_forgets(&self, out: &mut Out, types: &[String]) {
+        lift::write_with(out, &self.forgets, &|out, (source, ty)| {
+            forget(out, source, ty, types)
+        });
+    }
+
     /// Whether the code that packs the inputs converts a value, and needs
     /// `Std.Convert`.
     pub fn converts(&self) -> bool {
@@ -260,6 +333,29 @@ impl Lowered {
             out.line(&format!("{} := {zero};", slot.name));
         }
         lift::write(out, &self.steps, &|statement| statement.clone());
+    }
+}
+
+/// The local of `types`' handle TYPE `ty` a FUNCTION forgets a member
+/// through: one per TYPE.
+pub fn forgotten(types: &[String], ty: &str) -> String {
+    match types.iter().position(|known| known == ty) {
+        Some(0) => "forgotten".to_string(),
+        Some(at) => format!("forgotten_{}", at + 1),
+        None => unreachable!("each TYPE forgotten through a local is listed"),
+    }
+}
+
+/// Writes what forgets the handle at `source`, of the TYPE `ty`: a variable
+/// as it is, a member through its TYPE's local of `types`.
+pub(crate) fn forget(out: &mut Out, source: &str, ty: &str, types: &[String]) {
+    match source.contains('.') {
+        false => out.line(&format!("{{wasm 'rk.forget' (params {source})}}")),
+        true => {
+            let local = forgotten(types, ty);
+            out.line(&format!("{local} := {source};"));
+            out.line(&format!("{{wasm 'rk.forget' (params {local})}}"));
+        }
     }
 }
 
@@ -325,7 +421,11 @@ pub fn lower(
         if let Some(var) = &single
             && owned(resolve, param.ty)
         {
-            lowered.owned.push(var.name.clone());
+            lowered.owned.push(Owned {
+                param: var.name.clone(),
+                source: var.name.clone(),
+                ty: var.ty.clone(),
+            });
         }
         if in_memory && let Some(var) = &single {
             match kind(resolve, param.ty) {
@@ -336,7 +436,8 @@ pub fn lower(
             lowered.flat += var.flat;
         }
         let as_it_is = match single {
-            Some(var) => Some(vec![(var.clone(), var.name)]),
+            // An owned one is counted above.
+            Some(var) => Some(vec![(var.clone(), var.name, false)]),
             None if !in_memory => values(
                 resolve,
                 here,
@@ -349,7 +450,21 @@ pub fn lower(
             None => None,
         };
         if let Some(values) = as_it_is {
-            let vars: Vec<Var> = values.iter().map(|(var, _)| var.clone()).collect();
+            let vars: Vec<Var> = values.iter().map(|(var, _, _)| var.clone()).collect();
+            // A field of a record passed as values that gives the host a
+            // handle to own.
+            lowered
+                .owned
+                .extend(
+                    values
+                        .iter()
+                        .filter(|(_, _, owned)| *owned)
+                        .map(|(var, source, _)| Owned {
+                            param: var.name.clone(),
+                            source: source.clone(),
+                            ty: var.ty.clone(),
+                        }),
+                );
             if !in_memory {
                 lowered.flat += vars.iter().map(|var| var.flat).sum::<usize>();
             }
@@ -364,9 +479,11 @@ pub fn lower(
                         start: None,
                         transient: false,
                     });
-                    lowered
-                        .sources
-                        .extend(values.into_iter().map(|(var, source)| (var.name, source)));
+                    lowered.sources.extend(
+                        values
+                            .into_iter()
+                            .map(|(var, source, _)| (var.name, source)),
+                    );
                 }
                 None => lowered.inputs.extend(vars.iter().cloned()),
             }
@@ -461,6 +578,26 @@ pub fn lower(
             }
             slot.put(within, put.kind, &put.source, put.handle.as_deref())
         };
+        // What forgets each handle the call gives the host to own, under the
+        // flag or the case that passes it.
+        let forgets = lift::prune(
+            steps
+                .iter()
+                .cloned()
+                .map(|step| {
+                    step.map(&mut |put: Put| {
+                        put.owned.then(|| {
+                            let ty = put.handle.clone().expect("a handle's TYPE is known");
+                            (put.source.clone(), ty)
+                        })
+                    })
+                })
+                .collect(),
+        );
+        if !forgets.is_empty() {
+            lowered.forgets.extend(forgets);
+            lowered.forget_inputs.extend(walk.inputs.iter().cloned());
+        }
         let steps: Vec<Step<String>> = steps
             .into_iter()
             .map(|step| step.map(&mut statement))
@@ -500,7 +637,8 @@ pub fn lower(
 }
 
 /// The values `ty` is passed as when the canonical ABI passes each as it
-/// is, each with where a call takes it from: a scalar or a string is one,
+/// is, each with where a call takes it from, and whether it gives the host
+/// a handle to own ([`owned`]): a scalar or a string is one,
 /// the import's variable `name`; a record or a tuple is its fields' or its
 /// items', named after it (`what_text`), taken from the members of the
 /// STRUCT that holds them, the value named after `prefix` `at` the top or in
@@ -513,13 +651,13 @@ fn values(
     prefix: &str,
     ty: Type,
     at: &At,
-) -> Option<Vec<(Var, String)>> {
+) -> Option<Vec<(Var, String, bool)>> {
     if let Some(var) = shapes::single(resolve, name, ty, here, scope) {
         let source = match at {
             At::Top => var.name.clone(),
             At::Member(path) => At::member(path, prefix),
         };
-        return Some(vec![(var, source)]);
+        return Some(vec![(var, source, owned(resolve, ty))]);
     }
     if let Some(id) = types::structured(resolve, ty) {
         // A type with no STRUCT is refused where it is packed.
@@ -643,6 +781,7 @@ impl Walk<'_> {
                 position,
                 kind,
                 handle,
+                owned: kind == Kind::Handle && owned(resolve, ty),
             };
             return Ok((vec![Step::Leaf(put)], 1));
         }
@@ -676,6 +815,7 @@ impl Walk<'_> {
                 position,
                 kind: Kind::Bool,
                 handle: None,
+                owned: false,
             };
             (source, Step::Leaf(put))
         };
@@ -809,6 +949,7 @@ impl Walk<'_> {
                     position,
                     kind,
                     handle: None,
+                    owned: false,
                 };
                 let (mut arms, mut widest) = (Vec::new(), 0);
                 for case in &variant.cases {
