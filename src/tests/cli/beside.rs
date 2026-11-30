@@ -2013,21 +2013,24 @@ END_VAR
 END_FUNCTION_BLOCK
 
 {test}
-FUNCTION_BLOCK test_function_writer_waits_for_a_request
+FUNCTION_BLOCK test_function_writer_closed_before_a_request
 VAR_OUTPUT DONE : BOOL; END_VAR
 VAR
     w : Acme.Drain.Drain.TAKE_WRITER;
     cycles : INT;
 END_VAR
-    // A CLOSE before any request ends no stream: there is none yet, and
-    // the first request makes one and writes it.
+    // A CLOSE before any request opens nothing, and does nothing more: the
+    // request after it is an error, and writes nothing.
     cycles := cycles + 1;
     IF cycles < 4 THEN
         w(CLOSE := TRUE);
+        IF w.ERROR OR w.BUSY OR w.DONE THEN
+            __RAISE('a CLOSE alone did something');
+        END_IF;
     ELSE
         w(REQ := TRUE, IN := 'x', CLOSE := FALSE);
-        IF w.ERROR OR NOT w.DONE THEN
-            __RAISE('a CLOSE before any request ended the stream');
+        IF NOT w.ERROR OR w.BUSY OR w.DONE THEN
+            __RAISE('a request after CLOSE is no error');
         END_IF;
         DONE := TRUE;
     END_IF;
@@ -2051,7 +2054,8 @@ END_FUNCTION_BLOCK
 /// A function's writer, `<NAME>_WRITER`, makes the stream the function
 /// takes at the first request, calls the function with it and with its
 /// other inputs, writes it, and gives the value of the future the function
-/// answers with once it comes; nothing happens before a request.
+/// answers with once it comes; a CLOSE before any request opens nothing,
+/// and a request after it is an error.
 #[test]
 fn a_function_s_writer_opens_writes_and_reads_the_answer() {
     super::disable_stdlib();
@@ -2063,8 +2067,8 @@ fn a_function_s_writer_opens_writes_and_reads_the_answer() {
     write(&ws, &[("main.st", FUNCTION_WRITER_TESTS)]);
     let _builds = super::Builds::of(&ws);
     tested(&ws, Some("test_function_writer_answers")).expect("the text goes, the answer comes");
-    tested(&ws, Some("test_function_writer_waits_for_a_request"))
-        .expect("nothing opens before a request");
+    tested(&ws, Some("test_function_writer_closed_before_a_request"))
+        .expect("a request after an early CLOSE is an error");
     tested(
         &ws,
         Some("test_function_writer_is_busy_while_the_reader_waits"),
