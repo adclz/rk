@@ -423,3 +423,109 @@ fn a_handle_given_is_forgotten_before_the_call(mut with_db: RootDatabase) {
     END_NAMESPACE
     ");
 }
+
+/// An async call that gives the host a handle forgets it as the call
+/// starts: its block, `KEEP`, calls a FUNCTION that forgets it, since a
+/// `{wasm}` body is a FUNCTION's, passes a copy, and sets its call's input to
+/// 0 once the call started. Its calls while the call runs forget nothing.
+#[rstest]
+fn an_async_call_that_takes_a_handle_forgets_it_as_the_call_starts(mut with_db: RootDatabase) {
+    assert_snapshot!(checked(&mut with_db, r#"
+        package acme:pool@0.3.0;
+
+        interface slots {
+            resource slot {
+                constructor();
+            }
+            keep: async func(item: slot);
+        }
+
+        world example {
+            import slots;
+        }
+    "#), @r"
+    // acme-pool-slots.st
+    NAMESPACE INTERNAL Acme
+    	NAMESPACE Pool
+    		NAMESPACE Slots
+    			TYPE {transient} SLOT : UDINT; END_TYPE
+
+    			/* Lets go of `handle` for `SLOT_DROP`. */
+    			{extern 'acme:pool/slots@0.3.0' '[resource-drop]slot'}
+    			FUNCTION PRIVATE SLOT_DROP_RAW
+    			VAR_INPUT
+    				handle : SLOT;
+    			END_VAR
+    			END_FUNCTION
+
+    			/* Lets go of `handle`, a handle of `slot` the host gave. Each variable of
+    			   `SLOT` kept between scans that holds it is set to 0: the instance may
+    			   give its number to a later handle. */
+    			FUNCTION SLOT_DROP
+    			VAR_INPUT
+    				handle : SLOT;
+    			END_VAR
+    				{wasm 'rk.forget' (params handle)}
+    				SLOT_DROP_RAW(handle := handle);
+    			END_FUNCTION
+
+    			{extern 'acme:pool/slots@0.3.0' '[constructor]slot'}
+    			FUNCTION SLOT_NEW : SLOT
+    			END_FUNCTION
+
+    			/* `keep` as the host takes it: `KEEP` forgets `item`, which the host owns
+    			   from the call's start on, then starts it. */
+    			{extern async 'acme:pool/slots@0.3.0' 'keep'}
+    			FUNCTION_BLOCK KEEP_RAW
+    			VAR_INPUT
+    				item : SLOT;
+    			END_VAR
+    			VAR_OUTPUT
+    				DONE : BOOL;
+    			END_VAR
+    			END_FUNCTION_BLOCK
+
+    			/* Sets to 0 each variable kept between scans that holds what `keep` gives
+    			   the host to own, which `KEEP` does as a call starts. */
+    			FUNCTION PRIVATE KEEP_FORGET
+    			VAR_INPUT
+    				item : SLOT;
+    			END_VAR
+    				{wasm 'rk.forget' (params item)}
+    			END_FUNCTION
+
+    			FUNCTION_BLOCK KEEP
+    			VAR_INPUT
+    				item : SLOT;
+    			END_VAR
+    			VAR_OUTPUT
+    				DONE : BOOL;
+    			END_VAR
+    			VAR
+    				call : KEEP_RAW;
+    				{transient} running : BOOL;
+    			END_VAR
+    			VAR_TEMP
+    				item_held : SLOT;
+    			END_VAR
+    				// A call starts when none runs. What it gives the host to own is
+    				// set to 0 first in each variable kept between scans that holds it,
+    				// whose number the call's answer may take; the call passes a copy.
+    				IF NOT running THEN
+    					item_held := item;
+    					KEEP_FORGET(item := item_held);
+    				END_IF;
+    				call(item := item_held);
+    				IF NOT running THEN
+    					// The host's from the call's start on: the call keeps no number
+    					// of it.
+    					call.item := 0;
+    				END_IF;
+    				running := NOT call.DONE;
+    				DONE := call.DONE;
+    			END_FUNCTION_BLOCK
+    		END_NAMESPACE
+    	END_NAMESPACE
+    END_NAMESPACE
+    ");
+}

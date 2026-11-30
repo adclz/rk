@@ -21,8 +21,8 @@ use rstest::rstest;
 use wasmtime_wasi::WasiCtxBuilder;
 use wasmtime_wasi::cli::{IsTerminal, StdinStream, StdoutStream};
 
-use super::{Bindings, built, generated, wrapped};
-use crate::tests::cli::component_host::Plc;
+use super::{Bindings, built, generated, hosted_with_symbols, wrapped};
+use crate::tests::cli::component_host::{Gate, Plc};
 use crate::tests::codegen::run_tests;
 use crate::tests::utils::with_db;
 
@@ -730,6 +730,137 @@ fn a_socket_let_go_of_is_forgotten_wherever_it_was_kept(mut with_db: RootDatabas
         "the number of the check that failed, negative"
     );
 }
+
+/// An async call that gives the host a handle forgets it as the call
+/// starts, wherever the program keeps it: the handle's own variable, its
+/// copy, the block's input, and the call's own input once it passed it.
+/// While the call runs, what the block is passed goes to no call, and the
+/// block forgets none of it. (The number the host freed is the subtask's
+/// meanwhile: the instance numbers both in one table.)
+#[rstest]
+fn a_handle_an_async_call_takes_is_forgotten_as_the_call_starts(mut with_db: RootDatabase) {
+    let wit = r#"
+        package acme:pool@0.3.0;
+
+        interface slots {
+            resource slot {
+                constructor();
+            }
+            keep: async func(item: slot);
+        }
+
+        world example {
+            import slots;
+        }
+    "#;
+    let program = r#"
+        PROGRAM P
+        VAR_EXTERNAL output : DINT; END_VAR
+        VAR
+            step : INT;
+            first : Acme.Pool.Slots.SLOT;
+            copy : Acme.Pool.Slots.SLOT;
+            later : Acme.Pool.Slots.SLOT;
+            keep : Acme.Pool.Slots.KEEP;
+        END_VAR
+            CASE step OF
+            0:
+                first := Acme.Pool.Slots.SLOT_NEW();
+                copy := first;
+                keep(item := first);
+                IF keep.DONE THEN output := -1; RETURN; END_IF;
+                IF first <> 0 OR copy <> 0 OR keep.item <> 0 THEN output := -2; RETURN; END_IF;
+                later := Acme.Pool.Slots.SLOT_NEW();
+                IF later = 0 THEN output := -3; RETURN; END_IF;
+                step := 1;
+                output := 1;
+            1:
+                keep(item := later);
+                IF later = 0 THEN output := -4; RETURN; END_IF;
+                output := 0;
+                IF keep.DONE THEN
+                    step := 2;
+                    output := 2;
+                END_IF;
+            2:
+                IF later = 0 THEN output := -5; RETURN; END_IF;
+                output := 3;
+            END_CASE;
+        END_PROGRAM
+    "#;
+    let gate = Arc::new(Gate::default());
+    let kept = Arc::new(Mutex::new(Vec::new()));
+    let (opens, takes) = (gate.clone(), kept.clone());
+    let (mut plc, info) = hosted_with_symbols(&mut with_db, wit, program, move |linker| {
+        let mut slots = linker
+            .instance("acme:pool/slots@0.3.0")
+            .expect("the interface");
+        slots
+            .resource(
+                "slot",
+                wasmtime::component::ResourceType::host::<Slot>(),
+                |_, _| Ok(()),
+            )
+            .expect("the resource");
+        let made = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        slots
+            .func_wrap("[constructor]slot", move |_, (): ()| {
+                let rep = made.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                Ok((wasmtime::component::Resource::<Slot>::new_own(rep),))
+            })
+            .expect("the constructor");
+        slots
+            .func_wrap_concurrent(
+                "keep",
+                move |_, (slot,): (wasmtime::component::Resource<Slot>,)| {
+                    takes.lock().unwrap().push(slot.rep());
+                    let gate = opens.clone();
+                    Box::pin(async move {
+                        std::future::poll_fn(|cx| match gate.passes(cx) {
+                            true => Poll::Ready(()),
+                            false => Poll::Pending,
+                        })
+                        .await;
+                        Ok(())
+                    })
+                },
+            )
+            .expect("the async function");
+    });
+    let read = |plc: &mut Plc, path: &str| {
+        let address = info.resolve(path).expect("a symbol").address;
+        let bytes = plc
+            .read_memory(&[rk::control::Range { address, size: 4 }])
+            .expect("a cell reads");
+        u32::from_le_bytes(bytes.try_into().expect("four bytes"))
+    };
+
+    assert_eq!(
+        plc.scan(0),
+        1,
+        "the number of the check that failed, negative"
+    );
+    assert_eq!(
+        read(&mut plc, "Main.keep.call.item"),
+        0,
+        "the call keeps no number of the handle it passed"
+    );
+    for _ in 0..3 {
+        assert_eq!(plc.scan(0), 0, "the call runs");
+    }
+    gate.open();
+    assert_eq!(
+        (0..10).map(|_| plc.scan(0)).find(|&output| output != 0),
+        Some(2),
+        "the call ends"
+    );
+    assert_eq!(plc.scan(0), 3, "the handle passed while the call ran stays");
+    assert_eq!(*kept.lock().unwrap(), [1], "the host took the first slot");
+}
+
+/// A slot the host of [`a_handle_an_async_call_takes_is_forgotten_as_the_call_starts`]
+/// makes.
+struct Slot;
 
 /// A stream's ends let go of through the generated drops, each forgotten
 /// first wherever it is kept: the reading end of a writer, let go of
