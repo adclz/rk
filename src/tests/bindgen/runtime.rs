@@ -731,6 +731,107 @@ fn a_socket_let_go_of_is_forgotten_wherever_it_was_kept(mut with_db: RootDatabas
     );
 }
 
+/// A socket handed over through the component's hand-over function, which
+/// the move map names with the socket's cell: its handle leaves the
+/// instance for the host, a socket made meanwhile takes the number it
+/// freed, and the handle taken back gets a number of its own, which the
+/// host writes into the cell. Each socket answers for its own family after.
+#[rstest]
+fn a_socket_is_handed_over_and_taken_back(mut with_db: RootDatabase) {
+    let bindings = generated(&world_of(&["wasi:sockets/types@0.3.0"]));
+    let program = r#"
+        PROGRAM P
+        VAR_EXTERNAL input : DINT; output : DINT; END_VAR
+        VAR
+            failed : BOOL;
+            error : Wasi.Sockets.Types.ERROR_CODE;
+            socket : Wasi.Sockets.Types.TCP_SOCKET;
+            other : Wasi.Sockets.Types.TCP_SOCKET;
+        END_VAR
+            output := 0;
+            CASE input OF
+            1:
+                Wasi.Sockets.Types.TCP_SOCKET_CREATE(
+                    address_family := Wasi.Sockets.Types.IP_ADDRESS_FAMILY#IPV6,
+                    failed => failed, value => socket, error => error);
+                IF NOT failed THEN output := 1; END_IF;
+            2:
+                Wasi.Sockets.Types.TCP_SOCKET_CREATE(
+                    address_family := Wasi.Sockets.Types.IP_ADDRESS_FAMILY#IPV4,
+                    failed => failed, value => other, error => error);
+                IF NOT failed THEN output := 2; END_IF;
+            3:
+                IF Wasi.Sockets.Types.TCP_SOCKET_GET_ADDRESS_FAMILY(self := socket)
+                        = Wasi.Sockets.Types.IP_ADDRESS_FAMILY#IPV6
+                    AND Wasi.Sockets.Types.TCP_SOCKET_GET_ADDRESS_FAMILY(self := other)
+                        = Wasi.Sockets.Types.IP_ADDRESS_FAMILY#IPV4
+                THEN
+                    output := 3;
+                END_IF;
+            END_CASE;
+        END_PROGRAM
+    "#;
+    let configuration = r#"
+        CONFIGURATION Cfg
+        VAR_GLOBAL input AT %ID0 : DINT; output AT %QD0 : DINT; END_VAR
+            RESOURCE Res ON CPU
+                TASK T(INTERVAL := T#10ms, PRIORITY := 1);
+                PROGRAM Main WITH T : P;
+            END_RESOURCE
+        END_CONFIGURATION
+    "#;
+    let (mir, core) = built(&mut with_db, &bindings.files, &[program, configuration]);
+    let component = wrapped(&with_db, &mir, &core);
+    let info = debug_format::DebugInfo::from_wasm(&core);
+    let cell = |path: &str| info.resolve(path).expect("a symbol").address;
+    let handed = mir
+        .move_map
+        .resources
+        .iter()
+        .find(|handed| handed.resource == "wasi:sockets/types@0.3.0#tcp-socket")
+        .expect("the sockets' cells");
+    assert_eq!(
+        handed.ty, "Wasi.Sockets.Types.TCP_SOCKET",
+        "as its namespaces spell it"
+    );
+    let cells: Vec<u32> = handed
+        .runs
+        .iter()
+        .flat_map(|run| (0..run.count).map(move |k| run.addr + k * run.stride))
+        .collect();
+    assert!(cells.contains(&cell("Main.socket")));
+
+    let ctx = WasiCtxBuilder::new().allow_tcp(true).build();
+    let mut plc = Plc::load(&component.bytes, ctx);
+    let read = |plc: &mut Plc, address: u32| {
+        let bytes = plc
+            .read_memory(&[rk::control::Range { address, size: 4 }])
+            .expect("a cell reads");
+        u32::from_le_bytes(bytes.try_into().expect("four bytes"))
+    };
+    assert_eq!(plc.scan(1), 1, "a socket made");
+    let number = read(&mut plc, cell("Main.socket"));
+    assert_ne!(number, 0);
+
+    let handles = plc.hand_over(&handed.interface, &handed.hand_over, vec![number]);
+    assert_eq!(handles.len(), 1);
+    assert_eq!(plc.scan(2), 2, "another socket made");
+    assert_eq!(
+        read(&mut plc, cell("Main.other")),
+        number,
+        "the other socket takes the number the hand-over freed"
+    );
+
+    let numbers = plc.take_back(&handed.interface, &handed.take_back, handles);
+    let [taken] = numbers[..] else {
+        panic!("one number back: {numbers:?}");
+    };
+    assert!(taken != 0 && taken != number);
+    plc.write_memory(cell("Main.socket"), &taken.to_le_bytes())
+        .expect("the cell written");
+    assert_eq!(plc.scan(3), 3, "each socket answers for its own family");
+}
+
 /// The writer of WASI's `send`, on a socket that is not connected: the
 /// future `send` answers with fails, and its `error-code` is the writer's
 /// `ERROR` and `ERRORID`. 1 when it is, and otherwise the number of the

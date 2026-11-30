@@ -11,7 +11,7 @@
 use std::sync::Mutex;
 use std::task::{Context, Poll};
 
-use wasmtime::component::{Component, Linker};
+use wasmtime::component::{Component, Linker, ResourceAny};
 use wasmtime_wasi::{ResourceTable, WasiCtx, WasiCtxView, WasiView};
 
 const CONTROL: &str = debug_format::wit::CONTROL_INTERFACE;
@@ -202,6 +202,58 @@ impl Plc {
         block_on(write.call_async(&mut self.store, (address, bytes)))
             .expect("write-memory returns")
             .0
+    }
+
+    /// The handles of `numbers`, which the instance gives up, through the
+    /// hand-over function `function` of `interface`.
+    pub(crate) fn hand_over(
+        &mut self,
+        interface: &str,
+        function: &str,
+        numbers: Vec<u32>,
+    ) -> Vec<ResourceAny> {
+        let typed = self.exported::<(Vec<u32>,), (Vec<ResourceAny>,)>(interface, function);
+        block_on(typed.call_async(&mut self.store, (numbers,)))
+            .unwrap_or_else(|trap| panic!("`{function}` trapped: {trap:#}"))
+            .0
+    }
+
+    /// The numbers the instance gives `handles`, which it takes back
+    /// through `function` of `interface`.
+    pub(crate) fn take_back(
+        &mut self,
+        interface: &str,
+        function: &str,
+        handles: Vec<ResourceAny>,
+    ) -> Vec<u32> {
+        let typed = self.exported::<(Vec<ResourceAny>,), (Vec<u32>,)>(interface, function);
+        block_on(typed.call_async(&mut self.store, (handles,)))
+            .unwrap_or_else(|trap| panic!("`{function}` trapped: {trap:#}"))
+            .0
+    }
+
+    /// The function `name` of the interface `interface` the component
+    /// exports, typed.
+    fn exported<P, R>(
+        &mut self,
+        interface: &str,
+        name: &str,
+    ) -> wasmtime::component::TypedFunc<P, R>
+    where
+        P: wasmtime::component::ComponentNamedList + wasmtime::component::Lower,
+        R: wasmtime::component::ComponentNamedList + wasmtime::component::Lift,
+    {
+        let exported = self
+            .instance
+            .get_export_index(&mut self.store, None, interface)
+            .unwrap_or_else(|| panic!("the component exports `{interface}`"));
+        let function = self
+            .instance
+            .get_export_index(&mut self.store, Some(&exported), name)
+            .unwrap_or_else(|| panic!("`{interface}` has `{name}`"));
+        self.instance
+            .get_typed_func::<P, R>(&mut self.store, &function)
+            .unwrap_or_else(|e| panic!("`{name}`: {e}"))
     }
 
     /// A scan with `input`, and the task's output.
