@@ -245,7 +245,8 @@ pub(crate) fn control_area(module: &MirModule, base: u32) -> ControlArea {
             .max(module.retain_size)
             .max(crate::exports::strings_passed(module)),
     )
-    .max(lists);
+    .max(lists)
+    .max(hand_over_lists(module));
     let narrow = |bytes: u64| u32::try_from(bytes).unwrap_or(u32::MAX);
     let refused = narrow((u64::from(scratch) + placed).next_multiple_of(8));
     let refused_size =
@@ -302,7 +303,63 @@ fn import_records_size(module: &MirModule) -> u32 {
         .unwrap_or(0)
 }
 
+/// The bytes of the longest list a hand-over function takes: a number, or a
+/// handle, for each cell of its resource, which a host passes each once.
+fn hand_over_lists(module: &MirModule) -> u64 {
+    module
+        .move_map
+        .resources
+        .iter()
+        .map(|handed| {
+            4 * handed
+                .runs
+                .iter()
+                .map(|run| u64::from(run.count))
+                .sum::<u64>()
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+/// A hand-over function, `hand-over-…` or `take-back-…`: the list the host
+/// passed is the one it gets back, its elements where they landed, in the
+/// result area. On the way out the canonical ABI lifts the numbers as the
+/// handles they name, which leave the instance; on the way in it lowered
+/// the handles into the numbers the instance gives them.
+fn hand_over_function(area: &ControlArea, arena: u32) -> Function {
+    let mut f = Function::new([]);
+    let (ptr, len) = (0, 1);
+    // What the host passed stays where it is until it has read the answer:
+    // nothing else lands in the scratch meanwhile.
+    start_over(&mut f, area, arena);
+    f.instruction(&Instruction::I32Const(area.ret as i32));
+    f.instruction(&Instruction::LocalGet(ptr));
+    f.instruction(&Instruction::I32Store(mem_arg(0, 2)));
+    f.instruction(&Instruction::I32Const(area.ret as i32));
+    f.instruction(&Instruction::LocalGet(len));
+    f.instruction(&Instruction::I32Store(mem_arg(4, 2)));
+    f.instruction(&Instruction::I32Const(area.ret as i32));
+    f.instruction(&Instruction::End);
+    f
+}
+
 impl WasmGen<'_> {
+    /// The two functions of each resource a move hands over
+    /// ([`debug_format::HandedOver`]), exported in the hand-over interface.
+    fn emit_hand_over(&mut self, area: &ControlArea, arena: u32) {
+        let module = self.module;
+        for handed in &module.move_map.resources {
+            for name in [&handed.hand_over, &handed.take_back] {
+                let f = hand_over_function(area, arena);
+                let index = self.add_function(&[ValType::I32, ValType::I32], &[ValType::I32], &f);
+                let export = format!("{}#{name}", handed.interface);
+                self.export_section
+                    .export(&export, wasm_encoder::ExportKind::Func, index);
+                self.control_names.push((index, export));
+            }
+        }
+    }
+
     /// The index of the bundle's [`UTF8_CUT`], grafted wherever the module
     /// can raise.
     pub(crate) fn utf8_cut(&self) -> u32 {
@@ -389,6 +446,7 @@ impl WasmGen<'_> {
         self.add_control_function("run-test", &[ValType::I32], &[ValType::I32], &f);
 
         self.emit_exports(area, caught, arena);
+        self.emit_hand_over(area, arena);
 
         let f = control_realloc(area, arena);
         let index = self.add_function(&[ValType::I32; 4], &[ValType::I32], &f);
