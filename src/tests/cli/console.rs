@@ -506,7 +506,9 @@ fn a_write_under_way_is_in_flight(mut with_db: db::RootDatabase) {
 /// Two new instances that run the same scans hold the same bytes in every
 /// variable, the handles they were handed included: the numbers follow the
 /// calls, and `init` makes none. A replay that starts at a move relies on
-/// it.
+/// it. Each writer keeps the writing end of a stream of its own, and the
+/// reading end it handed to `write-via-stream` is the host's: 0 in the
+/// writer, whose number the call's future may take.
 #[rstest]
 fn two_new_instances_hand_out_the_same_numbers(mut with_db: db::RootDatabase) {
     let (mir, core, bytes) = built(&mut with_db, WRITER);
@@ -530,26 +532,29 @@ fn two_new_instances_hand_out_the_same_numbers(mut with_db: db::RootDatabase) {
     assert!(variables(&mut first) == variables(&mut second));
 
     let info = debug_format::DebugInfo::from_wasm(&core);
-    let ends: Vec<u32> = [
-        "Main.out.output.stream.readable",
-        "Main.err.output.stream.readable",
-    ]
-    .into_iter()
-    .map(|path| {
-        let loc = info.resolve(path).expect("the reading end's symbol");
+    let mut end = |path: &str| {
+        let loc = info.resolve(path).expect("the end's symbol");
         let bytes = first
             .read_memory(&[rk::control::Range {
                 address: loc.address,
                 size: 4,
             }])
-            .expect("the reading end reads");
+            .expect("the end reads");
         u32::from_le_bytes(bytes.try_into().expect("four bytes"))
-    })
-    .collect();
+    };
+    let kept = [
+        end("Main.out.output.stream.writable"),
+        end("Main.err.output.stream.writable"),
+    ];
     assert!(
-        ends[0] != 0 && ends[1] != 0 && ends[0] != ends[1],
-        "each writer holds a stream of its own: {ends:?}"
+        kept[0] != 0 && kept[1] != 0 && kept[0] != kept[1],
+        "each writer holds a stream of its own: {kept:?}"
     );
+    let handed = [
+        end("Main.out.output.stream.readable"),
+        end("Main.err.output.stream.readable"),
+    ];
+    assert_eq!(handed, [0, 0], "the reading ends are the host's");
 }
 
 /// A rising edge while the block is BUSY is ignored: the text being written
