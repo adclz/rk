@@ -11,6 +11,15 @@ NAMESPACE INTERNAL Wasi
 			/* The reading end of a future of `result<_, error-code>`. */
 			TYPE {transient} RESULT_FUTURE_READABLE : UDINT; END_TYPE
 
+			/* `write-via-stream` as the host takes it: `WRITE_VIA_STREAM` forgets
+			   `data`, which the host owns from the call on, then calls it. */
+			{extern 'wasi:cli/stdout@0.3.0' 'write-via-stream'}
+			FUNCTION PRIVATE WRITE_VIA_STREAM_RAW : RESULT_FUTURE_READABLE
+			VAR_INPUT
+				data : BYTES_STREAM_READABLE;
+			END_VAR
+			END_FUNCTION
+
 			/* Write the given stream to stdout.
 
 			   If the stream's writable end is dropped this function will either return
@@ -19,11 +28,15 @@ NAMESPACE INTERNAL Wasi
 
 			   Otherwise if there is an error the readable end of the stream will be
 			   dropped and this function will return an error-code. */
-			{extern 'wasi:cli/stdout@0.3.0' 'write-via-stream'}
 			FUNCTION WRITE_VIA_STREAM : RESULT_FUTURE_READABLE
 			VAR_INPUT
 				data : BYTES_STREAM_READABLE;
 			END_VAR
+				// What the host takes to own: each variable kept between scans that
+				// holds it is set to 0 before the call, whose answer may take its
+				// number.
+				{wasm 'rk.forget' (params data)}
+				WRITE_VIA_STREAM := WRITE_VIA_STREAM_RAW(data := data);
 			END_FUNCTION
 
 			/* Makes a stream of `u8`, and gives its reading end, then its writing end. */
