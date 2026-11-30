@@ -1387,6 +1387,26 @@ impl<'db> StmtsResolverCtx<'db> {
             }
         }
 
+        // A reference stored where it outlives the call: when it points at
+        // what the caller lends the call, the call keeps that past its
+        // return ([`crate::hir_ty::calls::Kept`]), which reads where it
+        // points. `REF(x)`, or the value of one of the scope's own inputs,
+        // a REF_TO one, which the summary tells.
+        let a_reference = match target.expr(db) {
+            ExprKind::PrimaryExpr(PrimaryExpr::RefValue {
+                value: RefValue::Address(_),
+            }) => true,
+            ExprKind::PrimaryExpr(PrimaryExpr::VariableAccess(access)) => matches!(
+                ctx.get_type_of_variable_access(db, *access),
+                Type::Variable((var, None))
+                    if var.get_scope_id(db) == ctx.scope && var.kind(db) == VariableKind::Input
+            ),
+            _ => false,
+        };
+        if a_reference && vars.iter().any(|var| outlives_the_call(db, ctx, *var)) {
+            ctx.outward_references.push(target);
+        }
+
         // Update null state for REF_TO variables: every place of a chain
         // holds the value.
         for &var in vars.iter().rev() {
@@ -1658,7 +1678,7 @@ pub(crate) fn check_copy_keeps_location<'db>(
 /// reuses: a FUNCTION's or METHOD's own VAR, VAR_TEMP and VAR_INPUT, and a
 /// VAR_TEMP anywhere. A block's or a PROGRAM's VAR and inputs are its
 /// instance's, and live as long.
-fn per_call_storage<'db>(
+pub(crate) fn per_call_storage<'db>(
     db: &'db dyn WorkspaceDataBase,
     scope: ScopeId<'db>,
     var: VariableDecl<'db>,

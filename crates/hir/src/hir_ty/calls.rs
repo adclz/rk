@@ -11,6 +11,17 @@
 //! The graph may hold a call that never happens, never miss one: lowering
 //! gives each body on a cycle a stack frame, and a body it missed would
 //! share its memory between activations.
+//!
+//! The graph also says what a body keeps, past its return, of what its
+//! caller lends it ([`Kept`]): a VAR_IN_OUT bound to the caller's variable,
+//! or what a REF_TO input points at. A body keeps it when it stores a
+//! reference to it where it outlives the call, lends it on to a parameter
+//! that is kept, or is an `{extern async}` block, whose host reads what each
+//! REF_TO input points at while the call runs, over the scans that follow.
+//! The caller's own per-call storage, which the next call reuses, must not
+//! be lent there (E0903). The walk that finds each body's calls notes what
+//! it lends on ([`Call::lends_on`]), and what is kept is spread from that
+//! once the walk is done.
 
 use std::collections::VecDeque;
 
@@ -22,17 +33,29 @@ use crate::{
     CallSite, HasName, HirNodeInfo,
     hir_def::{
         expressions::{
-            expression::{BeginPathExpr, PathExprKind},
+            expression::{
+                BeginPathExpr, Expr, ExprKind, FuncCall, PathExprKind, PrimaryExpr, RefValue,
+                VariableAccessKind,
+            },
             invocation::InvocationKind,
         },
-        pous::{class::MethodDecl, function::Function, function_block::FunctionBlock, pou::Pou},
+        interned::identifier::Ident,
+        pous::{
+            class::MethodDecl,
+            function::Function,
+            function_block::FunctionBlock,
+            pou::Pou,
+            variable::{VariableDecl, VariableKind},
+        },
         scope::{ScopeId, ScopeKind},
         semantic_index::get_scope,
     },
     hir_ty::{
-        body::ScopeInference,
+        body::{ParamBinding, ResolvedCall, ScopeInference},
+        expr_store::PathExprWalkStep,
+        infer::Infer,
         oop::{MethodRef, class_members, descendants, explicit_bases},
-        ty::CallableType,
+        ty::{CallableType, Type},
     },
 };
 
@@ -100,13 +123,25 @@ impl<'db> CallNode<'db> {
 pub struct Call<'db> {
     pub site: CallSite<'db>,
     pub targets: Vec<CallNode<'db>>,
+    /// What the call is lent of what the body's own caller lends it: the
+    /// body's parameter, the argument, and the parameter it is bound to,
+    /// by name, the same in every body a call through dispatch may run.
+    /// Noted for a graph that says what is kept ([`CallGraph::of_files`]).
+    pub lends_on: Vec<(VariableDecl<'db>, CallSite<'db>, Ident)>,
+    /// `SUPER()`, which runs the base's body over the same parameters.
+    pub super_body: bool,
 }
 
 /// Every call `node` makes: in its statements, and in its locals'
 /// initializers, which run at each call too. A POU member's initializer
 /// cannot call (E0401), so an instance local brings no call of its own.
-pub fn calls<'db>(db: &'db dyn WorkspaceDataBase, node: CallNode<'db>) -> Vec<Call<'db>> {
-    scope_calls(db, node.scope(db), node.this_pou(db))
+/// With `lending`, each call notes what it is lent ([`Call::lends_on`]).
+pub fn calls<'db>(
+    db: &'db dyn WorkspaceDataBase,
+    node: CallNode<'db>,
+    lending: bool,
+) -> Vec<Call<'db>> {
+    scope_calls(db, node.scope(db), node.this_pou(db), lending)
 }
 
 /// Every call the statements and initializers of `scope` make, where
@@ -115,19 +150,27 @@ fn scope_calls<'db>(
     db: &'db dyn WorkspaceDataBase,
     scope: ScopeId<'db>,
     this: Option<Pou<'db>>,
+    lending: bool,
 ) -> Vec<Call<'db>> {
     let inference = scope.inference(db);
     let mut calls = Vec::new();
     for (call, resolved) in inference.resolved_calls() {
-        let path = call.path(db);
-        let targets = match resolved.callable {
-            CallableType::Function(f) => vec![CallNode::Function(f)],
-            CallableType::FunctionBlock(fb) => vec![CallNode::Body(fb)],
-            CallableType::MethodDecl(method) => method_targets(db, inference, path, method, this),
+        let lends_on = match lending {
+            false => Vec::new(),
+            true => loans(db, inference, scope, resolved)
+                .filter_map(|(param, value, owner)| match owner {
+                    Owner::Caller(own) => {
+                        Some((own, CallSite::from_scoped(db, &value), param.name(db)))
+                    }
+                    Owner::Call(_) => None,
+                })
+                .collect(),
         };
         calls.push(Call {
-            site: CallSite::from_scoped(db, &path),
-            targets,
+            site: CallSite::from_scoped(db, &call.path(db)),
+            targets: call_targets(db, inference, call, resolved, this),
+            lends_on,
+            super_body: false,
         });
     }
     // `SUPER()` runs the base FB's body, which a CLASS has none of.
@@ -139,10 +182,30 @@ fn scope_calls<'db>(
             calls.push(Call {
                 site: CallSite::new(invocation.scope_id(db), invocation.keyword_id(db)),
                 targets: vec![CallNode::Body(base)],
+                lends_on: Vec::new(),
+                super_body: true,
             });
         }
     }
     calls
+}
+
+/// The bodies `call`, resolved as `resolved`, may run in a scope where
+/// `THIS` is `this`.
+pub(crate) fn call_targets<'db>(
+    db: &'db dyn WorkspaceDataBase,
+    inference: ScopeInference<'db>,
+    call: FuncCall<'db>,
+    resolved: &ResolvedCall<'db>,
+    this: Option<Pou<'db>>,
+) -> Vec<CallNode<'db>> {
+    match resolved.callable {
+        CallableType::Function(f) => vec![CallNode::Function(f)],
+        CallableType::FunctionBlock(fb) => vec![CallNode::Body(fb)],
+        CallableType::MethodDecl(method) => {
+            method_targets(db, inference, call.path(db), method, this)
+        }
+    }
 }
 
 /// The METHODs a call of `method` may run, sorted as lowering sorts the
@@ -219,7 +282,7 @@ pub fn roots<'db>(db: &'db dyn WorkspaceDataBase, file: File) -> Vec<CallNode<'d
         .collect();
     for program in index.programs.iter() {
         roots.extend(
-            scope_calls(db, program.get_scope_id(db), None)
+            scope_calls(db, program.get_scope_id(db), None, false)
                 .into_iter()
                 .flat_map(|call| call.targets),
         );
@@ -245,13 +308,29 @@ pub struct CallGraph<'db> {
     /// Whether the body may call itself: its component holds another body,
     /// or it calls itself.
     recursive: Vec<bool>,
+    /// What each body lends on of what its caller lends it, noted as its
+    /// calls are walked, until `kept` is spread from it.
+    lending: Vec<Lending<'db>>,
+    /// What each body keeps of what its caller lends it, for a graph a
+    /// check builds ([`CallGraph::of_files`]); lowering never asks.
+    kept: Option<Kept<'db>>,
+}
+
+/// What a body lends on of what its caller lends it: each parameter, with
+/// the argument, the bodies the call may run and the parameter bound there;
+/// and its base's body, which its `SUPER()` runs.
+#[derive(Default)]
+struct Lending<'db> {
+    on: Vec<(VariableDecl<'db>, CallSite<'db>, Vec<CallNode<'db>>, Ident)>,
+    base: Option<CallNode<'db>>,
 }
 
 impl<'db> CallGraph<'db> {
     /// The graph of what `files` call: from their bodies, and from the
-    /// calls of their PROGRAMs.
+    /// calls of their PROGRAMs; and what each body keeps of what its caller
+    /// lends it, which a check of the files asks.
     pub fn of_files(db: &'db dyn WorkspaceDataBase, files: impl IntoIterator<Item = File>) -> Self {
-        Self::new(db, files.into_iter().flat_map(|file| roots(db, file)))
+        Self::walk(db, files.into_iter().flat_map(|file| roots(db, file)), true)
     }
 
     /// The graph of what `roots` call, directly or through others.
@@ -259,12 +338,24 @@ impl<'db> CallGraph<'db> {
         db: &'db dyn WorkspaceDataBase,
         roots: impl IntoIterator<Item = CallNode<'db>>,
     ) -> Self {
+        Self::walk(db, roots, false)
+    }
+
+    /// The graph of what `roots` call, and, with `lending`, what each body
+    /// keeps.
+    fn walk(
+        db: &'db dyn WorkspaceDataBase,
+        roots: impl IntoIterator<Item = CallNode<'db>>,
+        lending: bool,
+    ) -> Self {
         let mut graph = CallGraph {
             nodes: Vec::new(),
             index: FxHashMap::default(),
             callees: Vec::new(),
             component: Vec::new(),
             recursive: Vec::new(),
+            lending: Vec::new(),
+            kept: None,
         };
         // The bodies whose callees are still to ask for.
         let mut pending: Vec<usize> = roots
@@ -272,10 +363,20 @@ impl<'db> CallGraph<'db> {
             .filter_map(|root| graph.add(root))
             .collect();
         while let Some(at) = pending.pop() {
-            let mut targets: Vec<CallNode<'db>> = calls(db, graph.nodes[at])
-                .into_iter()
-                .flat_map(|call| call.targets)
-                .collect();
+            let calls = calls(db, graph.nodes[at], lending);
+            let noted = &mut graph.lending[at];
+            for call in &calls {
+                noted.on.extend(
+                    call.lends_on
+                        .iter()
+                        .map(|(param, site, bound)| (*param, *site, call.targets.clone(), *bound)),
+                );
+                if call.super_body {
+                    noted.base = call.targets.first().copied();
+                }
+            }
+            let mut targets: Vec<CallNode<'db>> =
+                calls.into_iter().flat_map(|call| call.targets).collect();
             targets.sort_by_cached_key(|target| target.position(db));
             targets.dedup();
             graph.callees[at] = targets
@@ -289,6 +390,10 @@ impl<'db> CallGraph<'db> {
         let cycles = cycles(&graph.callees);
         graph.component = cycles.component;
         graph.recursive = cycles.recursive;
+        if lending {
+            graph.kept = Some(Kept::new(db, &graph));
+            graph.lending = Vec::new();
+        }
         graph
     }
 
@@ -301,6 +406,7 @@ impl<'db> CallGraph<'db> {
         self.nodes.push(node);
         self.index.insert(node, at);
         self.callees.push(Vec::new());
+        self.lending.push(Lending::default());
         Some(at)
     }
 
@@ -322,6 +428,14 @@ impl<'db> CallGraph<'db> {
             (Some(&a), Some(&b)) => self.component[a] == self.component[b] && self.recursive[a],
             _ => false,
         }
+    }
+
+    /// What each body the roots reach keeps past its call of what its
+    /// caller lends it. Only a graph of files says ([`CallGraph::of_files`]).
+    pub fn kept(&self) -> &Kept<'db> {
+        self.kept
+            .as_ref()
+            .expect("a graph built by `CallGraph::of_files` says what each body keeps")
     }
 
     /// Every body that may call itself.
@@ -366,6 +480,340 @@ impl<'db> CallGraph<'db> {
             }
         }
         None
+    }
+}
+
+/// What `THIS` is in `scope`: a FUNCTION_BLOCK body's own POU, a METHOD's
+/// owner; nothing in a FUNCTION or a PROGRAM.
+pub(crate) fn this_in<'db>(
+    db: &'db dyn WorkspaceDataBase,
+    scope: ScopeId<'db>,
+) -> Option<Pou<'db>> {
+    match get_scope(db, scope).kind {
+        ScopeKind::Pou(Pou::FunctionBlock(fb)) => Some(Pou::FunctionBlock(fb)),
+        ScopeKind::MethodDecl(method) => CallNode::Method(method).this_pou(db),
+        _ => None,
+    }
+}
+
+/// Whose storage an argument lends, as the scope that binds it sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Owner<'db> {
+    /// The scope's own per-call storage: a VAR_TEMP, or a FUNCTION's or a
+    /// METHOD's VAR or VAR_INPUT, which the next call reuses.
+    Call(VariableDecl<'db>),
+    /// What the scope's own caller lends it: a VAR_IN_OUT bound to the
+    /// caller's variable, or what its REF_TO input points at.
+    Caller(VariableDecl<'db>),
+}
+
+/// Each argument `resolved` binds to a parameter that may keep it, with
+/// whose storage it lends in `scope`: the parameter, the argument and the
+/// owner. Storage that outlives the call, and what a reference of unknown
+/// origin points at, are left out.
+pub(crate) fn loans<'db, 'a>(
+    db: &'db dyn WorkspaceDataBase,
+    inference: ScopeInference<'db>,
+    scope: ScopeId<'db>,
+    resolved: &'a ResolvedCall<'db>,
+) -> impl Iterator<Item = (VariableDecl<'db>, Expr<'db>, Owner<'db>)> + 'a
+where
+    'db: 'a,
+{
+    resolved.params.iter().flat_map(move |(param, binding)| {
+        let values: &'a [Expr<'db>] = match binding {
+            ParamBinding::Values(values) => values,
+            _ => &[],
+        };
+        values.iter().filter_map(move |value| {
+            Some((*param, *value, lends(db, inference, scope, *param, *value)?))
+        })
+    })
+}
+
+/// Whose storage `value`, bound to `param`, lends in `scope`, when `param`
+/// may keep it: a place bound to a VAR_IN_OUT lends its variable, unless a
+/// FUNCTION_BLOCK copies it into a member, a scalar one; `REF(x)` bound to
+/// a REF_TO input lends `x`'s, and the scope's own REF_TO input, whole,
+/// what its caller pointed it at. The argument is looked at first, and a
+/// type asked only of one that may lend: most lend nothing.
+fn lends<'db>(
+    db: &'db dyn WorkspaceDataBase,
+    inference: ScopeInference<'db>,
+    scope: ScopeId<'db>,
+    param: VariableDecl<'db>,
+    value: Expr<'db>,
+) -> Option<Owner<'db>> {
+    match value.expr(db) {
+        ExprKind::PrimaryExpr(PrimaryExpr::RefValue {
+            value: RefValue::Address(path),
+        }) if param.kind(db) == VariableKind::Input => {
+            let owner = place_owner(db, inference, scope, *path)?;
+            is_reference(db, param).then_some(owner)
+        }
+        ExprKind::PrimaryExpr(PrimaryExpr::VariableAccess(access)) => {
+            let VariableAccessKind::Symbolic(path) = access.kind(db) else {
+                return None;
+            };
+            match param.kind(db) {
+                VariableKind::InOut => {
+                    let owner = place_owner(db, inference, scope, path)?;
+                    (!crate::hir_ty::layout::in_out_is_member(db, param)).then_some(owner)
+                }
+                VariableKind::Input => {
+                    let Type::Variable((var, None)) = inference.type_of_variable_access(*access)
+                    else {
+                        return None;
+                    };
+                    if var.get_scope_id(db) != scope || var.kind(db) != VariableKind::Input {
+                        return None;
+                    }
+                    let [_] = path.expr(db)?.flatten(db)[..] else {
+                        return None;
+                    };
+                    (own_reference(db, scope, var) && is_reference(db, param))
+                        .then_some(Owner::Caller(var))
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Whether `var` is declared a reference, `REF_TO` something.
+fn is_reference<'db>(db: &'db dyn WorkspaceDataBase, var: VariableDecl<'db>) -> bool {
+    matches!(var.spec(db).infer(db).normalize(db), Type::RefTo(_))
+}
+
+/// Whose storage `value` lends in `scope`: `REF(x)`, or `x` bound to a
+/// VAR_IN_OUT, lends `x`'s; a reference's value, `by_value`, lends what it
+/// points at, which is known only for the scope's own REF_TO input. `None`
+/// for storage that outlives the call, and for what is no one's here.
+fn owner<'db>(
+    db: &'db dyn WorkspaceDataBase,
+    inference: ScopeInference<'db>,
+    scope: ScopeId<'db>,
+    value: Expr<'db>,
+    by_value: bool,
+) -> Option<Owner<'db>> {
+    match value.expr(db) {
+        ExprKind::PrimaryExpr(PrimaryExpr::RefValue {
+            value: RefValue::Address(path),
+        }) => place_owner(db, inference, scope, *path),
+        ExprKind::PrimaryExpr(PrimaryExpr::VariableAccess(access)) => {
+            let VariableAccessKind::Symbolic(path) = access.kind(db) else {
+                return None;
+            };
+            if !by_value {
+                return place_owner(db, inference, scope, path);
+            }
+            // The value of a reference: the scope's own REF_TO input, whole,
+            // lends what its caller pointed it at.
+            let steps = path.expr(db)?.flatten(db);
+            let [only] = steps.as_slice() else {
+                return None;
+            };
+            let var = inference.variable_for_path_expr(only.get_expr(db))?;
+            own_reference(db, scope, var).then_some(Owner::Caller(var))
+        }
+        _ => None,
+    }
+}
+
+/// Whether `var` is a REF_TO input `scope`'s caller sets: a FUNCTION's, a
+/// METHOD's or a FUNCTION_BLOCK's own. A PROGRAM's is its configuration's.
+fn own_reference<'db>(
+    db: &'db dyn WorkspaceDataBase,
+    scope: ScopeId<'db>,
+    var: VariableDecl<'db>,
+) -> bool {
+    var.get_scope_id(db) == scope
+        && var.kind(db) == VariableKind::Input
+        && !matches!(get_scope(db, scope).kind, ScopeKind::Program(_))
+        && is_reference(db, var)
+}
+
+/// Whose storage the place `path` names in `scope`: its first name's, the
+/// variable a field, an element or a part of it is in. Through a
+/// dereference, what the scope's own REF_TO input points at is its
+/// caller's, and anything else no one's here.
+fn place_owner<'db>(
+    db: &'db dyn WorkspaceDataBase,
+    inference: ScopeInference<'db>,
+    scope: ScopeId<'db>,
+    path: BeginPathExpr<'db>,
+) -> Option<Owner<'db>> {
+    let steps = path.expr(db)?.flatten(db);
+    let root = inference.variable_for_path_expr(steps.first()?.get_expr(db))?;
+    if let Some(deref) = steps
+        .iter()
+        .position(|step| matches!(step, PathExprWalkStep::Deref { .. }))
+    {
+        // `p^…`, `p` the scope's own REF_TO input.
+        return (deref == 1 && own_reference(db, scope, root)).then_some(Owner::Caller(root));
+    }
+    if crate::hir_ty::body::statements::per_call_storage(db, scope, root) {
+        return Some(Owner::Call(root));
+    }
+    lent_in_out(db, scope, root).then_some(Owner::Caller(root))
+}
+
+/// Whether `var` is a VAR_IN_OUT of `scope` bound to its caller's variable
+/// at each call: a FUNCTION's or a METHOD's, or a FUNCTION_BLOCK's of an
+/// aggregate type, its own or a base's, which its body names alike. A
+/// PROGRAM's is bound to a global by its configuration. A METHOD reaching
+/// its instance's VAR_IN_OUT reaches what the call of the block bound, and
+/// is not followed.
+fn lent_in_out<'db>(
+    db: &'db dyn WorkspaceDataBase,
+    scope: ScopeId<'db>,
+    var: VariableDecl<'db>,
+) -> bool {
+    if !var.is_in_out(db) {
+        return false;
+    }
+    match get_scope(db, scope).kind {
+        ScopeKind::Pou(Pou::Function(_)) | ScopeKind::MethodDecl(_) => {
+            var.get_scope_id(db) == scope
+        }
+        ScopeKind::Pou(Pou::FunctionBlock(_)) => {
+            !crate::hir_ty::layout::in_out_is_member(db, var)
+                && matches!(
+                    get_scope(db, var.get_scope_id(db)).kind,
+                    ScopeKind::Pou(Pou::FunctionBlock(_))
+                )
+        }
+        _ => false,
+    }
+}
+
+/// Why a body keeps a parameter past its call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, salsa::Update)]
+pub enum Keeping<'db> {
+    /// An `{extern async}` block's REF_TO input: the host reads what it
+    /// points at while the call runs.
+    Async { input: VariableDecl<'db> },
+    /// A reference to it the body stores where it outlives the call, at
+    /// `site`.
+    Stored {
+        param: VariableDecl<'db>,
+        site: CallSite<'db>,
+    },
+    /// Lent on at `site` to `to`'s parameter `to_param`, which is kept.
+    LentOn {
+        param: VariableDecl<'db>,
+        site: CallSite<'db>,
+        to: CallNode<'db>,
+        to_param: Ident,
+    },
+}
+
+/// Which parameters each body of a [`CallGraph`] keeps past its call, and
+/// why.
+#[derive(Debug, Default)]
+pub struct Kept<'db> {
+    by_body: FxHashMap<CallNode<'db>, FxHashMap<Ident, Keeping<'db>>>,
+}
+
+impl<'db> Kept<'db> {
+    /// What the bodies of `graph` keep: an async import its REF_TO inputs,
+    /// a body what it stores a reference to, and, until nothing changes,
+    /// what a body lends on to a parameter that is kept, or its `SUPER()`
+    /// keeps. Each reason is found from one found before it, so following
+    /// them always ends.
+    fn new(db: &'db dyn WorkspaceDataBase, graph: &CallGraph<'db>) -> Self {
+        let mut kept = Kept::default();
+        for &body in &graph.nodes {
+            let mut own: FxHashMap<Ident, Keeping<'db>> = FxHashMap::default();
+            if let CallNode::Body(fb) = body
+                && crate::hir_ty::async_import::is_async_import(db, fb)
+            {
+                for input in fb.variables(db) {
+                    if input.kind(db) == VariableKind::Input && is_reference(db, *input) {
+                        own.entry(input.name(db))
+                            .or_insert(Keeping::Async { input: *input });
+                    }
+                }
+            }
+            let scope = body.scope(db);
+            let inference = scope.inference(db);
+            for reference in inference.outward_references() {
+                let by_value = !matches!(
+                    reference.expr(db),
+                    ExprKind::PrimaryExpr(PrimaryExpr::RefValue { .. })
+                );
+                if let Some(Owner::Caller(param)) = owner(db, inference, scope, reference, by_value)
+                {
+                    own.entry(param.name(db)).or_insert(Keeping::Stored {
+                        param,
+                        site: CallSite::from_scoped(db, &reference),
+                    });
+                }
+            }
+            if !own.is_empty() {
+                kept.by_body.insert(body, own);
+            }
+        }
+        loop {
+            let mut changed = false;
+            for (body, lending) in graph.nodes.iter().zip(&graph.lending) {
+                for (param, site, targets, bound) in &lending.on {
+                    let name = param.name(db);
+                    if kept.keeping(*body, name).is_some() {
+                        continue;
+                    }
+                    if let Some(&to) = targets
+                        .iter()
+                        .find(|target| kept.keeping(**target, *bound).is_some())
+                    {
+                        kept.by_body.entry(*body).or_default().insert(
+                            name,
+                            Keeping::LentOn {
+                                param: *param,
+                                site: *site,
+                                to,
+                                to_param: *bound,
+                            },
+                        );
+                        changed = true;
+                    }
+                }
+                if let Some(base) = lending.base {
+                    let inherited: Vec<(Ident, Keeping<'db>)> = kept
+                        .by_body
+                        .get(&base)
+                        .map(|base| base.iter().map(|(name, why)| (*name, *why)).collect())
+                        .unwrap_or_default();
+                    for (name, why) in inherited {
+                        if kept.keeping(*body, name).is_none() {
+                            kept.by_body.entry(*body).or_default().insert(name, why);
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            if !changed {
+                return kept;
+            }
+        }
+    }
+
+    /// Why `body` keeps its parameter `param`, if it does.
+    pub fn keeping(&self, body: CallNode<'db>, param: Ident) -> Option<Keeping<'db>> {
+        self.by_body.get(&body)?.get(&param).copied()
+    }
+
+    /// Where `why` ends, following each loan on: at an asynchronous call,
+    /// or at a stored reference.
+    pub fn last(&self, mut why: Keeping<'db>) -> Keeping<'db> {
+        while let Keeping::LentOn { to, to_param, .. } = why {
+            match self.keeping(to, to_param) {
+                Some(next) => why = next,
+                None => break,
+            }
+        }
+        why
     }
 }
 

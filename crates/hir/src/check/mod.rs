@@ -96,10 +96,12 @@ pub fn check_file<'db>(
 }
 
 /// The frames of the recursive calls `file` decides: E1430 for one larger
-/// than the stack, E0322 for one past what a module addresses. Which bodies
-/// may call themselves is the call graph's, which crosses files, so these
-/// are no part of [`diagnostics_for_file`]: a pass builds the graph once
-/// and asks it for each file.
+/// than the stack, E0322 for one past what a module addresses; and E0903
+/// for a call's own storage lent to a parameter a callee keeps past its
+/// return. Which bodies may call themselves, and what each keeps, are the
+/// call graph's, which crosses files, so these are no part of
+/// [`diagnostics_for_file`]: a pass builds the graph once and asks it for
+/// each file.
 pub fn frame_diagnostics<'db>(
     db: &'db dyn WorkspaceDataBase,
     graph: &CallGraph<'db>,

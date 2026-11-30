@@ -203,6 +203,16 @@ impl<'db> ScopeInference<'db> {
             .map(|(call, resolved)| (*call, resolved))
     }
 
+    /// Each reference an assignment stores where it outlives the call:
+    /// `REF(x)`, or a reference's value.
+    pub fn outward_references(self) -> impl Iterator<Item = Expr<'db>> {
+        let [a, b] = self.both();
+        a.outward_references
+            .iter()
+            .chain(&b.outward_references)
+            .copied()
+    }
+
     pub fn invocations(self) -> impl Iterator<Item = Invocation<'db>> {
         let [a, b] = self.both();
         a.type_of_invocation
@@ -726,6 +736,12 @@ pub struct BodyInferenceResult<'db> {
     // body. Per IEC 6.6.7.2.9 rule 2, `SUPER()` shall occur once — a second
     // occurrence is reported (E1110), pointing back to this first one.
     pub(crate) first_super_body: Option<Stmt<'db>>,
+
+    /// The references an assignment stores where they outlive the call, an
+    /// instance member, a global, an output or an in-out: each `REF(x)`, or
+    /// value of a reference, written there. What a call keeps of what its
+    /// caller lends it ([`crate::hir_ty::calls::Kept`]).
+    pub(crate) outward_references: Vec<Expr<'db>>,
 }
 
 impl<'db> BodyInferenceResult<'db> {
@@ -763,6 +779,7 @@ impl<'db> BodyInferenceResult<'db> {
             ref_null_state: FxHashMap::default(),
             null_states_in_try: Vec::new(),
             first_super_body: None,
+            outward_references: Vec::new(),
         }
     }
 
