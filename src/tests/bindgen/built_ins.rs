@@ -208,7 +208,8 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				REQ : BOOL;
     				/* The text to write. */
     				IN : STRING[4096];
-    				/* A rising edge ends the stream, once no write is under way. */
+    				/* A rising edge ends the stream, once no write is under way, or before it
+    				   opens: a request after it is an error. */
     				CLOSE : BOOL;
     			END_VAR
     			VAR_OUTPUT
@@ -345,7 +346,8 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				REQ : BOOL;
     				/* How many bytes of `IN` a request writes, from its first on. */
     				COUNT : UDINT;
-    				/* A rising edge ends the stream, once no write is under way. */
+    				/* A rising edge ends the stream, once no write is under way, or before it
+    				   opens: a request after it is an error. */
     				CLOSE : BOOL;
     			END_VAR
     			VAR_IN_OUT
@@ -525,7 +527,8 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				REQ : BOOL;
     				/* The text to write. */
     				IN : STRING[4096];
-    				/* A rising edge ends the stream, once no write is under way. */
+    				/* A rising edge ends the stream, once no write is under way, or before it
+    				   opens: a request after it is an error. */
     				CLOSE : BOOL;
     			END_VAR
     			VAR_OUTPUT
@@ -564,18 +567,22 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				END_IF;
     				// The stream, made at the first request and handed to the function,
     				// and again at the first request a new instance of the component
-    				// sees, unless CLOSE ended it.
-    				IF REQ AND NOT requested AND NOT open AND NOT closed THEN
-    					stream(REQ := FALSE, IN := IN, CLOSE := FALSE);
-    					future := Acme.Example.Pipe.SEND(data := stream.readable);
-    					ENDED := FALSE;
-    					open := TRUE;
+    				// sees. After CLOSE, none is made, and a request is an error.
+    				IF REQ AND NOT requested AND NOT open THEN
+    					IF closed THEN
+    						ERROR := TRUE;
+    					ELSE
+    						stream(REQ := FALSE, IN := IN, CLOSE := FALSE);
+    						future := Acme.Example.Pipe.SEND(data := stream.readable);
+    						ENDED := FALSE;
+    						open := TRUE;
+    					END_IF;
     				END_IF;
     				requested := REQ;
-    				IF open OR closed THEN
-    					IF CLOSE THEN
-    						closed := TRUE;
-    					END_IF;
+    				IF CLOSE THEN
+    					closed := TRUE;
+    				END_IF;
+    				IF open THEN
     					stream(REQ := REQ, IN := IN, CLOSE := CLOSE);
     					BUSY := stream.BUSY;
     					DONE := stream.DONE;
@@ -598,7 +605,8 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				REQ : BOOL;
     				/* How many bytes of `IN` a request writes, from its first on. */
     				COUNT : UDINT;
-    				/* A rising edge ends the stream, once no write is under way. */
+    				/* A rising edge ends the stream, once no write is under way, or before it
+    				   opens: a request after it is an error. */
     				CLOSE : BOOL;
     			END_VAR
     			VAR_IN_OUT
@@ -642,18 +650,22 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				END_IF;
     				// The stream, made at the first request and handed to the function,
     				// and again at the first request a new instance of the component
-    				// sees, unless CLOSE ended it.
-    				IF REQ AND NOT requested AND NOT open AND NOT closed THEN
-    					stream(REQ := FALSE, COUNT := COUNT, CLOSE := FALSE, IN := IN);
-    					future := Acme.Example.Pipe.SEND(data := stream.readable);
-    					ENDED := FALSE;
-    					open := TRUE;
+    				// sees. After CLOSE, none is made, and a request is an error.
+    				IF REQ AND NOT requested AND NOT open THEN
+    					IF closed THEN
+    						ERROR := TRUE;
+    					ELSE
+    						stream(REQ := FALSE, COUNT := COUNT, CLOSE := FALSE, IN := IN);
+    						future := Acme.Example.Pipe.SEND(data := stream.readable);
+    						ENDED := FALSE;
+    						open := TRUE;
+    					END_IF;
     				END_IF;
     				requested := REQ;
-    				IF open OR closed THEN
-    					IF CLOSE THEN
-    						closed := TRUE;
-    					END_IF;
+    				IF CLOSE THEN
+    					closed := TRUE;
+    				END_IF;
+    				IF open THEN
     					stream(REQ := REQ, COUNT := COUNT, CLOSE := CLOSE, IN := IN);
     					BUSY := stream.BUSY;
     					DONE := stream.DONE;
@@ -675,7 +687,8 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				   `receive`. An edge while `BUSY` is ignored, and one after the stream
     				   ended is `DONE` at once, `OUT` empty. */
     				REQ : BOOL;
-    				/* A rising edge lets go of the stream, once no read is under way. */
+    				/* A rising edge lets go of the stream, once no read is under way, or
+    				   before it is given: a request after it is `DONE` at once, with nothing. */
     				CLOSE : BOOL;
     			END_VAR
     			VAR_OUTPUT
@@ -752,29 +765,30 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     							END_IF;
     						END_IF;
     					END_IF;
-    					// The reading end goes on CLOSE, once no read is under way.
-    					IF CLOSE AND NOT closing THEN
-    						shut := TRUE;
+    				END_IF;
+    				// The reading end goes on CLOSE, once no read is under way, and none
+    				// is given after it.
+    				IF CLOSE AND NOT closing THEN
+    					shut := TRUE;
+    				END_IF;
+    				closing := CLOSE;
+    				IF shut AND NOT BUSY THEN
+    					IF stream <> 0 THEN
+    						BYTES_STREAM_DROP_READABLE(stream := stream);
+    						stream := 0;
     					END_IF;
-    					closing := CLOSE;
-    					IF shut AND NOT BUSY THEN
-    						IF stream <> 0 THEN
-    							BYTES_STREAM_DROP_READABLE(stream := stream);
-    							stream := 0;
-    						END_IF;
-    						shut := FALSE;
-    						closed := TRUE;
+    					shut := FALSE;
+    					closed := TRUE;
+    				END_IF;
+    				IF open THEN
+    					// The answer, read once it comes, and kept.
+    					answer(future := future);
+    					IF answer.DONE THEN
+    						ERRORID := answer.error;
+    						came := TRUE;
     					END_IF;
-    					IF open THEN
-    						// The answer, read once it comes, and kept.
-    						answer(future := future);
-    						IF answer.DONE THEN
-    							ERRORID := answer.error;
-    							came := TRUE;
-    						END_IF;
-    						ENDED := stream = 0 AND came;
-    						ERROR := answer.failed;
-    					END_IF;
+    					ENDED := stream = 0 AND came;
+    					ERROR := answer.failed;
     				END_IF;
     				requested := REQ;
     			END_FUNCTION_BLOCK
@@ -787,7 +801,8 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				   `receive`. An edge while `BUSY` is ignored, and one after the stream
     				   ended is `DONE` at once, `COUNT` 0. */
     				REQ : BOOL;
-    				/* A rising edge lets go of the stream, once no read is under way. */
+    				/* A rising edge lets go of the stream, once no read is under way, or
+    				   before it is given: a request after it is `DONE` at once, with nothing. */
     				CLOSE : BOOL;
     			END_VAR
     			VAR_OUTPUT
@@ -867,29 +882,30 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     							END_IF;
     						END_IF;
     					END_IF;
-    					// The reading end goes on CLOSE, once no read is under way.
-    					IF CLOSE AND NOT closing THEN
-    						shut := TRUE;
+    				END_IF;
+    				// The reading end goes on CLOSE, once no read is under way, and none
+    				// is given after it.
+    				IF CLOSE AND NOT closing THEN
+    					shut := TRUE;
+    				END_IF;
+    				closing := CLOSE;
+    				IF shut AND NOT BUSY THEN
+    					IF stream <> 0 THEN
+    						BYTES_STREAM_DROP_READABLE(stream := stream);
+    						stream := 0;
     					END_IF;
-    					closing := CLOSE;
-    					IF shut AND NOT BUSY THEN
-    						IF stream <> 0 THEN
-    							BYTES_STREAM_DROP_READABLE(stream := stream);
-    							stream := 0;
-    						END_IF;
-    						shut := FALSE;
-    						closed := TRUE;
+    					shut := FALSE;
+    					closed := TRUE;
+    				END_IF;
+    				IF open THEN
+    					// The answer, read once it comes, and kept.
+    					answer(future := future);
+    					IF answer.DONE THEN
+    						ERRORID := answer.error;
+    						came := TRUE;
     					END_IF;
-    					IF open THEN
-    						// The answer, read once it comes, and kept.
-    						answer(future := future);
-    						IF answer.DONE THEN
-    							ERRORID := answer.error;
-    							came := TRUE;
-    						END_IF;
-    						ENDED := stream = 0 AND came;
-    						ERROR := answer.failed;
-    					END_IF;
+    					ENDED := stream = 0 AND came;
+    					ERROR := answer.failed;
     				END_IF;
     				requested := REQ;
     			END_FUNCTION_BLOCK
@@ -1023,7 +1039,8 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				REQ : BOOL;
     				/* The text to write. */
     				IN : STRING[4096];
-    				/* A rising edge ends the stream, once no write is under way. */
+    				/* A rising edge ends the stream, once no write is under way, or before it
+    				   opens: a request after it is an error. */
     				CLOSE : BOOL;
     			END_VAR
     			VAR_OUTPUT
@@ -1160,7 +1177,8 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				REQ : BOOL;
     				/* How many bytes of `IN` a request writes, from its first on. */
     				COUNT : UDINT;
-    				/* A rising edge ends the stream, once no write is under way. */
+    				/* A rising edge ends the stream, once no write is under way, or before it
+    				   opens: a request after it is an error. */
     				CLOSE : BOOL;
     			END_VAR
     			VAR_IN_OUT
@@ -1332,7 +1350,8 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				REQ : BOOL;
     				/* The text to write. */
     				IN : STRING[4096];
-    				/* A rising edge ends the stream, once no write is under way. */
+    				/* A rising edge ends the stream, once no write is under way, or before it
+    				   opens: a request after it is an error. */
     				CLOSE : BOOL;
     			END_VAR
     			VAR_OUTPUT
@@ -1372,18 +1391,22 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				END_IF;
     				// The stream, made at the first request and handed to the function,
     				// and again at the first request a new instance of the component
-    				// sees, unless CLOSE ended it.
-    				IF REQ AND NOT requested AND NOT open AND NOT closed THEN
-    					stream(REQ := FALSE, IN := IN, CLOSE := FALSE);
-    					future := Acme.Example.Other.RELAY(data := stream.readable);
-    					ENDED := FALSE;
-    					open := TRUE;
+    				// sees. After CLOSE, none is made, and a request is an error.
+    				IF REQ AND NOT requested AND NOT open THEN
+    					IF closed THEN
+    						ERROR := TRUE;
+    					ELSE
+    						stream(REQ := FALSE, IN := IN, CLOSE := FALSE);
+    						future := Acme.Example.Other.RELAY(data := stream.readable);
+    						ENDED := FALSE;
+    						open := TRUE;
+    					END_IF;
     				END_IF;
     				requested := REQ;
-    				IF open OR closed THEN
-    					IF CLOSE THEN
-    						closed := TRUE;
-    					END_IF;
+    				IF CLOSE THEN
+    					closed := TRUE;
+    				END_IF;
+    				IF open THEN
     					stream(REQ := REQ, IN := IN, CLOSE := CLOSE);
     					BUSY := stream.BUSY;
     					DONE := stream.DONE;
@@ -1406,7 +1429,8 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				REQ : BOOL;
     				/* How many bytes of `IN` a request writes, from its first on. */
     				COUNT : UDINT;
-    				/* A rising edge ends the stream, once no write is under way. */
+    				/* A rising edge ends the stream, once no write is under way, or before it
+    				   opens: a request after it is an error. */
     				CLOSE : BOOL;
     			END_VAR
     			VAR_IN_OUT
@@ -1451,18 +1475,22 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				END_IF;
     				// The stream, made at the first request and handed to the function,
     				// and again at the first request a new instance of the component
-    				// sees, unless CLOSE ended it.
-    				IF REQ AND NOT requested AND NOT open AND NOT closed THEN
-    					stream(REQ := FALSE, COUNT := COUNT, CLOSE := FALSE, IN := IN);
-    					future := Acme.Example.Other.RELAY(data := stream.readable);
-    					ENDED := FALSE;
-    					open := TRUE;
+    				// sees. After CLOSE, none is made, and a request is an error.
+    				IF REQ AND NOT requested AND NOT open THEN
+    					IF closed THEN
+    						ERROR := TRUE;
+    					ELSE
+    						stream(REQ := FALSE, COUNT := COUNT, CLOSE := FALSE, IN := IN);
+    						future := Acme.Example.Other.RELAY(data := stream.readable);
+    						ENDED := FALSE;
+    						open := TRUE;
+    					END_IF;
     				END_IF;
     				requested := REQ;
-    				IF open OR closed THEN
-    					IF CLOSE THEN
-    						closed := TRUE;
-    					END_IF;
+    				IF CLOSE THEN
+    					closed := TRUE;
+    				END_IF;
+    				IF open THEN
     					stream(REQ := REQ, COUNT := COUNT, CLOSE := CLOSE, IN := IN);
     					BUSY := stream.BUSY;
     					DONE := stream.DONE;
@@ -1680,7 +1708,8 @@ fn the_place_counts_streams_and_futures_together(mut with_db: RootDatabase) {
     				REQ : BOOL;
     				/* The text to write. */
     				IN : STRING[4096];
-    				/* A rising edge ends the stream, once no write is under way. */
+    				/* A rising edge ends the stream, once no write is under way, or before it
+    				   opens: a request after it is an error. */
     				CLOSE : BOOL;
     			END_VAR
     			VAR_OUTPUT
@@ -1817,7 +1846,8 @@ fn the_place_counts_streams_and_futures_together(mut with_db: RootDatabase) {
     				REQ : BOOL;
     				/* How many bytes of `IN` a request writes, from its first on. */
     				COUNT : UDINT;
-    				/* A rising edge ends the stream, once no write is under way. */
+    				/* A rising edge ends the stream, once no write is under way, or before it
+    				   opens: a request after it is an error. */
     				CLOSE : BOOL;
     			END_VAR
     			VAR_IN_OUT
@@ -2397,7 +2427,8 @@ fn a_function_that_takes_a_stream_has_a_writer(mut with_db: RootDatabase) {
     	REQ : BOOL;
     	/* The text to write. */
     	IN : STRING[4096];
-    	/* A rising edge ends the stream, once no write is under way. */
+    	/* A rising edge ends the stream, once no write is under way, or before it
+    	   opens: a request after it is an error. */
     	CLOSE : BOOL;
     	/* `self: borrow<channel>` of `channel.send`, passed when the stream opens. */
     	self : CHANNEL;
@@ -2433,17 +2464,21 @@ fn a_function_that_takes_a_stream_has_a_writer(mut with_db: RootDatabase) {
     	END_IF;
     	// The stream, made at the first request and handed to the function,
     	// and again at the first request a new instance of the component
-    	// sees, unless CLOSE ended it.
-    	IF REQ AND NOT requested AND NOT open AND NOT closed THEN
-    		stream(REQ := FALSE, IN := IN, CLOSE := FALSE);
-    		RESULT_FUTURE_DROP_READABLE(future := Acme.Example.Pipe.CHANNEL_SEND(data := stream.readable, self := self, req := req_));
-    		open := TRUE;
+    	// sees. After CLOSE, none is made, and a request is an error.
+    	IF REQ AND NOT requested AND NOT open THEN
+    		IF closed THEN
+    			ERROR := TRUE;
+    		ELSE
+    			stream(REQ := FALSE, IN := IN, CLOSE := FALSE);
+    			RESULT_FUTURE_DROP_READABLE(future := Acme.Example.Pipe.CHANNEL_SEND(data := stream.readable, self := self, req := req_));
+    			open := TRUE;
+    		END_IF;
     	END_IF;
     	requested := REQ;
-    	IF open OR closed THEN
-    		IF CLOSE THEN
-    			closed := TRUE;
-    		END_IF;
+    	IF CLOSE THEN
+    		closed := TRUE;
+    	END_IF;
+    	IF open THEN
     		stream(REQ := REQ, IN := IN, CLOSE := CLOSE);
     		BUSY := stream.BUSY;
     		DONE := stream.DONE;
@@ -2460,7 +2495,8 @@ fn a_function_that_takes_a_stream_has_a_writer(mut with_db: RootDatabase) {
     	REQ : BOOL;
     	/* The text to write. */
     	IN : STRING[4096];
-    	/* A rising edge ends the stream, once no write is under way. */
+    	/* A rising edge ends the stream, once no write is under way, or before it
+    	   opens: a request after it is an error. */
     	CLOSE : BOOL;
     END_VAR
     VAR_OUTPUT
@@ -2497,18 +2533,22 @@ fn a_function_that_takes_a_stream_has_a_writer(mut with_db: RootDatabase) {
     	END_IF;
     	// The stream, made at the first request and handed to the function,
     	// and again at the first request a new instance of the component
-    	// sees, unless CLOSE ended it.
-    	IF REQ AND NOT requested AND NOT open AND NOT closed THEN
-    		stream(REQ := FALSE, IN := IN, CLOSE := FALSE);
-    		future := Acme.Example.Pipe.POST(data := stream.readable);
-    		ENDED := FALSE;
-    		open := TRUE;
+    	// sees. After CLOSE, none is made, and a request is an error.
+    	IF REQ AND NOT requested AND NOT open THEN
+    		IF closed THEN
+    			ERROR := TRUE;
+    		ELSE
+    			stream(REQ := FALSE, IN := IN, CLOSE := FALSE);
+    			future := Acme.Example.Pipe.POST(data := stream.readable);
+    			ENDED := FALSE;
+    			open := TRUE;
+    		END_IF;
     	END_IF;
     	requested := REQ;
-    	IF open OR closed THEN
-    		IF CLOSE THEN
-    			closed := TRUE;
-    		END_IF;
+    	IF CLOSE THEN
+    		closed := TRUE;
+    	END_IF;
+    	IF open THEN
     		stream(REQ := REQ, IN := IN, CLOSE := CLOSE);
     		BUSY := stream.BUSY;
     		DONE := stream.DONE;
@@ -2531,7 +2571,8 @@ fn a_function_that_takes_a_stream_has_a_writer(mut with_db: RootDatabase) {
     	REQ : BOOL;
     	/* The text to write. */
     	IN : STRING[4096];
-    	/* A rising edge ends the stream, once no write is under way. */
+    	/* A rising edge ends the stream, once no write is under way, or before it
+    	   opens: a request after it is an error. */
     	CLOSE : BOOL;
     END_VAR
     VAR_OUTPUT
@@ -2562,17 +2603,21 @@ fn a_function_that_takes_a_stream_has_a_writer(mut with_db: RootDatabase) {
     	END_IF;
     	// The stream, made at the first request and handed to the function,
     	// and again at the first request a new instance of the component
-    	// sees, unless CLOSE ended it.
-    	IF REQ AND NOT requested AND NOT open AND NOT closed THEN
-    		stream(REQ := FALSE, IN := IN, CLOSE := FALSE);
-    		Acme.Example.Pipe.SINK(data := stream.readable);
-    		open := TRUE;
+    	// sees. After CLOSE, none is made, and a request is an error.
+    	IF REQ AND NOT requested AND NOT open THEN
+    		IF closed THEN
+    			ERROR := TRUE;
+    		ELSE
+    			stream(REQ := FALSE, IN := IN, CLOSE := FALSE);
+    			Acme.Example.Pipe.SINK(data := stream.readable);
+    			open := TRUE;
+    		END_IF;
     	END_IF;
     	requested := REQ;
-    	IF open OR closed THEN
-    		IF CLOSE THEN
-    			closed := TRUE;
-    		END_IF;
+    	IF CLOSE THEN
+    		closed := TRUE;
+    	END_IF;
+    	IF open THEN
     		stream(REQ := REQ, IN := IN, CLOSE := CLOSE);
     		BUSY := stream.BUSY;
     		DONE := stream.DONE;
@@ -2589,7 +2634,8 @@ fn a_function_that_takes_a_stream_has_a_writer(mut with_db: RootDatabase) {
     	REQ : BOOL;
     	/* The text to write. */
     	IN : STRING[4096];
-    	/* A rising edge ends the stream, once no write is under way. */
+    	/* A rising edge ends the stream, once no write is under way, or before it
+    	   opens: a request after it is an error. */
     	CLOSE : BOOL;
     END_VAR
     VAR_OUTPUT
@@ -2620,17 +2666,21 @@ fn a_function_that_takes_a_stream_has_a_writer(mut with_db: RootDatabase) {
     	END_IF;
     	// The stream, made at the first request and handed to the function,
     	// and again at the first request a new instance of the component
-    	// sees, unless CLOSE ended it.
-    	IF REQ AND NOT requested AND NOT open AND NOT closed THEN
-    		stream(REQ := FALSE, IN := IN, CLOSE := FALSE);
-    		Acme.Example.Pipe.DONE(data := stream.readable);
-    		open := TRUE;
+    	// sees. After CLOSE, none is made, and a request is an error.
+    	IF REQ AND NOT requested AND NOT open THEN
+    		IF closed THEN
+    			ERROR := TRUE;
+    		ELSE
+    			stream(REQ := FALSE, IN := IN, CLOSE := FALSE);
+    			Acme.Example.Pipe.DONE(data := stream.readable);
+    			open := TRUE;
+    		END_IF;
     	END_IF;
     	requested := REQ;
-    	IF open OR closed THEN
-    		IF CLOSE THEN
-    			closed := TRUE;
-    		END_IF;
+    	IF CLOSE THEN
+    		closed := TRUE;
+    	END_IF;
+    	IF open THEN
     		stream(REQ := REQ, IN := IN, CLOSE := CLOSE);
     		BUSY := stream.BUSY;
     		DONE := stream.DONE;
@@ -2647,7 +2697,8 @@ fn a_function_that_takes_a_stream_has_a_writer(mut with_db: RootDatabase) {
     	REQ : BOOL;
     	/* The text to write. */
     	IN : STRING[4096];
-    	/* A rising edge ends the stream, once no write is under way. */
+    	/* A rising edge ends the stream, once no write is under way, or before it
+    	   opens: a request after it is an error. */
     	CLOSE : BOOL;
     	/* `done: u32` of `upload`, passed when the stream opens. Not `DONE`, the
     	   writer's own. */
@@ -2685,20 +2736,25 @@ fn a_function_that_takes_a_stream_has_a_writer(mut with_db: RootDatabase) {
     		ERROR := TRUE;
     	END_IF;
     	// The stream, made at the first request, and again at the first
-    	// request a new instance of the component sees, unless CLOSE ended it.
-    	IF REQ AND NOT requested AND NOT open AND NOT closed THEN
-    		stream(REQ := FALSE, IN := IN, CLOSE := FALSE);
-    		ENDED := FALSE;
-    		open := TRUE;
+    	// request a new instance of the component sees. After CLOSE, none
+    	// is made, and a request is an error.
+    	IF REQ AND NOT requested AND NOT open THEN
+    		IF closed THEN
+    			ERROR := TRUE;
+    		ELSE
+    			stream(REQ := FALSE, IN := IN, CLOSE := FALSE);
+    			ENDED := FALSE;
+    			open := TRUE;
+    		END_IF;
     	END_IF;
     	requested := REQ;
-    	IF open OR closed THEN
-    		IF CLOSE THEN
-    			closed := TRUE;
-    		END_IF;
+    	IF CLOSE THEN
+    		closed := TRUE;
+    	END_IF;
+    	IF open THEN
     		// The call, started with the stream's reading end at the first
     		// request and followed to its end, once.
-    		IF open AND NOT ENDED THEN
+    		IF NOT ENDED THEN
     			call(data := stream.readable, done_ := done_);
     			IF call.DONE THEN
     				value := call.value;
@@ -2721,7 +2777,8 @@ fn a_function_that_takes_a_stream_has_a_writer(mut with_db: RootDatabase) {
     	REQ : BOOL;
     	/* The text to write. */
     	IN : STRING[4096];
-    	/* A rising edge ends the stream, once no write is under way. */
+    	/* A rising edge ends the stream, once no write is under way, or before it
+    	   opens: a request after it is an error. */
     	CLOSE : BOOL;
     END_VAR
     VAR_OUTPUT
@@ -2754,20 +2811,25 @@ fn a_function_that_takes_a_stream_has_a_writer(mut with_db: RootDatabase) {
     		ERROR := TRUE;
     	END_IF;
     	// The stream, made at the first request, and again at the first
-    	// request a new instance of the component sees, unless CLOSE ended it.
-    	IF REQ AND NOT requested AND NOT open AND NOT closed THEN
-    		stream(REQ := FALSE, IN := IN, CLOSE := FALSE);
-    		ENDED := FALSE;
-    		open := TRUE;
+    	// request a new instance of the component sees. After CLOSE, none
+    	// is made, and a request is an error.
+    	IF REQ AND NOT requested AND NOT open THEN
+    		IF closed THEN
+    			ERROR := TRUE;
+    		ELSE
+    			stream(REQ := FALSE, IN := IN, CLOSE := FALSE);
+    			ENDED := FALSE;
+    			open := TRUE;
+    		END_IF;
     	END_IF;
     	requested := REQ;
-    	IF open OR closed THEN
-    		IF CLOSE THEN
-    			closed := TRUE;
-    		END_IF;
+    	IF CLOSE THEN
+    		closed := TRUE;
+    	END_IF;
+    	IF open THEN
     		// The call, started with the stream's reading end at the first
     		// request and followed to its end, once.
-    		IF open AND NOT ENDED THEN
+    		IF NOT ENDED THEN
     			call(data := stream.readable);
     			IF call.DONE THEN
     				ENDED := TRUE;
@@ -2962,7 +3024,8 @@ fn a_function_that_gives_a_stream_has_a_reader(mut with_db: RootDatabase) {
     	   `socket.receive`. An edge while `BUSY` is ignored, and one after the
     	   stream ended is `DONE` at once, `OUT` empty. */
     	REQ : BOOL;
-    	/* A rising edge lets go of the stream, once no read is under way. */
+    	/* A rising edge lets go of the stream, once no read is under way, or
+    	   before it is given: a request after it is `DONE` at once, with nothing. */
     	CLOSE : BOOL;
     	/* `self: borrow<socket>` of `socket.receive`, passed when the stream
     	   opens. */
@@ -3035,22 +3098,23 @@ fn a_function_that_gives_a_stream_has_a_reader(mut with_db: RootDatabase) {
     				END_IF;
     			END_IF;
     		END_IF;
-    		// The reading end goes on CLOSE, once no read is under way.
-    		IF CLOSE AND NOT closing THEN
-    			shut := TRUE;
+    	END_IF;
+    	// The reading end goes on CLOSE, once no read is under way, and none
+    	// is given after it.
+    	IF CLOSE AND NOT closing THEN
+    		shut := TRUE;
+    	END_IF;
+    	closing := CLOSE;
+    	IF shut AND NOT BUSY THEN
+    		IF stream <> 0 THEN
+    			BYTES_STREAM_DROP_READABLE(stream := stream);
+    			stream := 0;
     		END_IF;
-    		closing := CLOSE;
-    		IF shut AND NOT BUSY THEN
-    			IF stream <> 0 THEN
-    				BYTES_STREAM_DROP_READABLE(stream := stream);
-    				stream := 0;
-    			END_IF;
-    			shut := FALSE;
-    			closed := TRUE;
-    		END_IF;
-    		IF open THEN
-    			ENDED := stream = 0;
-    		END_IF;
+    		shut := FALSE;
+    		closed := TRUE;
+    	END_IF;
+    	IF open THEN
+    		ENDED := stream = 0;
     	END_IF;
     	requested := REQ;
     END_FUNCTION_BLOCK
@@ -3063,7 +3127,8 @@ fn a_function_that_gives_a_stream_has_a_reader(mut with_db: RootDatabase) {
     	   `read-via-stream`. An edge while `BUSY` is ignored, and one after the
     	   stream ended is `DONE` at once, `OUT` empty. */
     	REQ : BOOL;
-    	/* A rising edge lets go of the stream, once no read is under way. */
+    	/* A rising edge lets go of the stream, once no read is under way, or
+    	   before it is given: a request after it is `DONE` at once, with nothing. */
     	CLOSE : BOOL;
     END_VAR
     VAR_OUTPUT
@@ -3140,29 +3205,30 @@ fn a_function_that_gives_a_stream_has_a_reader(mut with_db: RootDatabase) {
     				END_IF;
     			END_IF;
     		END_IF;
-    		// The reading end goes on CLOSE, once no read is under way.
-    		IF CLOSE AND NOT closing THEN
-    			shut := TRUE;
+    	END_IF;
+    	// The reading end goes on CLOSE, once no read is under way, and none
+    	// is given after it.
+    	IF CLOSE AND NOT closing THEN
+    		shut := TRUE;
+    	END_IF;
+    	closing := CLOSE;
+    	IF shut AND NOT BUSY THEN
+    		IF stream <> 0 THEN
+    			BYTES_STREAM_DROP_READABLE(stream := stream);
+    			stream := 0;
     		END_IF;
-    		closing := CLOSE;
-    		IF shut AND NOT BUSY THEN
-    			IF stream <> 0 THEN
-    				BYTES_STREAM_DROP_READABLE(stream := stream);
-    				stream := 0;
-    			END_IF;
-    			shut := FALSE;
-    			closed := TRUE;
+    		shut := FALSE;
+    		closed := TRUE;
+    	END_IF;
+    	IF open THEN
+    		// The answer, read once it comes, and kept.
+    		answer(future := future);
+    		IF answer.DONE THEN
+    			ERRORID := answer.error;
+    			came := TRUE;
     		END_IF;
-    		IF open THEN
-    			// The answer, read once it comes, and kept.
-    			answer(future := future);
-    			IF answer.DONE THEN
-    				ERRORID := answer.error;
-    				came := TRUE;
-    			END_IF;
-    			ENDED := stream = 0 AND came;
-    			ERROR := answer.failed;
-    		END_IF;
+    		ENDED := stream = 0 AND came;
+    		ERROR := answer.failed;
     	END_IF;
     	requested := REQ;
     END_FUNCTION_BLOCK
@@ -3174,7 +3240,8 @@ fn a_function_that_gives_a_stream_has_a_reader(mut with_db: RootDatabase) {
     	   `tail`. An edge while `BUSY` is ignored, and one after the stream ended
     	   is `DONE` at once, `OUT` empty. */
     	REQ : BOOL;
-    	/* A rising edge lets go of the stream, once no read is under way. */
+    	/* A rising edge lets go of the stream, once no read is under way, or
+    	   before it is given: a request after it is `DONE` at once, with nothing. */
     	CLOSE : BOOL;
     END_VAR
     VAR_OUTPUT
@@ -3241,22 +3308,23 @@ fn a_function_that_gives_a_stream_has_a_reader(mut with_db: RootDatabase) {
     				END_IF;
     			END_IF;
     		END_IF;
-    		// The reading end goes on CLOSE, once no read is under way.
-    		IF CLOSE AND NOT closing THEN
-    			shut := TRUE;
+    	END_IF;
+    	// The reading end goes on CLOSE, once no read is under way, and none
+    	// is given after it.
+    	IF CLOSE AND NOT closing THEN
+    		shut := TRUE;
+    	END_IF;
+    	closing := CLOSE;
+    	IF shut AND NOT BUSY THEN
+    		IF stream <> 0 THEN
+    			BYTES_STREAM_DROP_READABLE(stream := stream);
+    			stream := 0;
     		END_IF;
-    		closing := CLOSE;
-    		IF shut AND NOT BUSY THEN
-    			IF stream <> 0 THEN
-    				BYTES_STREAM_DROP_READABLE(stream := stream);
-    				stream := 0;
-    			END_IF;
-    			shut := FALSE;
-    			closed := TRUE;
-    		END_IF;
-    		IF open THEN
-    			ENDED := stream = 0;
-    		END_IF;
+    		shut := FALSE;
+    		closed := TRUE;
+    	END_IF;
+    	IF open THEN
+    		ENDED := stream = 0;
     	END_IF;
     	requested := REQ;
     END_FUNCTION_BLOCK
@@ -3268,7 +3336,8 @@ fn a_function_that_gives_a_stream_has_a_reader(mut with_db: RootDatabase) {
     	   `open`. An edge while `BUSY` is ignored, and one after the stream ended
     	   is `DONE` at once, `OUT` empty. */
     	REQ : BOOL;
-    	/* A rising edge lets go of the stream, once no read is under way. */
+    	/* A rising edge lets go of the stream, once no read is under way, or
+    	   before it is given: a request after it is `DONE` at once, with nothing. */
     	CLOSE : BOOL;
     END_VAR
     VAR_OUTPUT
@@ -3335,22 +3404,23 @@ fn a_function_that_gives_a_stream_has_a_reader(mut with_db: RootDatabase) {
     				END_IF;
     			END_IF;
     		END_IF;
-    		// The reading end goes on CLOSE, once no read is under way.
-    		IF CLOSE AND NOT closing THEN
-    			shut := TRUE;
+    	END_IF;
+    	// The reading end goes on CLOSE, once no read is under way, and none
+    	// is given after it.
+    	IF CLOSE AND NOT closing THEN
+    		shut := TRUE;
+    	END_IF;
+    	closing := CLOSE;
+    	IF shut AND NOT BUSY THEN
+    		IF stream <> 0 THEN
+    			BYTES_STREAM_DROP_READABLE(stream := stream);
+    			stream := 0;
     		END_IF;
-    		closing := CLOSE;
-    		IF shut AND NOT BUSY THEN
-    			IF stream <> 0 THEN
-    				BYTES_STREAM_DROP_READABLE(stream := stream);
-    				stream := 0;
-    			END_IF;
-    			shut := FALSE;
-    			closed := TRUE;
-    		END_IF;
-    		IF open THEN
-    			ENDED := stream = 0;
-    		END_IF;
+    		shut := FALSE;
+    		closed := TRUE;
+    	END_IF;
+    	IF open THEN
+    		ENDED := stream = 0;
     	END_IF;
     	requested := REQ;
     END_FUNCTION_BLOCK
@@ -3362,7 +3432,8 @@ fn a_function_that_gives_a_stream_has_a_reader(mut with_db: RootDatabase) {
     	   `fetch`. An edge while `BUSY` is ignored, and one after the stream ended
     	   is `DONE` at once, `OUT` empty. */
     	REQ : BOOL;
-    	/* A rising edge lets go of the stream, once no read is under way. */
+    	/* A rising edge lets go of the stream, once no read is under way, or
+    	   before it is given: a request after it is `DONE` at once, with nothing. */
     	CLOSE : BOOL;
     	/* `offset: u64` of `fetch`, passed when the stream opens. */
     	offset : ULINT;
@@ -3437,28 +3508,29 @@ fn a_function_that_gives_a_stream_has_a_reader(mut with_db: RootDatabase) {
     				END_IF;
     			END_IF;
     		END_IF;
-    		// The reading end goes on CLOSE, once no read is under way.
-    		IF CLOSE AND NOT closing THEN
-    			shut := TRUE;
+    	END_IF;
+    	// The reading end goes on CLOSE, once no read is under way, and none
+    	// is given after it.
+    	IF CLOSE AND NOT closing THEN
+    		shut := TRUE;
+    	END_IF;
+    	closing := CLOSE;
+    	IF shut AND NOT BUSY THEN
+    		IF stream <> 0 THEN
+    			BYTES_STREAM_DROP_READABLE(stream := stream);
+    			stream := 0;
     		END_IF;
-    		closing := CLOSE;
-    		IF shut AND NOT BUSY THEN
-    			IF stream <> 0 THEN
-    				BYTES_STREAM_DROP_READABLE(stream := stream);
-    				stream := 0;
-    			END_IF;
-    			shut := FALSE;
-    			closed := TRUE;
+    		shut := FALSE;
+    		closed := TRUE;
+    	END_IF;
+    	IF open THEN
+    		// The answer, read once it comes, and kept.
+    		answer(future := future);
+    		IF answer.DONE THEN
+    			value := answer.value;
+    			came := TRUE;
     		END_IF;
-    		IF open THEN
-    			// The answer, read once it comes, and kept.
-    			answer(future := future);
-    			IF answer.DONE THEN
-    				value := answer.value;
-    				came := TRUE;
-    			END_IF;
-    			ENDED := stream = 0 AND came;
-    		END_IF;
+    		ENDED := stream = 0 AND came;
     	END_IF;
     	requested := REQ;
     END_FUNCTION_BLOCK
@@ -3548,7 +3620,8 @@ fn a_writer_and_a_reader_have_an_array_form(mut with_db: RootDatabase) {
     	REQ : BOOL;
     	/* How many bytes of `IN` a request writes, from its first on. */
     	COUNT : UDINT;
-    	/* A rising edge ends the stream, once no write is under way. */
+    	/* A rising edge ends the stream, once no write is under way, or before it
+    	   opens: a request after it is an error. */
     	CLOSE : BOOL;
     END_VAR
     VAR_IN_OUT
@@ -3671,7 +3744,8 @@ fn a_writer_and_a_reader_have_an_array_form(mut with_db: RootDatabase) {
     	REQ : BOOL;
     	/* How many bytes of `IN` a request writes, from its first on. */
     	COUNT : UDINT;
-    	/* A rising edge ends the stream, once no write is under way. */
+    	/* A rising edge ends the stream, once no write is under way, or before it
+    	   opens: a request after it is an error. */
     	CLOSE : BOOL;
     END_VAR
     VAR_IN_OUT
@@ -3713,18 +3787,22 @@ fn a_writer_and_a_reader_have_an_array_form(mut with_db: RootDatabase) {
     	END_IF;
     	// The stream, made at the first request and handed to the function,
     	// and again at the first request a new instance of the component
-    	// sees, unless CLOSE ended it.
-    	IF REQ AND NOT requested AND NOT open AND NOT closed THEN
-    		stream(REQ := FALSE, COUNT := COUNT, CLOSE := FALSE, IN := IN);
-    		future := Acme.Example.Pipe.POST(data := stream.readable);
-    		ENDED := FALSE;
-    		open := TRUE;
+    	// sees. After CLOSE, none is made, and a request is an error.
+    	IF REQ AND NOT requested AND NOT open THEN
+    		IF closed THEN
+    			ERROR := TRUE;
+    		ELSE
+    			stream(REQ := FALSE, COUNT := COUNT, CLOSE := FALSE, IN := IN);
+    			future := Acme.Example.Pipe.POST(data := stream.readable);
+    			ENDED := FALSE;
+    			open := TRUE;
+    		END_IF;
     	END_IF;
     	requested := REQ;
-    	IF open OR closed THEN
-    		IF CLOSE THEN
-    			closed := TRUE;
-    		END_IF;
+    	IF CLOSE THEN
+    		closed := TRUE;
+    	END_IF;
+    	IF open THEN
     		stream(REQ := REQ, COUNT := COUNT, CLOSE := CLOSE, IN := IN);
     		BUSY := stream.BUSY;
     		DONE := stream.DONE;
@@ -3746,7 +3824,8 @@ fn a_writer_and_a_reader_have_an_array_form(mut with_db: RootDatabase) {
     	   `tail`. An edge while `BUSY` is ignored, and one after the stream ended
     	   is `DONE` at once, `COUNT` 0. */
     	REQ : BOOL;
-    	/* A rising edge lets go of the stream, once no read is under way. */
+    	/* A rising edge lets go of the stream, once no read is under way, or
+    	   before it is given: a request after it is `DONE` at once, with nothing. */
     	CLOSE : BOOL;
     END_VAR
     VAR_OUTPUT
@@ -3816,22 +3895,23 @@ fn a_writer_and_a_reader_have_an_array_form(mut with_db: RootDatabase) {
     				END_IF;
     			END_IF;
     		END_IF;
-    		// The reading end goes on CLOSE, once no read is under way.
-    		IF CLOSE AND NOT closing THEN
-    			shut := TRUE;
+    	END_IF;
+    	// The reading end goes on CLOSE, once no read is under way, and none
+    	// is given after it.
+    	IF CLOSE AND NOT closing THEN
+    		shut := TRUE;
+    	END_IF;
+    	closing := CLOSE;
+    	IF shut AND NOT BUSY THEN
+    		IF stream <> 0 THEN
+    			BYTES_STREAM_DROP_READABLE(stream := stream);
+    			stream := 0;
     		END_IF;
-    		closing := CLOSE;
-    		IF shut AND NOT BUSY THEN
-    			IF stream <> 0 THEN
-    				BYTES_STREAM_DROP_READABLE(stream := stream);
-    				stream := 0;
-    			END_IF;
-    			shut := FALSE;
-    			closed := TRUE;
-    		END_IF;
-    		IF open THEN
-    			ENDED := stream = 0;
-    		END_IF;
+    		shut := FALSE;
+    		closed := TRUE;
+    	END_IF;
+    	IF open THEN
+    		ENDED := stream = 0;
     	END_IF;
     	requested := REQ;
     END_FUNCTION_BLOCK
@@ -4678,7 +4758,8 @@ fn std_s_built_ins() {
     				REQ : BOOL;
     				/* The text to write. */
     				IN : STRING[4096];
-    				/* A rising edge ends the stream, once no write is under way. */
+    				/* A rising edge ends the stream, once no write is under way, or before it
+    				   opens: a request after it is an error. */
     				CLOSE : BOOL;
     			END_VAR
     			VAR_OUTPUT
@@ -4815,7 +4896,8 @@ fn std_s_built_ins() {
     				REQ : BOOL;
     				/* How many bytes of `IN` a request writes, from its first on. */
     				COUNT : UDINT;
-    				/* A rising edge ends the stream, once no write is under way. */
+    				/* A rising edge ends the stream, once no write is under way, or before it
+    				   opens: a request after it is an error. */
     				CLOSE : BOOL;
     			END_VAR
     			VAR_IN_OUT
@@ -4987,7 +5069,8 @@ fn std_s_built_ins() {
     				REQ : BOOL;
     				/* The text to write. */
     				IN : STRING[4096];
-    				/* A rising edge ends the stream, once no write is under way. */
+    				/* A rising edge ends the stream, once no write is under way, or before it
+    				   opens: a request after it is an error. */
     				CLOSE : BOOL;
     			END_VAR
     			VAR_OUTPUT
@@ -5028,18 +5111,22 @@ fn std_s_built_ins() {
     				END_IF;
     				// The stream, made at the first request and handed to the function,
     				// and again at the first request a new instance of the component
-    				// sees, unless CLOSE ended it.
-    				IF REQ AND NOT requested AND NOT open AND NOT closed THEN
-    					stream(REQ := FALSE, IN := IN, CLOSE := FALSE);
-    					future := Wasi.Cli.Stdout.WRITE_VIA_STREAM(data := stream.readable);
-    					ENDED := FALSE;
-    					open := TRUE;
+    				// sees. After CLOSE, none is made, and a request is an error.
+    				IF REQ AND NOT requested AND NOT open THEN
+    					IF closed THEN
+    						ERROR := TRUE;
+    					ELSE
+    						stream(REQ := FALSE, IN := IN, CLOSE := FALSE);
+    						future := Wasi.Cli.Stdout.WRITE_VIA_STREAM(data := stream.readable);
+    						ENDED := FALSE;
+    						open := TRUE;
+    					END_IF;
     				END_IF;
     				requested := REQ;
-    				IF open OR closed THEN
-    					IF CLOSE THEN
-    						closed := TRUE;
-    					END_IF;
+    				IF CLOSE THEN
+    					closed := TRUE;
+    				END_IF;
+    				IF open THEN
     					stream(REQ := REQ, IN := IN, CLOSE := CLOSE);
     					BUSY := stream.BUSY;
     					DONE := stream.DONE;
@@ -5063,7 +5150,8 @@ fn std_s_built_ins() {
     				REQ : BOOL;
     				/* How many bytes of `IN` a request writes, from its first on. */
     				COUNT : UDINT;
-    				/* A rising edge ends the stream, once no write is under way. */
+    				/* A rising edge ends the stream, once no write is under way, or before it
+    				   opens: a request after it is an error. */
     				CLOSE : BOOL;
     			END_VAR
     			VAR_IN_OUT
@@ -5109,18 +5197,22 @@ fn std_s_built_ins() {
     				END_IF;
     				// The stream, made at the first request and handed to the function,
     				// and again at the first request a new instance of the component
-    				// sees, unless CLOSE ended it.
-    				IF REQ AND NOT requested AND NOT open AND NOT closed THEN
-    					stream(REQ := FALSE, COUNT := COUNT, CLOSE := FALSE, IN := IN);
-    					future := Wasi.Cli.Stdout.WRITE_VIA_STREAM(data := stream.readable);
-    					ENDED := FALSE;
-    					open := TRUE;
+    				// sees. After CLOSE, none is made, and a request is an error.
+    				IF REQ AND NOT requested AND NOT open THEN
+    					IF closed THEN
+    						ERROR := TRUE;
+    					ELSE
+    						stream(REQ := FALSE, COUNT := COUNT, CLOSE := FALSE, IN := IN);
+    						future := Wasi.Cli.Stdout.WRITE_VIA_STREAM(data := stream.readable);
+    						ENDED := FALSE;
+    						open := TRUE;
+    					END_IF;
     				END_IF;
     				requested := REQ;
-    				IF open OR closed THEN
-    					IF CLOSE THEN
-    						closed := TRUE;
-    					END_IF;
+    				IF CLOSE THEN
+    					closed := TRUE;
+    				END_IF;
+    				IF open THEN
     					stream(REQ := REQ, COUNT := COUNT, CLOSE := CLOSE, IN := IN);
     					BUSY := stream.BUSY;
     					DONE := stream.DONE;

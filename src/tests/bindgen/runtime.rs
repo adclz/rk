@@ -439,6 +439,75 @@ fn bytes_copied_by_the_array_reader_and_writer(mut with_db: RootDatabase) {
     assert_eq!(copied, bytes);
 }
 
+/// A CLOSE before the first request keeps the stream from opening: a
+/// request after it is an error for each writer, the text one and the
+/// array one, which write nothing, and `DONE` at once with nothing for the
+/// reader, which reads nothing. 1 when each says so, and otherwise the
+/// number of the check that failed, negative.
+#[rstest]
+fn a_close_before_the_first_request_keeps_the_stream_shut(mut with_db: RootDatabase) {
+    let bindings = generated(&world_of(&[
+        "wasi:cli/stdin@0.3.0",
+        "wasi:cli/stdout@0.3.0",
+    ]));
+    let program = r#"
+        PROGRAM P
+        VAR_EXTERNAL output : DINT; END_VAR
+        VAR
+            step : INT;
+            reader : Wasi.Cli.Stdin.READ_VIA_STREAM_READER;
+            writer : Wasi.Cli.Stdout.WRITE_VIA_STREAM_WRITER;
+            bytes : Wasi.Cli.Stdout.WRITE_VIA_STREAM_ARRAY_WRITER;
+            chunk : ARRAY[0..3] OF BYTE := [16#6C, 16#6F, 16#73, 16#74];
+        END_VAR
+            CASE step OF
+            0:
+                reader(REQ := FALSE, CLOSE := TRUE);
+                writer(REQ := FALSE, IN := 'lost', CLOSE := TRUE);
+                bytes(REQ := FALSE, COUNT := 4, CLOSE := TRUE, IN := chunk);
+                step := 1;
+            1:
+                reader(REQ := TRUE, CLOSE := FALSE);
+                writer(REQ := TRUE, IN := 'lost', CLOSE := FALSE);
+                bytes(REQ := TRUE, COUNT := 4, CLOSE := FALSE, IN := chunk);
+                step := 2;
+            ELSE
+                // A few scans more, for a write or a read that would run.
+                reader(REQ := TRUE);
+                writer(REQ := TRUE, IN := 'lost');
+                bytes(REQ := TRUE, COUNT := 4, IN := chunk);
+                step := step + 1;
+                IF step < 10 THEN RETURN; END_IF;
+                IF NOT writer.ERROR OR writer.BUSY OR writer.DONE THEN output := -1; RETURN; END_IF;
+                IF NOT bytes.ERROR OR bytes.BUSY OR bytes.DONE THEN output := -2; RETURN; END_IF;
+                IF reader.ERROR OR reader.BUSY OR reader.OUT <> '' THEN output := -3; RETURN; END_IF;
+                output := 1;
+            END_CASE;
+        END_PROGRAM
+    "#;
+    let text = "nothing of this is read\n";
+    let stdin = Pipe(Arc::new(Mutex::new(text.bytes().collect())));
+    let stdout = Pipe::default();
+    let mut plc = plc(
+        &mut with_db,
+        &bindings,
+        program,
+        stdin.clone(),
+        stdout.clone(),
+    );
+    assert_eq!(
+        scan_until(&mut plc, 1, 20),
+        1,
+        "the number of the check that failed, negative"
+    );
+    assert!(stdout.0.lock().unwrap().is_empty(), "something was written");
+    assert_eq!(
+        stdin.0.lock().unwrap().len(),
+        text.len(),
+        "something was read"
+    );
+}
+
 /// Bytes that are no text, zeros and invalid UTF-8 among them, copied from
 /// standard input to standard output through an array: each chunk read into
 /// it, then written from it by reference, the count saying how many.
