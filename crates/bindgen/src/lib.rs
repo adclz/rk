@@ -4323,14 +4323,29 @@ fn built_in_set(
         } else {
             "writing"
         };
-        out.prose(&format!("Lets go of the {kind}'s {side} end, `{end}`."));
-        out.line(&format!("{{extern {}}}", pragma(built_in)));
         let drop = pou(&format!("DROP_{which}"));
-        out.line(&format!("FUNCTION {drop}"));
-        written.push(drop);
+        let raw = pou(&format!("DROP_{which}_RAW"));
+        // The import, which only the drop calls: an end let go of is
+        // forgotten first, as a handle is.
+        out.prose(&format!("Lets go of `{end}` for `{drop}`."));
+        out.line(&format!("{{extern {}}}", pragma(built_in)));
+        out.line(&format!("FUNCTION PRIVATE {raw}"));
         out.vars("VAR_INPUT", &[end_of(end, which == "WRITABLE")]);
         out.line("END_FUNCTION");
         out.line("");
+        out.prose(&format!(
+            "Lets go of the {kind}'s {side} end, `{end}`. Each variable of its TYPE kept between scans that holds it is set to 0 first: the instance may give its number to a later handle."
+        ));
+        out.line(&format!("FUNCTION {drop}"));
+        out.vars("VAR_INPUT", &[end_of(end, which == "WRITABLE")]);
+        out.depth += 1;
+        out.line(&format!("{{wasm 'rk.forget' (params {end})}}"));
+        out.line(&format!("{raw}({end} := {end});"));
+        out.depth -= 1;
+        out.line("END_FUNCTION");
+        out.line("");
+        written.push(raw);
+        written.push(drop);
     }
     let mut managers = Managers {
         writer: None,
