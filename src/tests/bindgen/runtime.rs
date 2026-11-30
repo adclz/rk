@@ -862,6 +862,224 @@ fn a_handle_an_async_call_takes_is_forgotten_as_the_call_starts(mut with_db: Roo
 /// makes.
 struct Slot;
 
+/// What [`a_handle_inside_a_parameter_is_forgotten_when_the_call_passes_it`]
+/// gives in a record.
+#[derive(
+    wasmtime::component::ComponentType, wasmtime::component::Lift, wasmtime::component::Lower,
+)]
+#[component(record)]
+struct Pair {
+    item: wasmtime::component::Resource<Slot>,
+    count: u32,
+}
+
+/// What [`a_handle_inside_a_parameter_is_forgotten_when_the_call_passes_it`]
+/// gives in a variant.
+#[derive(
+    wasmtime::component::ComponentType, wasmtime::component::Lift, wasmtime::component::Lower,
+)]
+#[component(variant)]
+enum Pick {
+    #[component(name = "one")]
+    One(wasmtime::component::Resource<Slot>),
+    #[component(name = "none")]
+    None,
+}
+
+/// What [`a_handle_inside_a_parameter_is_forgotten_when_the_call_passes_it`]
+/// lends in a record.
+#[derive(
+    wasmtime::component::ComponentType, wasmtime::component::Lift, wasmtime::component::Lower,
+)]
+#[component(record)]
+struct Look {
+    item: wasmtime::component::Resource<Slot>,
+}
+
+/// A handle inside a parameter is forgotten when the call passes it: a
+/// record's field, the case a variant's kind names, the value of an option
+/// that holds one, sync or async. Not when the call does not pass it: a
+/// case the kind does not name, an option that holds none; nor when the
+/// host borrows it.
+#[rstest]
+fn a_handle_inside_a_parameter_is_forgotten_when_the_call_passes_it(mut with_db: RootDatabase) {
+    let wit = r#"
+        package acme:pool@0.3.0;
+
+        interface slots {
+            resource slot {
+                constructor();
+            }
+            record pair { item: slot, count: u32 }
+            variant pick { one(slot), none }
+            record look { item: borrow<slot> }
+            give-pair: func(given: pair);
+            give-pick: func(choice: pick);
+            give-maybe: func(maybe: option<slot>);
+            peek: func(seen: look);
+            keep-pair: async func(given: pair);
+            keep-pick: async func(choice: pick);
+        }
+
+        world example {
+            import slots;
+        }
+    "#;
+    let program = r#"
+        USING Acme.Pool.Slots;
+
+        PROGRAM P
+        VAR_EXTERNAL output : DINT; END_VAR
+        VAR
+            done : BOOL;
+            a, b, c, d, e, f : SLOT;
+            pair, later : PAIR;
+            pick : PICK;
+            look : LOOK;
+            keep_pair : KEEP_PAIR;
+            keep_pick : KEEP_PICK;
+        END_VAR
+            IF done THEN RETURN; END_IF;
+            done := TRUE;
+            a := SLOT_NEW(); b := SLOT_NEW(); c := SLOT_NEW();
+            d := SLOT_NEW(); e := SLOT_NEW(); f := SLOT_NEW();
+
+            pair.item := a;
+            pair.count := 7;
+            GIVE_PAIR(given := pair);
+            IF a <> 0 OR pair.item <> 0 THEN output := -1; RETURN; END_IF;
+
+            pick.kind := PICK_KIND#NONE;
+            pick.one := b;
+            GIVE_PICK(choice := pick);
+            IF b = 0 OR pick.one = 0 THEN output := -2; RETURN; END_IF;
+            pick.kind := PICK_KIND#ONE;
+            GIVE_PICK(choice := pick);
+            IF b <> 0 OR pick.one <> 0 THEN output := -3; RETURN; END_IF;
+
+            GIVE_MAYBE(maybe_is_some := FALSE, maybe := c);
+            IF c = 0 THEN output := -4; RETURN; END_IF;
+            GIVE_MAYBE(maybe_is_some := TRUE, maybe := c);
+            IF c <> 0 THEN output := -5; RETURN; END_IF;
+
+            look.item := d;
+            PEEK(seen := look);
+            IF d = 0 OR look.item = 0 THEN output := -6; RETURN; END_IF;
+
+            later.item := e;
+            keep_pair(given := later);
+            IF e <> 0 OR later.item <> 0 OR keep_pair.given.item <> 0 THEN
+                output := -7; RETURN;
+            END_IF;
+            pick.one := f;
+            keep_pick(choice := pick);
+            IF f <> 0 OR pick.one <> 0 OR keep_pick.choice.one <> 0 THEN
+                output := -8; RETURN;
+            END_IF;
+            output := 1;
+        END_PROGRAM
+    "#;
+    let given = Arc::new(Mutex::new(Vec::<(&str, Option<u32>)>::new()));
+    let log = given.clone();
+    let (mut plc, _) = hosted_with_symbols(&mut with_db, wit, program, move |linker| {
+        let mut slots = linker
+            .instance("acme:pool/slots@0.3.0")
+            .expect("the interface");
+        slots
+            .resource(
+                "slot",
+                wasmtime::component::ResourceType::host::<Slot>(),
+                |_, _| Ok(()),
+            )
+            .expect("the resource");
+        let made = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        slots
+            .func_wrap("[constructor]slot", move |_, (): ()| {
+                let rep = made.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                Ok((wasmtime::component::Resource::<Slot>::new_own(rep),))
+            })
+            .expect("the constructor");
+        let seen = log.clone();
+        slots
+            .func_wrap("give-pair", move |_, (pair,): (Pair,)| {
+                assert_eq!(pair.count, 7);
+                seen.lock().unwrap().push(("pair", Some(pair.item.rep())));
+                Ok(())
+            })
+            .expect("give-pair");
+        let seen = log.clone();
+        slots
+            .func_wrap("give-pick", move |_, (pick,): (Pick,)| {
+                let rep = match pick {
+                    Pick::One(slot) => Some(slot.rep()),
+                    Pick::None => None,
+                };
+                seen.lock().unwrap().push(("pick", rep));
+                Ok(())
+            })
+            .expect("give-pick");
+        let seen = log.clone();
+        slots
+            .func_wrap(
+                "give-maybe",
+                move |_, (maybe,): (Option<wasmtime::component::Resource<Slot>>,)| {
+                    seen.lock()
+                        .unwrap()
+                        .push(("maybe", maybe.map(|slot| slot.rep())));
+                    Ok(())
+                },
+            )
+            .expect("give-maybe");
+        let seen = log.clone();
+        slots
+            .func_wrap("peek", move |_, (look,): (Look,)| {
+                seen.lock().unwrap().push(("peek", Some(look.item.rep())));
+                Ok(())
+            })
+            .expect("peek");
+        let seen = log.clone();
+        slots
+            .func_wrap_concurrent("keep-pair", move |_, (pair,): (Pair,)| {
+                seen.lock()
+                    .unwrap()
+                    .push(("keep-pair", Some(pair.item.rep())));
+                Box::pin(async move { Ok(()) })
+            })
+            .expect("keep-pair");
+        let seen = log.clone();
+        slots
+            .func_wrap_concurrent("keep-pick", move |_, (pick,): (Pick,)| {
+                let rep = match pick {
+                    Pick::One(slot) => Some(slot.rep()),
+                    Pick::None => None,
+                };
+                seen.lock().unwrap().push(("keep-pick", rep));
+                Box::pin(async move { Ok(()) })
+            })
+            .expect("keep-pick");
+    });
+
+    assert_eq!(
+        plc.scan(0),
+        1,
+        "the number of the check that failed, negative"
+    );
+    assert_eq!(
+        *given.lock().unwrap(),
+        [
+            ("pair", Some(1)),
+            ("pick", None),
+            ("pick", Some(2)),
+            ("maybe", None),
+            ("maybe", Some(3)),
+            ("peek", Some(4)),
+            ("keep-pair", Some(5)),
+            ("keep-pick", Some(6)),
+        ],
+        "what the host was given"
+    );
+}
+
 /// A stream's ends let go of through the generated drops, each forgotten
 /// first wherever it is kept: the reading end of a writer, let go of
 /// through a copy of the program's own, reads 0 in the writer too, and the

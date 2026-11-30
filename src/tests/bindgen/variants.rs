@@ -100,6 +100,7 @@ fn a_handle_in_a_variant_crosses_its_word_through_its_helpers(mut with_db: RootD
     			VAR
     				a0 : DWORD;
     				a1 : DWORD;
+    				forgotten : DOOR;
     			END_VAR
     				a0 := 0;
     				a1 := 0;
@@ -109,6 +110,14 @@ fn a_handle_in_a_variant_crosses_its_word_through_its_helpers(mut with_db: RootD
     						a1 := DOOR_TO_DWORD(how.through);
     					WAY_KIND#AROUND:
     						a1 := UDINT_TO_DWORD(how.around);
+    				END_CASE;
+    				// What the host takes to own: each variable kept between scans that
+    				// holds it is set to 0 before the call, whose answer may take its
+    				// number.
+    				CASE how.kind OF
+    					WAY_KIND#THROUGH:
+    						forgotten := how.through;
+    						{wasm 'rk.forget' (params forgotten)}
     				END_CASE;
     				GO_RAW(a0 := a0, a1 := a1);
     			END_FUNCTION
