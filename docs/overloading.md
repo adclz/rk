@@ -134,5 +134,5 @@ VAR socket : SOCKET; count : UDINT; END_VAR
 END_FUNCTION
 ```
 
-Another name of the `TYPE`, `PEER : SOCKET`, is the `TYPE`, and a `TYPE` declared of `UDINT` with no mark is `UDINT`: an overload for one of those beside these is a duplicate (`E0102`).
+Another name of the `TYPE`, `PEER : SOCKET`, is the `TYPE`, and a `TYPE` declared of `UDINT` with no mark is `UDINT`: an overload for one of those beside these is a duplicate overload (`E0117`).
 `0` is no handle of `SOCKET` and a number of `UDINT`, and both overloads take it: `Close(s := 0)` is ambiguous (`E0809`), and `UDINT#0` picks the number.
