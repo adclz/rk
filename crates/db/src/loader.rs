@@ -221,9 +221,10 @@ pub fn load_workspace(
 ) -> Vec<Result<File, String>> {
     // A workspace folder that CONTAINS the library holds its files twice:
     // once as its own, once as the library's. Every POU then collides with
-    // itself and the whole library reads as duplicated (E0102), which is what
-    // opening the rk checkout in an editor used to report. The library is
-    // loaded first, so the ones it claimed are not this workspace's.
+    // itself and the whole library reads as duplicated (E0102, E0117 for a
+    // FUNCTION), which is what opening the rk checkout in an editor used to
+    // report. The library is loaded first, so the ones it claimed are not
+    // this workspace's.
     //
     // A file the database holds already keeps its input: the editor, or the
     // watcher, keeps its text, and what was computed from it stays. Read
