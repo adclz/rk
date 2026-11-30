@@ -81,20 +81,42 @@ NAMESPACE INTERNAL Wasi
 			END_VAR
 			END_FUNCTION_BLOCK
 
-			/* Lets go of the stream's reading end, `stream`. */
+			/* Lets go of `stream` for `BYTES_STREAM_DROP_READABLE`. */
 			{extern 'wasi:cli/stdout@0.3.0' '[stream-drop-readable-0]write-via-stream'}
-			FUNCTION BYTES_STREAM_DROP_READABLE
+			FUNCTION PRIVATE BYTES_STREAM_DROP_READABLE_RAW
 			VAR_INPUT
 				stream : BYTES_STREAM_READABLE;
 			END_VAR
 			END_FUNCTION
 
-			/* Lets go of the stream's writing end, `stream`. */
+			/* Lets go of the stream's reading end, `stream`. Each variable of its TYPE
+			   kept between scans that holds it is set to 0 first: the instance may
+			   give its number to a later handle. */
+			FUNCTION BYTES_STREAM_DROP_READABLE
+			VAR_INPUT
+				stream : BYTES_STREAM_READABLE;
+			END_VAR
+				{wasm 'rk.forget' (params stream)}
+				BYTES_STREAM_DROP_READABLE_RAW(stream := stream);
+			END_FUNCTION
+
+			/* Lets go of `stream` for `BYTES_STREAM_DROP_WRITABLE`. */
 			{extern 'wasi:cli/stdout@0.3.0' '[stream-drop-writable-0]write-via-stream'}
+			FUNCTION PRIVATE BYTES_STREAM_DROP_WRITABLE_RAW
+			VAR_INPUT
+				stream : BYTES_STREAM_WRITABLE;
+			END_VAR
+			END_FUNCTION
+
+			/* Lets go of the stream's writing end, `stream`. Each variable of its TYPE
+			   kept between scans that holds it is set to 0 first: the instance may
+			   give its number to a later handle. */
 			FUNCTION BYTES_STREAM_DROP_WRITABLE
 			VAR_INPUT
 				stream : BYTES_STREAM_WRITABLE;
 			END_VAR
+				{wasm 'rk.forget' (params stream)}
+				BYTES_STREAM_DROP_WRITABLE_RAW(stream := stream);
 			END_FUNCTION
 
 			/* The bytes `IN` holds, which `BYTES_STREAM_WRITER` counts. */
@@ -392,12 +414,23 @@ NAMESPACE INTERNAL Wasi
 			END_VAR
 			END_FUNCTION_BLOCK
 
-			/* Lets go of the future's reading end, `future`. */
+			/* Lets go of `future` for `RESULT_FUTURE_DROP_READABLE`. */
 			{extern 'wasi:cli/stdout@0.3.0' '[future-drop-readable-1]write-via-stream'}
+			FUNCTION PRIVATE RESULT_FUTURE_DROP_READABLE_RAW
+			VAR_INPUT
+				future : RESULT_FUTURE_READABLE;
+			END_VAR
+			END_FUNCTION
+
+			/* Lets go of the future's reading end, `future`. Each variable of its TYPE
+			   kept between scans that holds it is set to 0 first: the instance may
+			   give its number to a later handle. */
 			FUNCTION RESULT_FUTURE_DROP_READABLE
 			VAR_INPUT
 				future : RESULT_FUTURE_READABLE;
 			END_VAR
+				{wasm 'rk.forget' (params future)}
+				RESULT_FUTURE_DROP_READABLE_RAW(future := future);
 			END_FUNCTION
 
 			/* Reads the value the future holds, which comes back after `DONE`, then
