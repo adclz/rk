@@ -52,12 +52,23 @@ fn a_handle_in_a_variant_crosses_its_word_through_its_helpers(mut with_db: RootD
 
     			TYPE {transient} DOOR : UDINT; END_TYPE
 
-    			/* Lets go of `handle`, a handle of `door` the host gave. */
+    			/* Lets go of `handle` for `DOOR_DROP`. */
     			{extern 'acme:example/doors@0.3.0' '[resource-drop]door'}
+    			FUNCTION PRIVATE DOOR_DROP_RAW
+    			VAR_INPUT
+    				handle : DOOR;
+    			END_VAR
+    			END_FUNCTION
+
+    			/* Lets go of `handle`, a handle of `door` the host gave. Each variable of
+    			   `DOOR` kept between scans that holds it is set to 0: the instance may
+    			   give its number to a later handle. */
     			FUNCTION DOOR_DROP
     			VAR_INPUT
     				handle : DOOR;
     			END_VAR
+    				{wasm 'rk.forget' (params handle)}
+    				DOOR_DROP_RAW(handle := handle);
     			END_FUNCTION
 
     			/* The cases of `way`. */
@@ -195,12 +206,23 @@ fn a_result_with_a_value_and_an_error_is_read_out_of_words(mut with_db: RootData
 
     			TYPE {transient} SOCKET : UDINT; END_TYPE
 
-    			/* Lets go of `handle`, a handle of `socket` the host gave. */
+    			/* Lets go of `handle` for `SOCKET_DROP`. */
     			{extern 'acme:example/sockets@0.3.0' '[resource-drop]socket'}
+    			FUNCTION PRIVATE SOCKET_DROP_RAW
+    			VAR_INPUT
+    				handle : SOCKET;
+    			END_VAR
+    			END_FUNCTION
+
+    			/* Lets go of `handle`, a handle of `socket` the host gave. Each variable
+    			   of `SOCKET` kept between scans that holds it is set to 0: the instance
+    			   may give its number to a later handle. */
     			FUNCTION SOCKET_DROP
     			VAR_INPUT
     				handle : SOCKET;
     			END_VAR
+    				{wasm 'rk.forget' (params handle)}
+    				SOCKET_DROP_RAW(handle := handle);
     			END_FUNCTION
 
     			/* `[method]socket.hop-limit` as the host gives it: its result in words of

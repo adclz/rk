@@ -105,12 +105,23 @@ fn a_keyword_takes_an_underscore_wherever_it_stands(mut with_db: RootDatabase) {
 
     			TYPE {transient} TASK_ : UDINT; END_TYPE
 
-    			/* Lets go of `handle`, a handle of `task` the host gave. */
+    			/* Lets go of `handle` for `TASK_DROP`. */
     			{extern 'acme:example/exit@0.3.0' '[resource-drop]task'}
+    			FUNCTION PRIVATE TASK_DROP_RAW
+    			VAR_INPUT
+    				handle : TASK_;
+    			END_VAR
+    			END_FUNCTION
+
+    			/* Lets go of `handle`, a handle of `task` the host gave. Each variable of
+    			   `TASK_` kept between scans that holds it is set to 0: the instance may
+    			   give its number to a later handle. */
     			FUNCTION TASK_DROP
     			VAR_INPUT
     				handle : TASK_;
     			END_VAR
+    				{wasm 'rk.forget' (params handle)}
+    				TASK_DROP_RAW(handle := handle);
     			END_FUNCTION
 
     			TYPE POINT : STRUCT
@@ -177,7 +188,7 @@ fn two_names_written_alike_leave_the_later_out(mut with_db: RootDatabase) {
             import clash;
         }
     "#), @r"
-    acme-example-clash.st: X, X_DROP, Y, Y_DROP, X_NEW, Y_TURN, KEPT
+    acme-example-clash.st: X, X_DROP_RAW, X_DROP, Y, Y_DROP_RAW, Y_DROP, X_NEW, Y_TURN, KEPT
         left out `x-new`: it would be `X_NEW`, which `[constructor]x` is already
         left out `[method]y.turn`: it would be `Y_TURN`, which `y-turn` is already
     ");
@@ -204,7 +215,7 @@ fn a_name_the_generator_makes_gives_way(mut with_db: RootDatabase) {
         world example {
             import clash;
         }
-    "#), @"acme-example-clash.st: B, B_DROP_, SHAPE_KIND, SHAPE, B_DROP, OPEN_RAW_, OPEN, OPEN_RAW");
+    "#), @"acme-example-clash.st: B, B_DROP__RAW, B_DROP_, SHAPE_KIND, SHAPE, B_DROP, OPEN_RAW_, OPEN, OPEN_RAW");
 }
 
 /// A function named as a type takes a `_` after its name, which a program
@@ -232,7 +243,7 @@ fn a_function_named_as_a_type_takes_an_underscore(mut with_db: RootDatabase) {
         world example {
             import clash;
         }
-    "#), @"acme-example-clash.st: FILE_STAT, FILE, FILE_DROP, SHAPE_KIND, SHAPE, X, X_DROP, X_Y, X_Y_DROP, FILE_STAT__RAW, FILE_STAT_, SHAPE_KIND_, X_Y_");
+    "#), @"acme-example-clash.st: FILE_STAT, FILE, FILE_DROP_RAW, FILE_DROP, SHAPE_KIND, SHAPE, X, X_DROP_RAW, X_DROP, X_Y, X_Y_DROP_RAW, X_Y_DROP, FILE_STAT__RAW, FILE_STAT_, SHAPE_KIND_, X_Y_");
 }
 
 /// A variable that would be the name of its FUNCTION's value, or a name

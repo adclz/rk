@@ -52,12 +52,23 @@ fn an_option_is_a_flag_and_a_value(mut with_db: RootDatabase) {
 
     			TYPE {transient} ENTRY : UDINT; END_TYPE
 
-    			/* Lets go of `handle`, a handle of `entry` the host gave. */
+    			/* Lets go of `handle` for `ENTRY_DROP`. */
     			{extern 'acme:example/finder@0.3.0' '[resource-drop]entry'}
+    			FUNCTION PRIVATE ENTRY_DROP_RAW
+    			VAR_INPUT
+    				handle : ENTRY;
+    			END_VAR
+    			END_FUNCTION
+
+    			/* Lets go of `handle`, a handle of `entry` the host gave. Each variable of
+    			   `ENTRY` kept between scans that holds it is set to 0: the instance may
+    			   give its number to a later handle. */
     			FUNCTION ENTRY_DROP
     			VAR_INPUT
     				handle : ENTRY;
     			END_VAR
+    				{wasm 'rk.forget' (params handle)}
+    				ENTRY_DROP_RAW(handle := handle);
     			END_FUNCTION
 
     			{extern 'acme:example/finder@0.3.0' 'offset'}
@@ -137,12 +148,23 @@ fn a_result_is_a_flag_and_one_side(mut with_db: RootDatabase) {
 
     			TYPE {transient} HANDLE : UDINT; END_TYPE
 
-    			/* Lets go of `handle`, a handle of `handle` the host gave. */
+    			/* Lets go of `handle` for `HANDLE_DROP`. */
     			{extern 'acme:example/outcomes@0.3.0' '[resource-drop]handle'}
+    			FUNCTION PRIVATE HANDLE_DROP_RAW
+    			VAR_INPUT
+    				handle : HANDLE;
+    			END_VAR
+    			END_FUNCTION
+
+    			/* Lets go of `handle`, a handle of `handle` the host gave. Each variable
+    			   of `HANDLE` kept between scans that holds it is set to 0: the instance
+    			   may give its number to a later handle. */
     			FUNCTION HANDLE_DROP
     			VAR_INPUT
     				handle : HANDLE;
     			END_VAR
+    				{wasm 'rk.forget' (params handle)}
+    				HANDLE_DROP_RAW(handle := handle);
     			END_FUNCTION
 
     			{extern 'acme:example/outcomes@0.3.0' 'done'}

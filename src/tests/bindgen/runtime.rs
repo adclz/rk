@@ -594,6 +594,74 @@ fn the_errors_of_wasi_s_sockets_are_read_out_of_words(mut with_db: RootDatabase)
     assert_eq!(output, 1, "the number of the check that failed, negative");
 }
 
+/// A socket the host gave, kept in a program's variable, in an array's
+/// elements and in an instance's input, then let go of through the
+/// generated drop: each variable that held it reads 0, and one that holds
+/// another socket keeps it. The socket made next takes its number, which a
+/// variable still holding it would name; a VAR_TEMP, kept for no other
+/// scan, says so. 1 when so, and otherwise the number of the check that
+/// failed, negative.
+#[rstest]
+fn a_socket_let_go_of_is_forgotten_wherever_it_was_kept(mut with_db: RootDatabase) {
+    let bindings = generated(&world_of(&["wasi:sockets/types@0.3.0"]));
+    let program = r#"
+        FUNCTION_BLOCK Holder
+        VAR_INPUT socket : Wasi.Sockets.Types.TCP_SOCKET; END_VAR
+        END_FUNCTION_BLOCK
+
+        PROGRAM P
+        VAR_EXTERNAL output : DINT; END_VAR
+        VAR
+            done : BOOL;
+            failed : BOOL;
+            error : Wasi.Sockets.Types.ERROR_CODE;
+            socket : Wasi.Sockets.Types.TCP_SOCKET;
+            other : Wasi.Sockets.Types.TCP_SOCKET;
+            later : Wasi.Sockets.Types.TCP_SOCKET;
+            copies : ARRAY[0..2] OF Wasi.Sockets.Types.TCP_SOCKET;
+            holder : Holder;
+        END_VAR
+        VAR_TEMP was : Wasi.Sockets.Types.TCP_SOCKET; END_VAR
+            IF done THEN RETURN; END_IF;
+            done := TRUE;
+            Wasi.Sockets.Types.TCP_SOCKET_CREATE(
+                address_family := Wasi.Sockets.Types.IP_ADDRESS_FAMILY#IPV4,
+                failed => failed, value => socket, error => error);
+            IF failed THEN output := -1; RETURN; END_IF;
+            Wasi.Sockets.Types.TCP_SOCKET_CREATE(
+                address_family := Wasi.Sockets.Types.IP_ADDRESS_FAMILY#IPV4,
+                failed => failed, value => other, error => error);
+            IF failed THEN output := -2; RETURN; END_IF;
+            copies[0] := socket;
+            copies[1] := other;
+            copies[2] := socket;
+            holder(socket := socket);
+            was := socket;
+
+            Wasi.Sockets.Types.TCP_SOCKET_DROP(handle := socket);
+            IF socket <> 0 OR copies[0] <> 0 OR copies[2] <> 0 OR holder.socket <> 0 THEN
+                output := -3; RETURN;
+            END_IF;
+            IF other = 0 OR copies[1] <> other THEN output := -4; RETURN; END_IF;
+
+            Wasi.Sockets.Types.TCP_SOCKET_CREATE(
+                address_family := Wasi.Sockets.Types.IP_ADDRESS_FAMILY#IPV4,
+                failed => failed, value => later, error => error);
+            IF failed OR later = 0 OR later = other THEN output := -5; RETURN; END_IF;
+            IF later <> was THEN output := -6; RETURN; END_IF;
+            IF copies[0] <> 0 OR holder.socket <> 0 THEN output := -7; RETURN; END_IF;
+            output := 1;
+        END_PROGRAM
+    "#;
+    let ctx = WasiCtxBuilder::new().allow_tcp(true).build();
+    let mut plc = plc_with(&mut with_db, &bindings, program, ctx);
+    assert_eq!(
+        plc.scan(0),
+        1,
+        "the number of the check that failed, negative"
+    );
+}
+
 /// The writer of WASI's `send`, on a socket that is not connected: the
 /// future `send` answers with fails, and its `error-code` is the writer's
 /// `ERROR` and `ERRORID`. 1 when it is, and otherwise the number of the

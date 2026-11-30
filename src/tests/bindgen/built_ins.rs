@@ -69,11 +69,24 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     				FULL := 1
     			); END_TYPE
 
+    			/* `send` as the host takes it: `SEND` forgets `data`, which the host owns
+    			   from the call on, then calls it. */
     			{extern 'acme:example/pipe@0.3.0' 'send'}
+    			FUNCTION PRIVATE SEND_RAW : RESULT_FUTURE_READABLE
+    			VAR_INPUT
+    				data : BYTES_STREAM_READABLE;
+    			END_VAR
+    			END_FUNCTION
+
     			FUNCTION SEND : RESULT_FUTURE_READABLE
     			VAR_INPUT
     				data : BYTES_STREAM_READABLE;
     			END_VAR
+    				// What the host takes to own: each variable kept between scans that
+    				// holds it is set to 0 before the call, whose answer may take its
+    				// number.
+    				{wasm 'rk.forget' (params data)}
+    				SEND := SEND_RAW(data := data);
     			END_FUNCTION
 
     			/* Makes a stream of `u8`, and gives its reading end, then its writing end. */
@@ -903,11 +916,24 @@ fn one_set_per_type_across_functions_and_interfaces(mut with_db: RootDatabase) {
     			/* The reading end of a future of `result<_, error-code>`. */
     			TYPE {transient} RESULT_FUTURE_READABLE : UDINT; END_TYPE
 
+    			/* `relay` as the host takes it: `RELAY` forgets `data`, which the host
+    			   owns from the call on, then calls it. */
     			{extern 'acme:example/other@0.3.0' 'relay'}
+    			FUNCTION PRIVATE RELAY_RAW : RESULT_FUTURE_READABLE
+    			VAR_INPUT
+    				data : BYTES_STREAM_READABLE;
+    			END_VAR
+    			END_FUNCTION
+
     			FUNCTION RELAY : RESULT_FUTURE_READABLE
     			VAR_INPUT
     				data : BYTES_STREAM_READABLE;
     			END_VAR
+    				// What the host takes to own: each variable kept between scans that
+    				// holds it is set to 0 before the call, whose answer may take its
+    				// number.
+    				{wasm 'rk.forget' (params data)}
+    				RELAY := RELAY_RAW(data := data);
     			END_FUNCTION
 
     			/* Makes a stream of `u8`, and gives its reading end, then its writing end. */
@@ -1496,21 +1522,49 @@ fn the_place_counts_streams_and_futures_together(mut with_db: RootDatabase) {
 
     			TYPE {transient} CHANNEL : UDINT; END_TYPE
 
-    			/* Lets go of `handle`, a handle of `channel` the host gave. */
+    			/* Lets go of `handle` for `CHANNEL_DROP`. */
     			{extern 'acme:example/copy@0.3.0' '[resource-drop]channel'}
-    			FUNCTION CHANNEL_DROP
+    			FUNCTION PRIVATE CHANNEL_DROP_RAW
     			VAR_INPUT
     				handle : CHANNEL;
     			END_VAR
     			END_FUNCTION
 
+    			/* Lets go of `handle`, a handle of `channel` the host gave. Each variable
+    			   of `CHANNEL` kept between scans that holds it is set to 0: the instance
+    			   may give its number to a later handle. */
+    			FUNCTION CHANNEL_DROP
+    			VAR_INPUT
+    				handle : CHANNEL;
+    			END_VAR
+    				{wasm 'rk.forget' (params handle)}
+    				CHANNEL_DROP_RAW(handle := handle);
+    			END_FUNCTION
+
+    			/* `[method]channel.transfer` as the host takes it: `CHANNEL_TRANSFER`
+    			   forgets `from_here` and `data`, which the host owns from the call on,
+    			   then calls it. */
     			{extern 'acme:example/copy@0.3.0' '[method]channel.transfer'}
+    			FUNCTION PRIVATE CHANNEL_TRANSFER_RAW : BOOL
+    			VAR_INPUT
+    				self : CHANNEL;
+    				from_here : U32_FUTURE_READABLE;
+    				data : BYTES_STREAM_READABLE;
+    			END_VAR
+    			END_FUNCTION
+
     			FUNCTION CHANNEL_TRANSFER : BOOL
     			VAR_INPUT
     				self : CHANNEL;
     				from_here : U32_FUTURE_READABLE;
     				data : BYTES_STREAM_READABLE;
     			END_VAR
+    				// What the host takes to own: each variable kept between scans that
+    				// holds it is set to 0 before the call, whose answer may take its
+    				// number.
+    				{wasm 'rk.forget' (params from_here)}
+    				{wasm 'rk.forget' (params data)}
+    				CHANNEL_TRANSFER := CHANNEL_TRANSFER_RAW(self := self, from_here := from_here, data := data);
     			END_FUNCTION
 
     			/* Makes a future of `u32`, and gives its reading end, then its writing
@@ -1919,12 +1973,23 @@ fn a_stream_of_handles_is_read_into_an_array(mut with_db: RootDatabase) {
 
     			TYPE {transient} CONNECTION : UDINT; END_TYPE
 
-    			/* Lets go of `handle`, a handle of `connection` the host gave. */
+    			/* Lets go of `handle` for `CONNECTION_DROP`. */
     			{extern 'acme:example/feeds@0.3.0' '[resource-drop]connection'}
+    			FUNCTION PRIVATE CONNECTION_DROP_RAW
+    			VAR_INPUT
+    				handle : CONNECTION;
+    			END_VAR
+    			END_FUNCTION
+
+    			/* Lets go of `handle`, a handle of `connection` the host gave. Each
+    			   variable of `CONNECTION` kept between scans that holds it is set to 0:
+    			   the instance may give its number to a later handle. */
     			FUNCTION CONNECTION_DROP
     			VAR_INPUT
     				handle : CONNECTION;
     			END_VAR
+    				{wasm 'rk.forget' (params handle)}
+    				CONNECTION_DROP_RAW(handle := handle);
     			END_FUNCTION
 
     			{extern 'acme:example/feeds@0.3.0' 'accept'}
@@ -2169,18 +2234,44 @@ fn a_stream_of_anything_else_is_made_and_dropped(mut with_db: RootDatabase) {
     			END_VAR
     			END_FUNCTION
 
+    			/* `count` as the host takes it: `COUNT` forgets `numbers`, which the host
+    			   owns from the call on, then calls it. */
     			{extern 'acme:example/feeds@0.3.0' 'count'}
-    			FUNCTION COUNT
+    			FUNCTION PRIVATE COUNT_RAW
     			VAR_INPUT
     				numbers : U32_STREAM_READABLE;
     			END_VAR
     			END_FUNCTION
 
+    			FUNCTION COUNT
+    			VAR_INPUT
+    				numbers : U32_STREAM_READABLE;
+    			END_VAR
+    				// What the host takes to own: each variable kept between scans that
+    				// holds it is set to 0 before the call, whose answer may take its
+    				// number.
+    				{wasm 'rk.forget' (params numbers)}
+    				COUNT_RAW(numbers := numbers);
+    			END_FUNCTION
+
+    			/* `log` as the host takes it: `LOG` forgets `events`, which the host owns
+    			   from the call on, then calls it. */
     			{extern 'acme:example/feeds@0.3.0' 'log'}
+    			FUNCTION PRIVATE LOG_RAW
+    			VAR_INPUT
+    				events : EVENT_STREAM_READABLE;
+    			END_VAR
+    			END_FUNCTION
+
     			FUNCTION LOG
     			VAR_INPUT
     				events : EVENT_STREAM_READABLE;
     			END_VAR
+    				// What the host takes to own: each variable kept between scans that
+    				// holds it is set to 0 before the call, whose answer may take its
+    				// number.
+    				{wasm 'rk.forget' (params events)}
+    				LOG_RAW(events := events);
     			END_FUNCTION
     		END_NAMESPACE
     	END_NAMESPACE
@@ -2232,12 +2323,12 @@ fn a_write_left_out_says_why(mut with_db: RootDatabase) {
     let (mir, module) = built(&mut with_db, &bindings.files, &[]);
     assert_abi(&bindings, &mir, &module);
     assert_snapshot!(summary(&bindings.files), @r"
-    acme-example-hand.st: CONNECTION_STREAM_READABLE, CONNECTION_STREAM_WRITABLE, U32_FUTURE_READABLE, U32_FUTURE_WRITABLE, CONNECTION, CONNECTION_DROP, ACCEPT, CONNECTION_STREAM_NEW, CONNECTION_STREAM_READ, CONNECTION_STREAM_DROP_READABLE, CONNECTION_STREAM_DROP_WRITABLE, HAND_OVER, LATER, U32_FUTURE_NEW, U32_FUTURE_READ, U32_FUTURE_DROP_READABLE, U32_FUTURE_DROP_WRITABLE, U32_FUTURE_GET, GIVE
+    acme-example-hand.st: CONNECTION_STREAM_READABLE, CONNECTION_STREAM_WRITABLE, U32_FUTURE_READABLE, U32_FUTURE_WRITABLE, CONNECTION, CONNECTION_DROP_RAW, CONNECTION_DROP, ACCEPT, CONNECTION_STREAM_NEW, CONNECTION_STREAM_READ, CONNECTION_STREAM_DROP_READABLE, CONNECTION_STREAM_DROP_WRITABLE, HAND_OVER_RAW, HAND_OVER, LATER, U32_FUTURE_NEW, U32_FUTURE_READ, U32_FUTURE_DROP_READABLE, U32_FUTURE_DROP_WRITABLE, U32_FUTURE_GET, GIVE_RAW, GIVE
         left out `CONNECTION_STREAM_WRITE`: a stream's write moves bytes only
         left out `CONNECTION_STREAM_CANCEL_READ` and `CONNECTION_STREAM_CANCEL_WRITE`: rk has no asynchronous cancel yet, and a synchronous one traps on an end a copy waits on
         left out `U32_FUTURE_WRITE`: a future's write is not imported yet
         left out `U32_FUTURE_CANCEL_READ` and `U32_FUTURE_CANCEL_WRITE`: rk has no asynchronous cancel yet, and a synchronous one traps on an end a copy waits on
-    acme-example-keep.st: CONNECTION_STREAM_READABLE, U32_FUTURE_READABLE, CONNECTION, CONNECTION_DROP, ACCEPT, CONNECTION_STREAM_READ, CONNECTION_STREAM_DROP_READABLE, LATER, U32_FUTURE_READ, U32_FUTURE_DROP_READABLE, U32_FUTURE_GET
+    acme-example-keep.st: CONNECTION_STREAM_READABLE, U32_FUTURE_READABLE, CONNECTION, CONNECTION_DROP_RAW, CONNECTION_DROP, ACCEPT, CONNECTION_STREAM_READ, CONNECTION_STREAM_DROP_READABLE, LATER, U32_FUTURE_READ, U32_FUTURE_DROP_READABLE, U32_FUTURE_GET
         left out `CONNECTION_STREAM_CANCEL_READ`: rk has no asynchronous cancel yet, and a synchronous one traps on an end a copy waits on
         left out `U32_FUTURE_CANCEL_READ`: rk has no asynchronous cancel yet, and a synchronous one traps on an end a copy waits on
     ");
@@ -4472,6 +4563,15 @@ fn std_s_built_ins() {
     			/* The reading end of a future of `result<_, error-code>`. */
     			TYPE {transient} RESULT_FUTURE_READABLE : UDINT; END_TYPE
 
+    			/* `write-via-stream` as the host takes it: `WRITE_VIA_STREAM` forgets
+    			   `data`, which the host owns from the call on, then calls it. */
+    			{extern 'wasi:cli/stdout@0.3.0' 'write-via-stream'}
+    			FUNCTION PRIVATE WRITE_VIA_STREAM_RAW : RESULT_FUTURE_READABLE
+    			VAR_INPUT
+    				data : BYTES_STREAM_READABLE;
+    			END_VAR
+    			END_FUNCTION
+
     			/* Write the given stream to stdout.
 
     			   If the stream's writable end is dropped this function will either return
@@ -4480,11 +4580,15 @@ fn std_s_built_ins() {
 
     			   Otherwise if there is an error the readable end of the stream will be
     			   dropped and this function will return an error-code. */
-    			{extern 'wasi:cli/stdout@0.3.0' 'write-via-stream'}
     			FUNCTION WRITE_VIA_STREAM : RESULT_FUTURE_READABLE
     			VAR_INPUT
     				data : BYTES_STREAM_READABLE;
     			END_VAR
+    				// What the host takes to own: each variable kept between scans that
+    				// holds it is set to 0 before the call, whose answer may take its
+    				// number.
+    				{wasm 'rk.forget' (params data)}
+    				WRITE_VIA_STREAM := WRITE_VIA_STREAM_RAW(data := data);
     			END_FUNCTION
 
     			/* Makes a stream of `u8`, and gives its reading end, then its writing end. */
