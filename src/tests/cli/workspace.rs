@@ -191,7 +191,8 @@ fn variable_selects_the_library_directory() {
 ///
 /// The scan walks subdirectories, so the library's own files are among the
 /// ones it finds. Loaded again as the workspace's, every POU in the library
-/// collided with itself and the whole library read as duplicated (E0102).
+/// collided with itself and the whole library read as duplicated (E0102,
+/// E0117 for a FUNCTION).
 /// The rk checkout is such a workspace: opening it in an editor reported all
 /// 801 of its POUs as duplicates of themselves.
 #[test]

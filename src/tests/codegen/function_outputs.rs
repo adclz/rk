@@ -591,8 +591,8 @@ fn a_negated_output_widens_after_the_not(mut with_db: db::RootDatabase) {
     );
 }
 
-/// Only the inputs pick an overload: two that differ only in an output are
-/// E0102. The output in a positional list is bound in the overload picked.
+/// The inputs pick between two overloads that give the same output, and
+/// the output in a positional list is bound in the overload picked.
 #[rstest]
 fn a_positional_output_is_bound_in_the_overload_its_inputs_pick(mut with_db: db::RootDatabase) {
     let source = r#"
