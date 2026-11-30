@@ -906,8 +906,9 @@ impl RetainMap {
 pub const MOVE_MAP_SECTION: &str = "move-map";
 
 /// On-wire format version for [`MoveMap`]. 2: the cells of each resource
-/// a move hands over ([`MoveMap::resources`]).
-pub const MOVE_MAP_VERSION: u16 = 2;
+/// a move hands over ([`MoveMap::resources`]); 3: the functions the
+/// component exports to hand them over.
+pub const MOVE_MAP_VERSION: u16 = 3;
 
 /// The longest a [`KeptRange`] is, half a page: the scratch area a host's
 /// lists land in holds a page at least, so one call of `read-memory`, with
@@ -959,6 +960,20 @@ pub struct HandedOver {
     pub ty: String,
     /// The cells, in runs sorted by address, each cell 4 bytes.
     pub runs: Vec<CellRun>,
+    /// The interface the component exports the two functions in, the same
+    /// for every resource: `<project>-hand-over`, which no `{export}`
+    /// FUNCTION of the project's own interface can be.
+    #[serde(default)]
+    pub interface: String,
+    /// `func(numbers: list<u32>) -> list<own<R>>`: the handles of these
+    /// numbers, which the instance gives up; each number once, none 0.
+    #[serde(default)]
+    pub hand_over: String,
+    /// `func(handles: list<own<R>>) -> list<u32>`: the numbers the instance
+    /// gives these handles, in their order, which the host writes where the
+    /// old numbers were.
+    #[serde(default)]
+    pub take_back: String,
 }
 
 /// `count` cells, `stride` bytes apart, from `addr`.
@@ -1374,8 +1389,8 @@ mod tests {
     /// A map an older build wrote reads without what it did not carry: no
     /// offsets, and no sizes.
     /// The move map round-trips with its resources, sorted by TYPE and
-    /// their runs by address, and a map of version 1, which lists none,
-    /// reads with an empty list.
+    /// their runs by address; a map of version 1, which lists none, reads
+    /// with an empty list, and one of version 2 with no functions named.
     #[test]
     fn a_move_map_round_trips_and_an_older_one_lists_no_resource() {
         let run = |addr, count| CellRun {
@@ -1391,15 +1406,21 @@ mod tests {
                     resource: "wasi:sockets/types@0.3.0#udp-socket".into(),
                     ty: "Wasi.Sockets.Types.UDP_SOCKET".into(),
                     runs: vec![run(200, 1)],
+                    interface: "pump-hand-over".into(),
+                    hand_over: "hand-over-types-udp-socket".into(),
+                    take_back: "take-back-types-udp-socket".into(),
                 },
                 HandedOver {
                     resource: "wasi:sockets/types@0.3.0#tcp-socket".into(),
                     ty: "Wasi.Sockets.Types.TCP_SOCKET".into(),
                     runs: vec![run(120, 3), run(72, 1)],
+                    interface: "pump-hand-over".into(),
+                    hand_over: "hand-over-types-tcp-socket".into(),
+                    take_back: "take-back-types-tcp-socket".into(),
                 },
             ],
         );
-        assert_eq!(map.version, 2);
+        assert_eq!(map.version, 3);
         assert_eq!(
             map.resources
                 .iter()
@@ -1427,6 +1448,33 @@ mod tests {
         let read = MoveMap::from_msgpack(&rmp_serde::to_vec(&older).unwrap()).unwrap();
         assert_eq!(read.version, 1);
         assert!(read.resources.is_empty());
+
+        #[derive(Serialize)]
+        struct HandedOverV2 {
+            resource: String,
+            ty: String,
+            runs: Vec<CellRun>,
+        }
+        #[derive(Serialize)]
+        struct MoveMapV2 {
+            version: u16,
+            kept: Vec<KeptRange>,
+            in_flight: Vec<InFlight>,
+            resources: Vec<HandedOverV2>,
+        }
+        let older = MoveMapV2 {
+            version: 2,
+            kept: Vec::new(),
+            in_flight: Vec::new(),
+            resources: vec![HandedOverV2 {
+                resource: "wasi:sockets/types@0.3.0#tcp-socket".into(),
+                ty: "Wasi.Sockets.Types.TCP_SOCKET".into(),
+                runs: vec![run(72, 1)],
+            }],
+        };
+        let read = MoveMap::from_msgpack(&rmp_serde::to_vec(&older).unwrap()).unwrap();
+        assert_eq!(read.resources[0].runs, [run(72, 1)]);
+        assert_eq!(read.resources[0].hand_over, "");
     }
 
     #[test]
