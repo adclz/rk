@@ -104,12 +104,18 @@ pub fn overload_set<'db>(
     // A TRUE duplicate (same params, same return) is E0117 at the
     // declaration; the call resolves against the surviving first as if the
     // twin did not exist — one error, not ambiguity noise on every call.
-    let mut seen: Vec<Function<'db>> = Vec::new();
+    // Each signature is built once: this runs at every call of the name, and
+    // a set over every elementary type compares scores of pairs.
+    let mut seen: Vec<(Function<'db>, FunctionSignature<'db>)> = Vec::new();
     functions.retain(|f| {
-        if seen.iter().any(|s| same_overload(db, *s, *f)) {
+        let key = function_signature(db, *f);
+        if seen
+            .iter()
+            .any(|(s, signature)| signature.same_as(db, &key) && same_handles(db, *s, *f))
+        {
             false
         } else {
-            seen.push(*f);
+            seen.push((*f, key));
             true
         }
     });
@@ -127,9 +133,12 @@ pub fn same_overload<'db>(
     a: Function<'db>,
     b: Function<'db>,
 ) -> bool {
-    if !function_signature(db, a).same_as(db, &function_signature(db, b)) {
-        return false;
-    }
+    function_signature(db, a).same_as(db, &function_signature(db, b)) && same_handles(db, a, b)
+}
+
+/// Whether two FUNCTIONs of one signature take and give the same handles,
+/// place by place: what [`same_overload`] asks beyond the signature.
+fn same_handles<'db>(db: &'db dyn WorkspaceDataBase, a: Function<'db>, b: Function<'db>) -> bool {
     let (a, b) = (declared_types(db, a), declared_types(db, b));
     handles(db, &a.params) == handles(db, &b.params)
         && handles(db, &a.outputs) == handles(db, &b.outputs)
