@@ -13,7 +13,7 @@ use rstest::*;
 
 use crate::tests::codegen::{
     STD_CONSOLE, STD_TIMERS, TestPlc, compile_to_mir_and_wasm,
-    compile_to_mir_and_wasm_as_built_with_libraries, with_db,
+    compile_to_mir_and_wasm_as_built_with_libraries, custom_section, with_db,
 };
 
 /// Every kind of variable a move meets, and a scan that changes each.
@@ -158,6 +158,98 @@ fn a_move_takes_over_every_variable_but_what_is_transient_and_the_constants(
         ]
     );
     assert!(mir.move_map.in_flight.is_empty());
+}
+
+/// A resource's handles kept in a global, a program's variable, an array's
+/// elements, an instance's member and its array of rows of them; one in a
+/// variable declared `{transient}`, which starts over, and a handle of a
+/// TYPE no drop names, which is no resource's.
+const RESOURCES: &str = r#"
+    TYPE
+        {transient} SOCKET : UDINT;
+        {transient} END_OF_STREAM : UDINT;
+        ROW : ARRAY[0..1] OF SOCKET;
+    END_TYPE
+
+    {extern 'acme:example/types@0.3.0' '[resource-drop]socket'}
+    FUNCTION SOCKET_DROP
+    VAR_INPUT handle : SOCKET; END_VAR
+    END_FUNCTION
+
+    FUNCTION_BLOCK Session
+    VAR socket : SOCKET; rows : ARRAY[0..1] OF ROW; END_VAR
+    END_FUNCTION_BLOCK
+
+    PROGRAM P
+    VAR_EXTERNAL listener : SOCKET; END_VAR
+    VAR
+        socket : SOCKET;
+        sockets : ARRAY[0..2] OF SOCKET;
+        session : Session;
+        {transient} held : Session;
+        {transient} spare : SOCKET;
+        ended : END_OF_STREAM;
+    END_VAR
+        IF socket <> 0 THEN SOCKET_DROP(handle := socket); END_IF;
+    END_PROGRAM
+
+    CONFIGURATION Cfg
+        VAR_GLOBAL listener : SOCKET; {transient} backup : SOCKET; END_VAR
+        RESOURCE Res ON CPU
+            TASK T(INTERVAL := T#10ms, PRIORITY := 1);
+            PROGRAM P1 WITH T : P;
+        END_RESOURCE
+    END_CONFIGURATION
+"#;
+
+/// The section lists each resource with the cells its handles are kept in,
+/// named as WIT names it, from the drop that lets go of them: the cells a
+/// new instance would hold its own handles of it in once the old one has
+/// handed them over. None in a variable declared `{transient}`, and no TYPE
+/// that is no resource's.
+#[rstest]
+fn a_move_lists_the_cells_of_each_resource(mut with_db: db::RootDatabase) {
+    let (mir, wasm) = compile_to_mir_and_wasm(&mut with_db, RESOURCES);
+    let info = DebugInfo::from_wasm(&wasm);
+    let section = custom_section(&wasm, debug_format::MOVE_MAP_SECTION).expect("the section");
+    assert_eq!(MoveMap::from_msgpack(section).unwrap(), mir.move_map);
+
+    let [handed] = mir.move_map.resources.as_slice() else {
+        panic!("one resource: {:?}", mir.move_map.resources);
+    };
+    assert_eq!(handed.resource, "acme:example/types@0.3.0#socket");
+    assert_eq!(handed.ty, "SOCKET");
+    let mut cells: Vec<u32> = handed
+        .runs
+        .iter()
+        .flat_map(|run| (0..run.count).map(move |k| run.addr + k * run.stride))
+        .collect();
+    cells.sort_unstable();
+    let at = |path: &str| {
+        info.resolve(path)
+            .unwrap_or_else(|| panic!("no symbol `{path}`"))
+            .address
+    };
+    let mut expected: Vec<u32> = [
+        "listener",
+        "P1.socket",
+        "P1.sockets[0]",
+        "P1.sockets[1]",
+        "P1.sockets[2]",
+        "P1.session.socket",
+        "P1.session.rows[0][0]",
+        "P1.session.rows[0][1]",
+        "P1.session.rows[1][0]",
+        "P1.session.rows[1][1]",
+    ]
+    .into_iter()
+    .map(at)
+    .collect();
+    expected.sort_unstable();
+    assert_eq!(cells, expected);
+    for path in ["backup", "P1.spare", "P1.held.socket", "P1.ended"] {
+        assert!(!cells.contains(&at(path)), "{path} is handed over");
+    }
 }
 
 /// Each kept range of `map` read from `old` and written into `new`, a new
