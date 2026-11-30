@@ -402,6 +402,88 @@ END_PROGRAM"#;
     ");
 }
 
+/// A handle's TYPE and the type it is declared of make two overloads, but
+/// another name of the TYPE is that TYPE, and a TYPE declared of `UDINT`
+/// with no mark is `UDINT`: those are duplicates. 0 is no handle and a
+/// number alike, which both overloads take.
+#[rstest]
+fn invalid_overloads_on_a_handle_s_type_and_its_base(mut with_db: RootDatabase) {
+    let source = r#"
+TYPE
+    {transient} SOCKET : UDINT;
+    PEER : SOCKET;
+    COUNT : UDINT;
+END_TYPE
+
+FUNCTION Close : INT
+VAR_INPUT s : SOCKET; END_VAR
+    Close := 1;
+END_FUNCTION
+
+FUNCTION Close : INT
+VAR_INPUT s : UDINT; END_VAR
+    Close := 2;
+END_FUNCTION
+
+FUNCTION Close : INT
+VAR_INPUT s : PEER; END_VAR
+    Close := 3;
+END_FUNCTION
+
+FUNCTION Close : INT
+VAR_INPUT s : COUNT; END_VAR
+    Close := 4;
+END_FUNCTION
+
+PROGRAM P
+VAR closed : INT; END_VAR
+    closed := Close(s := 0);
+END_PROGRAM"#;
+    assert_snapshot!(test_diagnostics(&mut with_db, &[source]), @r"
+    [E0102] Error: duplicate name
+        ,-[ file:///test0.st:18:10 ]
+        |
+      8 | FUNCTION Close : INT
+        |          ^^|^^
+        |            `---- FUNCTION 'Close' is already declared here
+        |
+     18 | FUNCTION Close : INT
+        |          ^^|^^
+        |            `---- FUNCTION 'Close' is declared twice
+    ----'
+    [E0102] Error: duplicate name
+        ,-[ file:///test0.st:23:10 ]
+        |
+     13 | FUNCTION Close : INT
+        |          ^^|^^
+        |            `---- FUNCTION 'Close' is already declared here
+        |
+     23 | FUNCTION Close : INT
+        |          ^^|^^
+        |            `---- FUNCTION 'Close' is declared twice
+    ----'
+    [E0809] Error: ambiguous overloaded call
+        ,-[ file:///test0.st:30:15 ]
+        |
+      8 | FUNCTION Close : INT
+        |          ^^|^^
+        |            `---- a candidate is declared here
+        |
+     13 | FUNCTION Close : INT
+        |          ^^|^^
+        |            `---- a candidate is declared here
+        |
+     30 |     closed := Close(s := 0);
+        |               ^^|^^
+        |                 `---- call to 'Close' is ambiguous: 2 overloads accept these arguments
+        |
+        | Help: pass `UDINT#0` for the number, or a variable of 'SOCKET' for no handle
+        |
+        | Note: 0 is no handle of 'SOCKET' and a number of 'UDINT', and an overload takes each
+    ----'
+    ");
+}
+
 /// What a handle takes: the literal 0, no handle, in an assignment, a
 /// comparison and an initializer, a STRUCT's and an array's too; and a
 /// value of its own TYPE, another name of it included, or one a FUNCTION
