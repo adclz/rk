@@ -57,6 +57,7 @@ pub const HEADERS: &[(&str, &str)] = &[
     ("E0114", "duplicate TASK"),
     ("E0115", "duplicate RESOURCE"),
     ("E0116", "duplicate element in an initializer"),
+    ("E0117", "duplicate overload"),
     ("E0201", "unknown name"),
     ("E0202", "unknown field"),
     ("E0203", "unknown name in a namespace"),
