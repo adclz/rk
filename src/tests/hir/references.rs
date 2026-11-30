@@ -755,6 +755,300 @@ END_FUNCTION_BLOCK
     assert_snapshot!(test_diagnostics(&mut with_db, &[source]), @r"");
 }
 
+// A call keeps what its caller lends it, a VAR_IN_OUT bound to the
+// caller's variable or what a REF_TO input points at, when it hands it to
+// something that outlives the call: an asynchronous call, whose host reads
+// it over the scans that follow, a reference it stores, or another call
+// that keeps it. The caller's own per-call storage, lent there, outlives
+// its call through them: E0903 at the argument.
+
+#[rstest]
+fn lending_a_call_s_own_storage_to_a_parameter_kept_past_the_call_is_refused(
+    mut with_db: RootDatabase,
+) {
+    let source = r#"
+{extern async 'acme:dev/link' 'send'}
+FUNCTION_BLOCK SEND
+VAR_INPUT data : REF_TO BYTE; count : UDINT; END_VAR
+VAR_OUTPUT DONE : BOOL; END_VAR
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK WRITER
+VAR_IN_OUT IN : ARRAY[*] OF BYTE; END_VAR
+VAR s : SEND; END_VAR
+    s(data := REF(IN[0]), count := 1);
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK RELAY
+VAR_IN_OUT IN : ARRAY[*] OF BYTE; END_VAR
+VAR w : WRITER; END_VAR
+    w(IN := IN);
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK KEEPER
+VAR_IN_OUT IN : ARRAY[0..9] OF BYTE; END_VAR
+VAR first : REF_TO BYTE; END_VAR
+    first := REF(IN[0]);
+END_FUNCTION_BLOCK
+
+FUNCTION send_now
+VAR_IN_OUT link : SEND; w : WRITER; r : RELAY; k : KEEPER; END_VAR
+VAR buf : ARRAY[0..9] OF BYTE; END_VAR
+    link(data := REF(buf[0]), count := 1);
+    w(IN := buf);
+    r(IN := buf);
+    k(IN := buf);
+END_FUNCTION
+
+PROGRAM main
+VAR w : WRITER; kept : ARRAY[0..9] OF BYTE; END_VAR
+VAR_TEMP scratch : ARRAY[0..9] OF BYTE; END_VAR
+    w(IN := kept);
+    w(IN := scratch);
+END_PROGRAM
+"#;
+    assert_snapshot!(test_diagnostics(&mut with_db, &[source]), @r"
+    [E0903] Error: reference outlives its storage
+        ,-[ file:///test0.st:29:18 ]
+        |
+      4 | VAR_INPUT data : REF_TO BYTE; count : UDINT; END_VAR
+        |           ^^|^
+        |             `--- 'data' is read until the asynchronous call ends
+        |
+     28 | VAR buf : ARRAY[0..9] OF BYTE; END_VAR
+        |     ^|^
+        |      `--- 'buf' is per-call storage, declared here
+     29 |     link(data := REF(buf[0]), count := 1);
+        |                  ^^^^^|^^^^^
+        |                       `------- reference to 'buf' outlives the call that owns it
+        |
+        | Help: bind a global, or take 'buf' as a VAR_IN_OUT, which the caller lends
+        |
+        | Note: an asynchronous call reads what it is lent until it ends, over the scans that follow
+    ----'
+    [E0903] Error: reference outlives its storage
+        ,-[ file:///test0.st:30:13 ]
+        |
+     11 |     s(data := REF(IN[0]), count := 1);
+        |               ^^^^^|^^^^
+        |                    `------ 'IN' is lent on here, to a call that keeps it
+        |
+     28 | VAR buf : ARRAY[0..9] OF BYTE; END_VAR
+        |     ^|^
+        |      `--- 'buf' is per-call storage, declared here
+        |
+     30 |     w(IN := buf);
+        |             ^|^
+        |              `--- reference to 'buf' outlives the call that owns it
+        |
+        | Help: bind a global, or take 'buf' as a VAR_IN_OUT, which the caller lends
+        |
+        | Note: an asynchronous call reads what it is lent until it ends, over the scans that follow
+    ----'
+    [E0903] Error: reference outlives its storage
+        ,-[ file:///test0.st:31:13 ]
+        |
+     17 |     w(IN := IN);
+        |             ^|
+        |              `-- 'IN' is lent on here, to a call that keeps it
+        |
+     28 | VAR buf : ARRAY[0..9] OF BYTE; END_VAR
+        |     ^|^
+        |      `--- 'buf' is per-call storage, declared here
+        |
+     31 |     r(IN := buf);
+        |             ^|^
+        |              `--- reference to 'buf' outlives the call that owns it
+        |
+        | Help: bind a global, or take 'buf' as a VAR_IN_OUT, which the caller lends
+        |
+        | Note: an asynchronous call reads what it is lent until it ends, over the scans that follow
+    ----'
+    [E0903] Error: reference outlives its storage
+        ,-[ file:///test0.st:32:13 ]
+        |
+     23 |     first := REF(IN[0]);
+        |              ^^^^^|^^^^
+        |                   `------ a reference to 'IN' outlives the call here
+        |
+     28 | VAR buf : ARRAY[0..9] OF BYTE; END_VAR
+        |     ^|^
+        |      `--- 'buf' is per-call storage, declared here
+        |
+     32 |     k(IN := buf);
+        |             ^|^
+        |              `--- reference to 'buf' outlives the call that owns it
+        |
+        | Help: bind a global, or take 'buf' as a VAR_IN_OUT, which the caller lends
+    ----'
+    [E0903] Error: reference outlives its storage
+        ,-[ file:///test0.st:39:13 ]
+        |
+     11 |     s(data := REF(IN[0]), count := 1);
+        |               ^^^^^|^^^^
+        |                    `------ 'IN' is lent on here, to a call that keeps it
+        |
+     37 | VAR_TEMP scratch : ARRAY[0..9] OF BYTE; END_VAR
+        |          ^^^|^^^
+        |             `----- 'scratch' is per-call storage, declared here
+        |
+     39 |     w(IN := scratch);
+        |             ^^^|^^^
+        |                `----- reference to 'scratch' outlives the call that owns it
+        |
+        | Help: declare 'scratch' in VAR, which lasts between calls
+        |
+        | Note: an asynchronous call reads what it is lent until it ends, over the scans that follow
+    ----'
+    ");
+}
+
+#[rstest]
+fn lending_what_outlives_the_call_or_what_is_not_kept_is_allowed(mut with_db: RootDatabase) {
+    // KEEPER keeps its IN; READER reads its own during the call only;
+    // COUNTER's scalar VAR_IN_OUT is a member the argument is copied into,
+    // so its reference points at the member; `pass_on` lends on what its
+    // caller lends it, and the caller answers for that.
+    let source = r#"
+FUNCTION_BLOCK KEEPER
+VAR_IN_OUT IN : ARRAY[0..9] OF BYTE; END_VAR
+VAR first : REF_TO BYTE; END_VAR
+    first := REF(IN[0]);
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK READER
+VAR_IN_OUT IN : ARRAY[0..9] OF BYTE; END_VAR
+VAR zeros : UDINT; END_VAR
+    IF IN[0] = 16#00 THEN
+        zeros := zeros + 1;
+    END_IF;
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK COUNTER
+VAR_IN_OUT n : INT; END_VAR
+VAR p : REF_TO INT; END_VAR
+    p := REF(n);
+END_FUNCTION_BLOCK
+
+FUNCTION pass_on
+VAR_IN_OUT k : KEEPER; buf : ARRAY[0..9] OF BYTE; END_VAR
+    k(IN := buf);
+END_FUNCTION
+
+PROGRAM main
+VAR k : KEEPER; r : READER; c : COUNTER; kept : ARRAY[0..9] OF BYTE; END_VAR
+VAR_TEMP scratch : ARRAY[0..9] OF BYTE; n : INT; END_VAR
+    k(IN := kept);
+    r(IN := scratch);
+    c(n := n);
+    pass_on(k := k, buf := kept);
+END_PROGRAM
+"#;
+    assert_snapshot!(test_diagnostics(&mut with_db, &[source]), @"");
+}
+
+#[rstest]
+fn a_method_lending_its_storage_on_through_a_reference_or_a_base_is_refused(
+    mut with_db: RootDatabase,
+) {
+    // FORWARD hands its own REF_TO input to the asynchronous call, HOLDER
+    // stores its value in a member, and DERIVED runs BASE_KEEPER's body
+    // through SUPER(), which keeps IN.
+    let source = r#"
+{extern async 'acme:dev/link' 'send'}
+FUNCTION_BLOCK SEND
+VAR_INPUT data : REF_TO BYTE; count : UDINT; END_VAR
+VAR_OUTPUT DONE : BOOL; END_VAR
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK FORWARD
+VAR_INPUT data : REF_TO BYTE; END_VAR
+VAR s : SEND; END_VAR
+    s(data := data, count := 1);
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK HOLDER
+VAR_INPUT p : REF_TO BYTE; END_VAR
+VAR kept : REF_TO BYTE; END_VAR
+    kept := p;
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK BASE_KEEPER
+VAR_IN_OUT IN : ARRAY[0..9] OF BYTE; END_VAR
+VAR first : REF_TO BYTE; END_VAR
+    first := REF(IN[0]);
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK DERIVED EXTENDS BASE_KEEPER
+    SUPER();
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK USER
+VAR f : FORWARD; h : HOLDER; d : DERIVED; END_VAR
+    METHOD PUBLIC push
+    VAR buf : ARRAY[0..9] OF BYTE; END_VAR
+        f(data := REF(buf[0]));
+        h(p := REF(buf[1]));
+        d(IN := buf);
+    END_METHOD
+END_FUNCTION_BLOCK
+"#;
+    assert_snapshot!(test_diagnostics(&mut with_db, &[source]), @r"
+    [E0903] Error: reference outlives its storage
+        ,-[ file:///test0.st:34:19 ]
+        |
+     11 |     s(data := data, count := 1);
+        |               ^^|^
+        |                 `--- 'data' is lent on here, to a call that keeps it
+        |
+     33 |     VAR buf : ARRAY[0..9] OF BYTE; END_VAR
+        |         ^|^
+        |          `--- 'buf' is per-call storage, declared here
+     34 |         f(data := REF(buf[0]));
+        |                   ^^^^^|^^^^^
+        |                        `------- reference to 'buf' outlives the call that owns it
+        |
+        | Help: bind a member of the instance or a global, or take 'buf' as a VAR_IN_OUT, which the caller lends
+        |
+        | Note: an asynchronous call reads what it is lent until it ends, over the scans that follow
+    ----'
+    [E0903] Error: reference outlives its storage
+        ,-[ file:///test0.st:35:16 ]
+        |
+     17 |     kept := p;
+        |             |
+        |             `-- a reference to 'p' outlives the call here
+        |
+     33 |     VAR buf : ARRAY[0..9] OF BYTE; END_VAR
+        |         ^|^
+        |          `--- 'buf' is per-call storage, declared here
+        |
+     35 |         h(p := REF(buf[1]));
+        |                ^^^^^|^^^^^
+        |                     `------- reference to 'buf' outlives the call that owns it
+        |
+        | Help: bind a member of the instance or a global, or take 'buf' as a VAR_IN_OUT, which the caller lends
+    ----'
+    [E0903] Error: reference outlives its storage
+        ,-[ file:///test0.st:36:17 ]
+        |
+     23 |     first := REF(IN[0]);
+        |              ^^^^^|^^^^
+        |                   `------ a reference to 'IN' outlives the call here
+        |
+     33 |     VAR buf : ARRAY[0..9] OF BYTE; END_VAR
+        |         ^|^
+        |          `--- 'buf' is per-call storage, declared here
+        |
+     36 |         d(IN := buf);
+        |                 ^|^
+        |                  `--- reference to 'buf' outlives the call that owns it
+        |
+        | Help: bind a member of the instance or a global, or take 'buf' as a VAR_IN_OUT, which the caller lends
+    ----'
+    ");
+}
+
 // Reference binding is INVARIANT: the pointee must be exactly the declared
 // type. Before, the value-coercion table was consulted for the pointee, so
 // every implicitly-widenable pair checked clean and typed the load wrong —
