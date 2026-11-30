@@ -33,6 +33,13 @@ pub enum DuplicateError<'db> {
         pou1: Pou<'db>,
         pou2: Pou<'db>,
     },
+    /// Two FUNCTIONs of one name that take and give the same types: one
+    /// overload, declared twice. `function` is reported, `other` declared
+    /// before it.
+    Overload {
+        function: crate::hir_def::pous::function::Function<'db>,
+        other: crate::hir_def::pous::function::Function<'db>,
+    },
     Parameter {
         param_1: ParamAssign<'db>,
         param_2: ParamAssign<'db>,
@@ -128,6 +135,7 @@ impl<'db> ErrorCode for DuplicateError<'db> {
         match self {
             Self::Variable { .. } => "E0101",
             Self::Pou { .. } => "E0102",
+            Self::Overload { .. } => "E0117",
             Self::ProgramPou { .. } => "E0102",
             Self::Parameter { .. } => "E0103",
             Self::StructField { .. } => "E0104",
@@ -158,6 +166,90 @@ fn item_kind(pou: Pou) -> &'static str {
         Pou::DataType(_) => "TYPE",
         Pou::Constant(_) => "constant",
     }
+}
+
+/// An overload as signature help shows it, `Close(s := PEER) : INT`: each
+/// input and in-out `name := T` and each output `name => T`, in the order
+/// they are declared, then the type of its value.
+fn overload_signature<'db>(
+    db: &'db dyn WorkspaceDataBase,
+    function: crate::hir_def::pous::function::Function<'db>,
+) -> String {
+    use crate::hir_def::pous::variable::VariableKind;
+    let signature = crate::hir_ty::head::signature::infer_signature(db, function.scope_id(db));
+    let parts: Vec<String> = function
+        .variables(db)
+        .iter()
+        .filter_map(|v| {
+            let arrow = match v.kind(db) {
+                VariableKind::Input | VariableKind::InOut => ":=",
+                VariableKind::Output => "=>",
+                _ => return None,
+            };
+            let ty = signature
+                .type_of_specs
+                .get(&v.spec(db))
+                .map(|ty| ty.type_name(db))
+                .unwrap_or_default();
+            let dots = if v.variadic(db) { "..." } else { "" };
+            Some(format!(
+                "{} {arrow} {ty}{dots}",
+                v.name_with_case(db).text(db)
+            ))
+        })
+        .collect();
+    let value = crate::hir_ty::head::signature::declared_types(db, function)
+        .ret
+        .map(|ty| format!(" : {}", ty.type_name(db)))
+        .unwrap_or_default();
+    format!(
+        "{}({}){value}",
+        function.get_name_with_case(db).text(db),
+        parts.join(", ")
+    )
+}
+
+/// Why two overloads that declare different types at a place are one: the
+/// rule that makes those types one, once each.
+fn one_type_because<'db>(
+    db: &'db dyn WorkspaceDataBase,
+    a: crate::hir_def::pous::function::Function<'db>,
+    b: crate::hir_def::pous::function::Function<'db>,
+) -> Vec<&'static str> {
+    use crate::hir_ty::ty::Type;
+    const SUBRANGE: &str = "a subrange is the integer type it narrows";
+    const ALIAS: &str = "a TYPE declared of another type is that type";
+    const HANDLE: &str =
+        "a TYPE declared of another type is that type, unless it is marked `{transient}`";
+    let (a, b) = (
+        crate::hir_ty::head::signature::declared_types(db, a),
+        crate::hir_ty::head::signature::declared_types(db, b),
+    );
+    let places = a
+        .params
+        .iter()
+        .zip(&b.params)
+        .chain(a.outputs.iter().zip(&b.outputs))
+        .chain(a.ret.iter().zip(&b.ret));
+    let mut rules = Vec::new();
+    for (x, y) in places {
+        if x.type_name(db) == y.type_name(db) {
+            continue;
+        }
+        let rule = match (x, y) {
+            (Type::SubRange(_), _) | (_, Type::SubRange(_)) => SUBRANGE,
+            _ if x.transient_identity(db).is_some() || y.transient_identity(db).is_some() => HANDLE,
+            _ => ALIAS,
+        };
+        if !rules.contains(&rule) {
+            rules.push(rule);
+        }
+    }
+    // The rule for a handle says the plain one too.
+    if rules.contains(&HANDLE) {
+        rules.retain(|rule| *rule != ALIAS);
+    }
+    rules
 }
 
 /// E0102's message at the item reported, `kind` `name`, and its label at
@@ -242,6 +334,33 @@ impl<'db> ToIdeDiagnostic<'db> for DuplicateError<'db> {
                     pou2.get_name_span(db),
                 ));
 
+                diag
+            }
+            Self::Overload { function, other } => {
+                let mut diag = diag()
+                    .message(format!(
+                        "'{}' repeats an overload",
+                        overload_signature(db, *function)
+                    ))
+                    .severity(DiagnosticSeverity::ERROR)
+                    .desc(self)
+                    .range(
+                        crate::denormalize(db, file, &function.get_name_span(db))
+                            .unwrap_or_default(),
+                    )
+                    .call();
+                diag.with_related(Related::new(
+                    format!("'{}' is declared here", overload_signature(db, *other)),
+                    other.get_scope_id(db).file(db),
+                    other.get_name_span(db),
+                ));
+                diag.with_note(
+                    "overloads are told apart by the types they take and give".to_string(),
+                );
+                for rule in one_type_because(db, *function, *other) {
+                    diag.with_note(rule.to_string());
+                }
+                diag.with_help("change what one of them takes or gives, or rename it".to_string());
                 diag
             }
             Self::ProgramPou {

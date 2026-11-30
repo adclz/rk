@@ -33,8 +33,8 @@ pub fn infer_signature<'db>(db: &'db dyn WorkspaceDataBase, scope: ScopeId<'db>)
 }
 
 /// The signature of a FUNCTION — what identifies a declaration among
-/// same-named ones. Equal signatures are a duplicate (E0102); a difference
-/// anywhere, params, outputs or return, makes a legal overload.
+/// same-named ones. Equal signatures are a duplicate overload (E0117); a
+/// difference anywhere, params, outputs or return, makes a legal overload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FunctionSignature<'db> {
     /// The ordered types of the parameters a caller supplies positionally:
@@ -101,7 +101,7 @@ pub fn overload_set<'db>(
             _ => None,
         })
         .collect();
-    // A TRUE duplicate (same params, same return) is E0102 at the
+    // A TRUE duplicate (same params, same return) is E0117 at the
     // declaration; the call resolves against the surviving first as if the
     // twin did not exist — one error, not ambiguity noise on every call.
     let mut seen: Vec<Function<'db>> = Vec::new();

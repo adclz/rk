@@ -52,6 +52,18 @@ pub(crate) fn is_library_file(
     db.library_of(file).is_some()
 }
 
+/// What `pou` declared again beside `other` is: one overload twice (E0117)
+/// for two FUNCTIONs, which [`pous_collide`] says take and give the same
+/// types, and one name twice (E0102) for anything else.
+fn duplicate<'db>(pou: Pou<'db>, other: Pou<'db>) -> DuplicateError<'db> {
+    match (pou, other) {
+        (Pou::Function(function), Pou::Function(other)) => {
+            DuplicateError::Overload { function, other }
+        }
+        (pou1, pou2) => DuplicateError::Pou { pou1, pou2 },
+    }
+}
+
 /// Check for duplicate global POU names.
 ///
 /// `pou` is a duplicate when an EARLIER same-name candidate collides with it
@@ -112,25 +124,13 @@ pub fn check_duplicate_pous<'db>(
             // Cross-origin: only the WORKSPACE side reports, and it reports
             // whether the library declaration came before or after it.
             if !own_is_library && pous_collide(db, pou, other) {
-                errors.push(
-                    DuplicateError::Pou {
-                        pou1: pou,
-                        pou2: other,
-                    }
-                    .to_diagnostic(db, own_file),
-                );
+                errors.push(duplicate(pou, other).to_diagnostic(db, own_file));
                 return;
             }
             continue;
         }
         if !canonical && pous_collide(db, pou, other) {
-            errors.push(
-                DuplicateError::Pou {
-                    pou1: pou,
-                    pou2: other,
-                }
-                .to_diagnostic(db, own_file),
-            );
+            errors.push(duplicate(pou, other).to_diagnostic(db, own_file));
             return;
         }
     }
@@ -404,25 +404,13 @@ pub fn check_duplicate_namespaces<'db>(
                 // Same cross-origin rule as the global check: the workspace
                 // side reports, position in discovery order notwithstanding.
                 if !own_is_library && pous_collide(db, *pou, other) {
-                    errors.push(
-                        DuplicateError::Pou {
-                            pou1: *pou,
-                            pou2: other,
-                        }
-                        .to_diagnostic(db, own_file),
-                    );
+                    errors.push(duplicate(*pou, other).to_diagnostic(db, own_file));
                     break;
                 }
                 continue;
             }
             if !canonical && pous_collide(db, *pou, other) {
-                errors.push(
-                    DuplicateError::Pou {
-                        pou1: *pou,
-                        pou2: other,
-                    }
-                    .to_diagnostic(db, own_file),
-                );
+                errors.push(duplicate(*pou, other).to_diagnostic(db, own_file));
                 break;
             }
         }
