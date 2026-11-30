@@ -126,7 +126,8 @@ NAMESPACE INTERNAL Wasi
 				   `read-via-stream`. An edge while `BUSY` is ignored, and one after the
 				   stream ended is `DONE` at once, `OUT` empty. */
 				REQ : BOOL;
-				/* A rising edge lets go of the stream, once no read is under way. */
+				/* A rising edge lets go of the stream, once no read is under way, or
+				   before it is given: a request after it is `DONE` at once, with nothing. */
 				CLOSE : BOOL;
 			END_VAR
 			VAR_OUTPUT
@@ -203,29 +204,30 @@ NAMESPACE INTERNAL Wasi
 							END_IF;
 						END_IF;
 					END_IF;
-					// The reading end goes on CLOSE, once no read is under way.
-					IF CLOSE AND NOT closing THEN
-						shut := TRUE;
+				END_IF;
+				// The reading end goes on CLOSE, once no read is under way, and none
+				// is given after it.
+				IF CLOSE AND NOT closing THEN
+					shut := TRUE;
+				END_IF;
+				closing := CLOSE;
+				IF shut AND NOT BUSY THEN
+					IF stream <> 0 THEN
+						BYTES_STREAM_DROP_READABLE(stream := stream);
+						stream := 0;
 					END_IF;
-					closing := CLOSE;
-					IF shut AND NOT BUSY THEN
-						IF stream <> 0 THEN
-							BYTES_STREAM_DROP_READABLE(stream := stream);
-							stream := 0;
-						END_IF;
-						shut := FALSE;
-						closed := TRUE;
+					shut := FALSE;
+					closed := TRUE;
+				END_IF;
+				IF open THEN
+					// The answer, read once it comes, and kept.
+					answer(future := future);
+					IF answer.DONE THEN
+						ERRORID := answer.error;
+						came := TRUE;
 					END_IF;
-					IF open THEN
-						// The answer, read once it comes, and kept.
-						answer(future := future);
-						IF answer.DONE THEN
-							ERRORID := answer.error;
-							came := TRUE;
-						END_IF;
-						ENDED := stream = 0 AND came;
-						ERROR := answer.failed;
-					END_IF;
+					ENDED := stream = 0 AND came;
+					ERROR := answer.failed;
 				END_IF;
 				requested := REQ;
 			END_FUNCTION_BLOCK
@@ -238,7 +240,8 @@ NAMESPACE INTERNAL Wasi
 				   `read-via-stream`. An edge while `BUSY` is ignored, and one after the
 				   stream ended is `DONE` at once, `COUNT` 0. */
 				REQ : BOOL;
-				/* A rising edge lets go of the stream, once no read is under way. */
+				/* A rising edge lets go of the stream, once no read is under way, or
+				   before it is given: a request after it is `DONE` at once, with nothing. */
 				CLOSE : BOOL;
 			END_VAR
 			VAR_OUTPUT
@@ -318,29 +321,30 @@ NAMESPACE INTERNAL Wasi
 							END_IF;
 						END_IF;
 					END_IF;
-					// The reading end goes on CLOSE, once no read is under way.
-					IF CLOSE AND NOT closing THEN
-						shut := TRUE;
+				END_IF;
+				// The reading end goes on CLOSE, once no read is under way, and none
+				// is given after it.
+				IF CLOSE AND NOT closing THEN
+					shut := TRUE;
+				END_IF;
+				closing := CLOSE;
+				IF shut AND NOT BUSY THEN
+					IF stream <> 0 THEN
+						BYTES_STREAM_DROP_READABLE(stream := stream);
+						stream := 0;
 					END_IF;
-					closing := CLOSE;
-					IF shut AND NOT BUSY THEN
-						IF stream <> 0 THEN
-							BYTES_STREAM_DROP_READABLE(stream := stream);
-							stream := 0;
-						END_IF;
-						shut := FALSE;
-						closed := TRUE;
+					shut := FALSE;
+					closed := TRUE;
+				END_IF;
+				IF open THEN
+					// The answer, read once it comes, and kept.
+					answer(future := future);
+					IF answer.DONE THEN
+						ERRORID := answer.error;
+						came := TRUE;
 					END_IF;
-					IF open THEN
-						// The answer, read once it comes, and kept.
-						answer(future := future);
-						IF answer.DONE THEN
-							ERRORID := answer.error;
-							came := TRUE;
-						END_IF;
-						ENDED := stream = 0 AND came;
-						ERROR := answer.failed;
-					END_IF;
+					ENDED := stream = 0 AND came;
+					ERROR := answer.failed;
 				END_IF;
 				requested := REQ;
 			END_FUNCTION_BLOCK

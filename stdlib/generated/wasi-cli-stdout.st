@@ -126,7 +126,8 @@ NAMESPACE INTERNAL Wasi
 				REQ : BOOL;
 				/* The text to write. */
 				IN : STRING[4096];
-				/* A rising edge ends the stream, once no write is under way. */
+				/* A rising edge ends the stream, once no write is under way, or before it
+				   opens: a request after it is an error. */
 				CLOSE : BOOL;
 			END_VAR
 			VAR_OUTPUT
@@ -263,7 +264,8 @@ NAMESPACE INTERNAL Wasi
 				REQ : BOOL;
 				/* How many bytes of `IN` a request writes, from its first on. */
 				COUNT : UDINT;
-				/* A rising edge ends the stream, once no write is under way. */
+				/* A rising edge ends the stream, once no write is under way, or before it
+				   opens: a request after it is an error. */
 				CLOSE : BOOL;
 			END_VAR
 			VAR_IN_OUT
@@ -435,7 +437,8 @@ NAMESPACE INTERNAL Wasi
 				REQ : BOOL;
 				/* The text to write. */
 				IN : STRING[4096];
-				/* A rising edge ends the stream, once no write is under way. */
+				/* A rising edge ends the stream, once no write is under way, or before it
+				   opens: a request after it is an error. */
 				CLOSE : BOOL;
 			END_VAR
 			VAR_OUTPUT
@@ -476,18 +479,22 @@ NAMESPACE INTERNAL Wasi
 				END_IF;
 				// The stream, made at the first request and handed to the function,
 				// and again at the first request a new instance of the component
-				// sees, unless CLOSE ended it.
-				IF REQ AND NOT requested AND NOT open AND NOT closed THEN
-					stream(REQ := FALSE, IN := IN, CLOSE := FALSE);
-					future := Wasi.Cli.Stdout.WRITE_VIA_STREAM(data := stream.readable);
-					ENDED := FALSE;
-					open := TRUE;
+				// sees. After CLOSE, none is made, and a request is an error.
+				IF REQ AND NOT requested AND NOT open THEN
+					IF closed THEN
+						ERROR := TRUE;
+					ELSE
+						stream(REQ := FALSE, IN := IN, CLOSE := FALSE);
+						future := Wasi.Cli.Stdout.WRITE_VIA_STREAM(data := stream.readable);
+						ENDED := FALSE;
+						open := TRUE;
+					END_IF;
 				END_IF;
 				requested := REQ;
-				IF open OR closed THEN
-					IF CLOSE THEN
-						closed := TRUE;
-					END_IF;
+				IF CLOSE THEN
+					closed := TRUE;
+				END_IF;
+				IF open THEN
 					stream(REQ := REQ, IN := IN, CLOSE := CLOSE);
 					BUSY := stream.BUSY;
 					DONE := stream.DONE;
@@ -511,7 +518,8 @@ NAMESPACE INTERNAL Wasi
 				REQ : BOOL;
 				/* How many bytes of `IN` a request writes, from its first on. */
 				COUNT : UDINT;
-				/* A rising edge ends the stream, once no write is under way. */
+				/* A rising edge ends the stream, once no write is under way, or before it
+				   opens: a request after it is an error. */
 				CLOSE : BOOL;
 			END_VAR
 			VAR_IN_OUT
@@ -557,18 +565,22 @@ NAMESPACE INTERNAL Wasi
 				END_IF;
 				// The stream, made at the first request and handed to the function,
 				// and again at the first request a new instance of the component
-				// sees, unless CLOSE ended it.
-				IF REQ AND NOT requested AND NOT open AND NOT closed THEN
-					stream(REQ := FALSE, COUNT := COUNT, CLOSE := FALSE, IN := IN);
-					future := Wasi.Cli.Stdout.WRITE_VIA_STREAM(data := stream.readable);
-					ENDED := FALSE;
-					open := TRUE;
+				// sees. After CLOSE, none is made, and a request is an error.
+				IF REQ AND NOT requested AND NOT open THEN
+					IF closed THEN
+						ERROR := TRUE;
+					ELSE
+						stream(REQ := FALSE, COUNT := COUNT, CLOSE := FALSE, IN := IN);
+						future := Wasi.Cli.Stdout.WRITE_VIA_STREAM(data := stream.readable);
+						ENDED := FALSE;
+						open := TRUE;
+					END_IF;
 				END_IF;
 				requested := REQ;
-				IF open OR closed THEN
-					IF CLOSE THEN
-						closed := TRUE;
-					END_IF;
+				IF CLOSE THEN
+					closed := TRUE;
+				END_IF;
+				IF open THEN
 					stream(REQ := REQ, COUNT := COUNT, CLOSE := CLOSE, IN := IN);
 					BUSY := stream.BUSY;
 					DONE := stream.DONE;
