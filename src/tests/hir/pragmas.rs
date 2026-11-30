@@ -2271,6 +2271,70 @@ fn invalid_wasm_result_in_the_wrong_lane(mut with_db: RootDatabase) {
     ");
 }
 
+/// `rk.forget` takes one value of a TYPE marked `{transient}`, whose
+/// variables it looks in, and gives nothing: a number of no such TYPE, a
+/// result and a second operand are refused.
+#[rstest]
+fn invalid_wasm_forget_of_no_handle(mut with_db: RootDatabase) {
+    let source = r#"
+        TYPE {transient} SOCKET : UDINT; END_TYPE
+
+        FUNCTION FORGET_NUMBER
+        VAR_INPUT n : UDINT; END_VAR
+            {wasm 'rk.forget' (params n)}
+        END_FUNCTION
+
+        FUNCTION FORGET_GIVES : SOCKET
+        VAR_INPUT s : SOCKET; END_VAR
+            {wasm 'rk.forget' (params s) (result FORGET_GIVES)}
+        END_FUNCTION
+
+        FUNCTION FORGET_TWO
+        VAR_INPUT a : SOCKET; b : SOCKET; END_VAR
+            {wasm 'rk.forget' (params a b)}
+        END_FUNCTION
+    "#;
+    assert_snapshot!(test_diagnostics(&mut with_db, &[source]), @r"
+    [E1507] Error: wasm operands of the wrong type
+       ,-[ file:///test0.st:6:19 ]
+       |
+     6 |             {wasm 'rk.forget' (params n)}
+       |                   ^^^^^|^^^^^
+       |                        `------- 'rk.forget' takes (a value of a TYPE marked `{transient}`) -> nothing, not (n: UDINT) -> nothing
+    ---'
+    [E1507] Error: wasm operands of the wrong type
+        ,-[ file:///test0.st:11:19 ]
+        |
+     11 |             {wasm 'rk.forget' (params s) (result FORGET_GIVES)}
+        |                   ^^^^^|^^^^^
+        |                        `------- 'rk.forget' takes (a value of a TYPE marked `{transient}`) -> nothing, not (s: SOCKET) -> FORGET_GIVES: SOCKET
+    ----'
+    [E1507] Error: wasm operands of the wrong type
+        ,-[ file:///test0.st:16:19 ]
+        |
+     16 |             {wasm 'rk.forget' (params a b)}
+        |                   ^^^^^|^^^^^
+        |                        `------- 'rk.forget' takes (a value of a TYPE marked `{transient}`) -> nothing, not (a: SOCKET, b: SOCKET) -> nothing
+    ----'
+    ");
+}
+
+/// A handle of the TYPE, under another name of it too, forgotten after a
+/// statement of the body, as rk-bindgen's drop does after its import.
+#[rstest]
+fn valid_wasm_forget_of_a_handle(mut with_db: RootDatabase) {
+    let source = r#"
+        TYPE {transient} SOCKET : UDINT; PEER : SOCKET; END_TYPE
+
+        FUNCTION DROP_PEER : BOOL
+        VAR_INPUT peer : PEER; END_VAR
+            DROP_PEER := peer <> 0;
+            {wasm 'rk.forget' (params peer)}
+        END_FUNCTION
+    "#;
+    assert_snapshot!(test_diagnostics(&mut with_db, &[source]), @"");
+}
+
 #[rstest]
 fn invalid_wasm_string_operand_on_a_numeric_instruction(mut with_db: RootDatabase) {
     let source = r#"
