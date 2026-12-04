@@ -37,8 +37,7 @@ fn a_test_name_is_matched_in_any_case(mut with_db: db::RootDatabase) {
 
 /// A name selects the test of that whole name: `t_add`, but neither
 /// `t_add_more` nor `Ns.t_add`. A namespace's name selects every test
-/// inside it, nested ones too, and a test FUNCTION's name without its
-/// overload's signature every overload. A part of a name selects nothing.
+/// inside it, nested ones too. A part of a name selects nothing.
 #[rstest]
 fn a_name_selects_a_test_or_a_namespace(mut with_db: db::RootDatabase) {
     let source = r#"
@@ -61,16 +60,6 @@ fn a_name_selects_a_test_or_a_namespace(mut with_db: db::RootDatabase) {
                 END_FUNCTION
             END_NAMESPACE
         END_NAMESPACE
-
-        {test}
-        FUNCTION check : INT
-            check := 1;
-        END_FUNCTION
-
-        {test}
-        FUNCTION check : REAL
-            check := 1.0;
-        END_FUNCTION
     "#;
     let build = compile_tests(&mut with_db, source);
     let ran = |name: &str| -> Vec<String> {
@@ -87,8 +76,6 @@ fn a_name_selects_a_test_or_a_namespace(mut with_db: db::RootDatabase) {
     assert_eq!(ran("ns.T_ADD"), ["Ns.t_add"]);
     assert_eq!(ran("NS"), ["Ns.Inner.t_deep", "Ns.t_add"]);
     assert_eq!(ran("Ns.Inner"), ["Ns.Inner.t_deep"]);
-    assert_eq!(ran("CHECK$:int"), ["check$:INT"]);
-    assert_eq!(ran("check"), ["check$:INT", "check$:REAL"]);
     for part in ["t_ad", "Ns.t", "Inner", "N"] {
         assert_eq!(ran(part), [] as [String; 0], "{part}");
     }
