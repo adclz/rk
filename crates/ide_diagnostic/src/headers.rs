@@ -267,6 +267,7 @@ pub const HEADERS: &[(&str, &str)] = &[
     ("E1516", "built-in that does not fit its declaration"),
     ("E1517", "test FUNCTION_BLOCK without its DONE"),
     ("E1518", "variable that cannot be transient"),
+    ("E1519", "overloaded test FUNCTION"),
     ("L0001", "{info} notice"),
     ("L0002", "{warn} notice"),
     ("L0003", "pragma without effect on the POU"),

@@ -3,9 +3,9 @@
 
 //! The symbols of POUs, spelled as declared: what a module exports, what
 //! `rk test` prints and what a backtrace shows. MIR names the functions it
-//! lowers with them (`mir::lower::naming` lists every spelling), and the
-//! language server names a test with them, so that an editor shows the name
-//! `rk test` takes.
+//! lowers with them (`mir::lower::naming` lists every spelling), and a test
+//! is named by its qualified name (`hir::hir_ty::test_pous`), which the
+//! language server lists so that an editor shows the name `rk test` takes.
 //!
 //! - a POU or a named type: its qualified name, the absolute path of its
 //!   innermost namespace then its own name (`NsA.Scale`), at the top of a

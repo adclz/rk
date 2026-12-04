@@ -382,6 +382,7 @@ impl<'db> InitInference<'db> {
                         .to_diagnostic(db, self.scope.file(db)),
                     );
                 }
+                self.check_test_function(db, f);
                 f.extern_pragma(db)
                     .map(|(_, pragma)| (f, pragma.names_a_package()))
             }
@@ -1449,6 +1450,29 @@ impl<'db> InitInference<'db> {
                 PragmaError::TestOutsideFunction {
                     anchor: *anchor,
                     pou_kind,
+                }
+                .to_diagnostic(db, self.scope.file(db)),
+            );
+        }
+    }
+
+    /// A `{test}` FUNCTION is run by its name, so it is the only FUNCTION of
+    /// its name: one with overloads is refused (E1519), listing them.
+    fn check_test_function(
+        &mut self,
+        db: &'db dyn WorkspaceDataBase,
+        func: crate::hir_def::pous::function::Function<'db>,
+    ) {
+        let Some(anchor) = func.test_pragma(db) else {
+            return;
+        };
+        let overloads = crate::hir_ty::test_pous::test_overloads(db, func);
+        if !overloads.is_empty() {
+            self.errors.push(
+                PragmaError::TestOverloaded {
+                    anchor: *anchor,
+                    func,
+                    overloads,
                 }
                 .to_diagnostic(db, self.scope.file(db)),
             );
