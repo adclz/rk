@@ -28,6 +28,20 @@ So `pts[7423].history[2].y` is a single lookup, and writes go back the same way.
 An element of a multi-dimensional array is written `m[1, 2]`.
 The reader also accepts `m[1][2]`.
 
+## Globals in an instance
+
+A `VAR_EXTERNAL` reads through its instance, as a member does, though it is no part of it.
+`P1.total` is the global `total` when the PROGRAM of `P1` declares `VAR_EXTERNAL total`.
+`P1.motor.total` is the same global when the block `motor` declares it.
+
+`debug-symbols` gives the type of each instance.
+That type lists the instance's `VAR_EXTERNAL`s, a base's first, each with the path of its global.
+An element of an array of blocks has that type too, so `P1.motors[7].total` reads the global as well.
+A pointer on the way is not read: whichever instance it holds, the global is the same.
+
+A METHOD's or a FUNCTION's own `VAR_EXTERNAL` belongs to no instance.
+It is read by the global's own path, `total`.
+
 ## Pointers
 
 `debug-symbols` lists each pointer with the type it points at:
