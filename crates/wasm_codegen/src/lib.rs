@@ -286,32 +286,10 @@ fn stmt_uses_raise(stmt: &MirStmt) -> bool {
     }
 }
 
-/// Which artifact this build is. One loader, two profiles: only the
-/// sections differ. Debug carries the stepping tier
-/// (`debug-functions`/`debug-lines`/`debug-locals`); Release omits it,
-/// since optimization re-encodes bodies and would orphan the line table.
-/// The monitoring tier and the load-bearing sections are in both.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Profile {
-    #[default]
-    Debug,
-    Release,
-}
-
 /// Generate a WASM module from a fully-lowered MirModule.
 /// Needs the db to resolve Ident → string for export names.
 pub fn generate_wasm(db: &dyn WorkspaceDataBase, module: &MirModule) -> wasm_encoder::Module {
-    generate_wasm_profile(db, module, Profile::Debug)
-}
-
-/// As [`generate_wasm`], choosing which profile's sections to emit.
-pub fn generate_wasm_profile(
-    db: &dyn WorkspaceDataBase,
-    module: &MirModule,
-    profile: Profile,
-) -> wasm_encoder::Module {
     let mut wasm_gen = WasmGen::new(db, module);
-    wasm_gen.profile = profile;
     wasm_gen.emit_all();
     wasm_gen.emit_control(&control::control_area(module, tests_end(module)));
     wasm_gen.finish()
@@ -399,8 +377,6 @@ struct Stack {
 struct WasmGen<'a> {
     db: &'a dyn WorkspaceDataBase,
     module: &'a MirModule,
-    /// Which sections ride along; never changes what the code does.
-    profile: Profile,
     type_section: wasm_encoder::TypeSection,
     import_section: wasm_encoder::ImportSection,
     fn_section: wasm_encoder::FunctionSection,
@@ -580,9 +556,7 @@ pub fn check_stack(module: &MirModule) -> Result<(), StackTooLarge> {
     Ok(())
 }
 
-/// The proposals an emitted module may use, and no others: `rk compile -O`
-/// enables the same ones in wasm-opt, which refuses a module using anything
-/// it was not told about.
+/// The proposals an emitted module may use, and no others.
 pub fn features() -> wasmparser::WasmFeatures {
     use wasmparser::WasmFeatures;
     WasmFeatures::WASM1
@@ -651,7 +625,6 @@ impl<'a> WasmGen<'a> {
         Self {
             db,
             module,
-            profile: Profile::Debug,
             type_section: Default::default(),
             import_section,
             fn_section: Default::default(),
@@ -1934,11 +1907,8 @@ impl<'a> WasmGen<'a> {
         self.next_type_idx += 1;
         self.fn_section.function(type_idx);
 
-        // Exported under the test's name, in a debug build. A release is what
-        // a plant runs: unexported there, the tests and their wrappers are
-        // unreachable and the optimizer removes them. They are still lowered,
-        // so the memory layout stays the same in both profiles.
-        if func.linkage == MirLinkage::Export && self.profile != Profile::Release {
+        // Exported under the test's name, for the runner to call.
+        if func.linkage == MirLinkage::Export {
             let export_name = func
                 .export_name
                 .as_ref()
@@ -2224,8 +2194,8 @@ impl<'a> WasmGen<'a> {
 
         // The three located bands, on the same two-integer contract. Emitted
         // only for an area the workspace actually declares something in: an
-        // export is a root the optimizer cannot remove, so a module with no
-        // I/O must not pay for six of them. A host looks a band up rather
+        // export stays in the module, so a module with no I/O must not pay
+        // for six of them. A host looks a band up rather
         // than assuming it is there, exactly as it does for `__init`.
         for (base_name, size_name, base, size) in [
             (
@@ -2353,93 +2323,93 @@ impl<'a> WasmGen<'a> {
         name_section.functions(&fn_names);
         module.section(&name_section);
 
-        // The stepping tier rides only in a Debug artifact: optimization
-        // re-encodes bodies and would orphan these tables.
-        if self.profile == Profile::Debug {
-            // `debug-functions`: DefinedFuncIndex → IEC name, keyed as `FrameHandle`
-            // reports it (imports excluded).
-            // A test FUNCTION_BLOCK's test is the runner's, and nothing in
-            // the source: a backtrace ends at the block's body, as a test
-            // FUNCTION's ends at the FUNCTION.
-            let mut func_entries: Vec<debug_format::FuncEntry> = self
-                .module
-                .functions
-                .iter()
-                .filter(|func| func.test_done.is_none())
-                .filter_map(|func| {
-                    self.index_remap
-                        .get(&func.index)
-                        .map(|&widx| debug_format::FuncEntry {
-                            defined_index: widx - n_func_imports,
-                            name: func.name.text(self.db).to_string(),
-                        })
-                })
-                .collect();
-            func_entries.sort_by_key(|e| e.defined_index);
-            let debug_functions = debug_format::DebugFunctions {
-                version: debug_format::DEBUG_FUNCTIONS_VERSION,
-                functions: func_entries,
-            };
-            module.section(&wasm_encoder::CustomSection {
-                name: std::borrow::Cow::Borrowed(debug_format::DEBUG_FUNCTIONS_SECTION),
-                data: std::borrow::Cow::Owned(debug_functions.to_msgpack()),
-            });
-
-            // `debug-lines`: per-function (within-body offset → source position) by
-            // DefinedFuncIndex, each statement's file resolved to its index in the
-            // module's file table.
-            let file_index: FxHashMap<&str, u32> = self
-                .module
-                .source_files
-                .iter()
-                .enumerate()
-                .map(|(i, f)| (f.as_str(), i as u32))
-                .collect();
-            let mut func_line_tables: Vec<debug_format::FuncLines> = self
-                .func_lines
-                .iter()
-                .filter_map(|(mir_idx, recs)| {
-                    let widx = *self.index_remap.get(mir_idx)?;
-                    let mut lines: Vec<debug_format::LineEntry> = recs
-                        .iter()
-                        .map(|(offset, loc)| debug_format::LineEntry {
-                            offset: *offset,
-                            file: file_index.get(loc.file_url.as_str()).copied().unwrap_or(0),
-                            line: loc.line,
-                            col: loc.column,
-                        })
-                        .collect();
-                    lines.sort_by_key(|e| e.offset);
-                    Some(debug_format::FuncLines {
+        // The stepping tier: which function is which, where each statement
+        // starts, and what each local holds.
+        // `debug-functions`: DefinedFuncIndex → IEC name, keyed as `FrameHandle`
+        // reports it (imports excluded).
+        // A test FUNCTION_BLOCK's test is the runner's, and nothing in
+        // the source: a backtrace ends at the block's body, as a test
+        // FUNCTION's ends at the FUNCTION.
+        let mut func_entries: Vec<debug_format::FuncEntry> = self
+            .module
+            .functions
+            .iter()
+            .filter(|func| func.test_done.is_none())
+            .filter_map(|func| {
+                self.index_remap
+                    .get(&func.index)
+                    .map(|&widx| debug_format::FuncEntry {
                         defined_index: widx - n_func_imports,
-                        lines,
+                        name: func.name.text(self.db).to_string(),
                     })
-                })
-                .collect();
-            func_line_tables.sort_by_key(|f| f.defined_index);
-            let debug_lines = debug_format::DebugLines {
-                version: debug_format::DEBUG_LINES_VERSION,
-                files: self.module.source_files.clone(),
-                functions: func_line_tables,
-            };
-            module.section(&wasm_encoder::CustomSection {
-                name: std::borrow::Cow::Borrowed(debug_format::DEBUG_LINES_SECTION),
-                data: std::borrow::Cow::Owned(debug_lines.to_msgpack()),
-            });
+            })
+            .collect();
+        func_entries.sort_by_key(|e| e.defined_index);
+        let debug_functions = debug_format::DebugFunctions {
+            version: debug_format::DEBUG_FUNCTIONS_VERSION,
+            functions: func_entries,
+        };
+        module.section(&wasm_encoder::CustomSection {
+            name: std::borrow::Cow::Borrowed(debug_format::DEBUG_FUNCTIONS_SECTION),
+            data: std::borrow::Cow::Owned(debug_functions.to_msgpack()),
+        });
 
-            // `debug-locals`: per-function scalar-local labels and the
-            // instance-pointer slot, by DefinedFuncIndex. Every function gets a
-            // table, even one with no locals.
-            let all_indices: std::collections::BTreeSet<u32> = self
-                .func_locals
-                .keys()
-                .chain(self.func_memory_locals.keys())
-                .chain(self.func_frame_locals.keys())
-                .chain(self.func_local_pointers.keys())
-                .chain(self.func_this_slot.keys())
-                .copied()
-                .collect();
-            let mut func_local_tables: Vec<debug_format::FuncLocals> = all_indices
+        // `debug-lines`: per-function (within-body offset → source position) by
+        // DefinedFuncIndex, each statement's file resolved to its index in the
+        // module's file table.
+        let file_index: FxHashMap<&str, u32> = self
+            .module
+            .source_files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f.as_str(), i as u32))
+            .collect();
+        let mut func_line_tables: Vec<debug_format::FuncLines> = self
+            .func_lines
+            .iter()
+            .filter_map(|(mir_idx, recs)| {
+                let widx = *self.index_remap.get(mir_idx)?;
+                let mut lines: Vec<debug_format::LineEntry> = recs
+                    .iter()
+                    .map(|(offset, loc)| debug_format::LineEntry {
+                        offset: *offset,
+                        file: file_index.get(loc.file_url.as_str()).copied().unwrap_or(0),
+                        line: loc.line,
+                        col: loc.column,
+                    })
+                    .collect();
+                lines.sort_by_key(|e| e.offset);
+                Some(debug_format::FuncLines {
+                    defined_index: widx - n_func_imports,
+                    lines,
+                })
+            })
+            .collect();
+        func_line_tables.sort_by_key(|f| f.defined_index);
+        let debug_lines = debug_format::DebugLines {
+            version: debug_format::DEBUG_LINES_VERSION,
+            files: self.module.source_files.clone(),
+            functions: func_line_tables,
+        };
+        module.section(&wasm_encoder::CustomSection {
+            name: std::borrow::Cow::Borrowed(debug_format::DEBUG_LINES_SECTION),
+            data: std::borrow::Cow::Owned(debug_lines.to_msgpack()),
+        });
+
+        // `debug-locals`: per-function scalar-local labels and the
+        // instance-pointer slot, by DefinedFuncIndex. Every function gets a
+        // table, even one with no locals.
+        let all_indices: std::collections::BTreeSet<u32> = self
+            .func_locals
+            .keys()
+            .chain(self.func_memory_locals.keys())
+            .chain(self.func_frame_locals.keys())
+            .chain(self.func_local_pointers.keys())
+            .chain(self.func_this_slot.keys())
+            .copied()
+            .collect();
+        let mut func_local_tables: Vec<debug_format::FuncLocals> =
+            all_indices
                 .into_iter()
                 .filter_map(|mir_idx| {
                     let widx = *self.index_remap.get(&mir_idx)?;
@@ -2490,17 +2460,16 @@ impl<'a> WasmGen<'a> {
                     })
                 })
                 .collect();
-            func_local_tables.sort_by_key(|f| f.defined_index);
-            let debug_locals = debug_format::DebugLocals {
-                version: debug_format::DEBUG_LOCALS_VERSION,
-                functions: func_local_tables,
-                types: std::mem::take(&mut self.local_type_table).into_entries(),
-            };
-            module.section(&wasm_encoder::CustomSection {
-                name: std::borrow::Cow::Borrowed(debug_format::DEBUG_LOCALS_SECTION),
-                data: std::borrow::Cow::Owned(debug_locals.to_msgpack()),
-            });
-        }
+        func_local_tables.sort_by_key(|f| f.defined_index);
+        let debug_locals = debug_format::DebugLocals {
+            version: debug_format::DEBUG_LOCALS_VERSION,
+            functions: func_local_tables,
+            types: std::mem::take(&mut self.local_type_table).into_entries(),
+        };
+        module.section(&wasm_encoder::CustomSection {
+            name: std::borrow::Cow::Borrowed(debug_format::DEBUG_LOCALS_SECTION),
+            data: std::borrow::Cow::Owned(debug_locals.to_msgpack()),
+        });
 
         // The debug-symbol table (`debug-symbols`), for by-name monitoring;
         // strippable.
@@ -2514,7 +2483,7 @@ impl<'a> WasmGen<'a> {
         });
 
         // The retain map is load-bearing: the runtime restores only these
-        // ranges. Release optimization must keep it.
+        // ranges.
         if !self.module.retain_map.ranges.is_empty() {
             module.section(&wasm_encoder::CustomSection {
                 name: std::borrow::Cow::Borrowed(debug_format::RETAIN_MAP_SECTION),
@@ -2549,10 +2518,8 @@ impl<'a> WasmGen<'a> {
             });
         }
 
-        // The `{test}` manifest, load-bearing for `rk test`, which builds the
-        // debug profile and optimizes that. A release lists no test because
-        // it exports none.
-        if self.profile != Profile::Release && !self.module.test_manifest.tests.is_empty() {
+        // The `{test}` manifest, load-bearing for `rk test`.
+        if !self.module.test_manifest.tests.is_empty() {
             module.section(&wasm_encoder::CustomSection {
                 name: std::borrow::Cow::Borrowed(
                     debug_format::test_manifest::TEST_MANIFEST_SECTION,

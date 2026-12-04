@@ -681,43 +681,40 @@ impl WasmGen<'_> {
     /// wrapper catches what it raises into a `result<test-state, string>` of
     /// its own, read back here into the interface's: a test FUNCTION whole,
     /// or a cycle of a test FUNCTION_BLOCK, `running` until its DONE is TRUE.
-    /// A release runs none: its tests are left for the optimizer to remove.
     fn control_run_test(&self, area: &ControlArea) -> Function {
         // Param: the test 0; local: where the wrapper's result is 1.
         let mut f = Function::new([(1, ValType::I32)]);
         let (test, result) = (0, 1);
-        if self.profile != crate::Profile::Release {
-            for (index, entry) in self.module.test_manifest.tests.iter().enumerate() {
-                let Some(wrapper) = self.export_index(&entry.export) else {
-                    continue;
-                };
-                f.instruction(&Instruction::LocalGet(test));
-                f.instruction(&Instruction::I32Const(index as i32));
-                f.instruction(&Instruction::I32Eq);
-                f.instruction(&Instruction::If(BlockType::Empty));
-                f.instruction(&Instruction::Call(wrapper));
-                f.instruction(&Instruction::LocalTee(result));
-                f.instruction(&Instruction::I32Load8U(mem_arg(0, 0)));
-                f.instruction(&Instruction::If(BlockType::Empty));
-                write_err_case(&mut f, area, FAILED);
-                for offset in [4, 8] {
-                    f.instruction(&Instruction::I32Const(area.ret as i32));
-                    f.instruction(&Instruction::LocalGet(result));
-                    f.instruction(&Instruction::I32Load(mem_arg(offset, 2)));
-                    f.instruction(&Instruction::I32Store(mem_arg(PAYLOAD + offset, 2)));
-                }
-                f.instruction(&Instruction::Else);
-                write_ok(&mut f, area, None);
-                // The test's `test-state`, a byte.
+        for (index, entry) in self.module.test_manifest.tests.iter().enumerate() {
+            let Some(wrapper) = self.export_index(&entry.export) else {
+                continue;
+            };
+            f.instruction(&Instruction::LocalGet(test));
+            f.instruction(&Instruction::I32Const(index as i32));
+            f.instruction(&Instruction::I32Eq);
+            f.instruction(&Instruction::If(BlockType::Empty));
+            f.instruction(&Instruction::Call(wrapper));
+            f.instruction(&Instruction::LocalTee(result));
+            f.instruction(&Instruction::I32Load8U(mem_arg(0, 0)));
+            f.instruction(&Instruction::If(BlockType::Empty));
+            write_err_case(&mut f, area, FAILED);
+            for offset in [4, 8] {
                 f.instruction(&Instruction::I32Const(area.ret as i32));
                 f.instruction(&Instruction::LocalGet(result));
-                f.instruction(&Instruction::I32Load8U(mem_arg(4, 0)));
-                f.instruction(&Instruction::I32Store8(mem_arg(PAYLOAD, 0)));
-                f.instruction(&Instruction::End);
-                f.instruction(&Instruction::I32Const(area.ret as i32));
-                f.instruction(&Instruction::Return);
-                f.instruction(&Instruction::End);
+                f.instruction(&Instruction::I32Load(mem_arg(offset, 2)));
+                f.instruction(&Instruction::I32Store(mem_arg(PAYLOAD + offset, 2)));
             }
+            f.instruction(&Instruction::Else);
+            write_ok(&mut f, area, None);
+            // The test's `test-state`, a byte.
+            f.instruction(&Instruction::I32Const(area.ret as i32));
+            f.instruction(&Instruction::LocalGet(result));
+            f.instruction(&Instruction::I32Load8U(mem_arg(4, 0)));
+            f.instruction(&Instruction::I32Store8(mem_arg(PAYLOAD, 0)));
+            f.instruction(&Instruction::End);
+            f.instruction(&Instruction::I32Const(area.ret as i32));
+            f.instruction(&Instruction::Return);
+            f.instruction(&Instruction::End);
         }
         write_err_case(&mut f, area, NO_SUCH_TEST);
         f.instruction(&Instruction::I32Const(area.ret as i32));
