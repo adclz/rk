@@ -82,8 +82,7 @@ interface control {
     variant test-error {
         /// The message it failed with.
         failed(string),
-        /// No test is at that place in the `test-manifest` section. A release
-        /// build runs none.
+        /// No test is at that place in the `test-manifest` section.
         no-such-test,
     }
 

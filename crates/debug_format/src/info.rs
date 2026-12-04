@@ -410,8 +410,8 @@ impl DebugInfo {
         best
     }
 
-    /// Whether this module carries a line table: absent means built with
-    /// `--release`, watchable but not steppable.
+    /// Whether this module carries a line table: without one it is
+    /// watchable but not steppable.
     pub fn has_lines(&self) -> bool {
         self.line_tables.values().any(|t| !t.is_empty())
     }
