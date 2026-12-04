@@ -7,17 +7,16 @@
 //! The server never sees a runtime value. It answers with the RANGES that
 //! name a value and the name or the expression to read it by; a debugger
 //! supplies the value for the frame it is stopped in, an editor watching a
-//! running program for the instance it shows. A variable of the frame named
-//! alone, a FUNCTION's or a METHOD's own or a VAR_TEMP, is a lookup, which a
-//! client matches with the frame's variables by name. A chain, wherever its
-//! first name lives, and a variable with storage, a member of an instance or
-//! a global, are expressions, which a debugger evaluates in the stopped
-//! frame; those over storage an editor also reads while the program runs.
-//! Either covers the whole chain, `heater.out`, `buf[3]`, `p^.x`, each step
-//! spelled as declared, as the debug information spells its paths: a
-//! member's is the instance's path, a `.` and the expression, the
-//! instance's path standing for a leading `THIS.`, and a global's is the
-//! expression alone (docs/language-server.md).
+//! running program for the instance it shows. A name alone is a lookup,
+//! which a client matches with the variables of the stopped frame by name.
+//! A chain is an expression, which a debugger evaluates in the stopped
+//! frame: a client never splits a lookup's name on dots. A chain is covered
+//! whole, `heater.out`, `buf[3]`, `p^.x`, each step spelled as declared, as
+//! the debug information spells its paths: a member's is the instance's
+//! path, a `.` and the text, the instance's path standing for a leading
+//! `THIS.`, and a global's is the text alone. An address the code writes,
+//! `%IX0.1`, is an expression too, spelled as the located map spells it,
+//! which is its path (docs/language-server.md).
 
 use std::ops::ControlFlow;
 
@@ -42,7 +41,7 @@ use hir::{
         hir_node::HirNode,
         pous::{
             pou::Pou,
-            variable::{StorageClass, VariableDecl},
+            variable::{DirectVariable, LocatedAddress},
         },
         semantic_index::semantic_index,
     },
@@ -82,32 +81,26 @@ fn holds_one_value<'db>(db: &'db dyn WorkspaceDataBase, ty: Type<'db>) -> bool {
     )
 }
 
-/// The value at `range`, read by `text`, which names `first` alone or a
-/// chain from it. A variable of the stopped frame named alone is looked up
-/// there. A chain is an expression wherever `first` lives: a client matches
-/// a lookup's name with the frame's variables and never splits it, so `p.x`
-/// looked up found nothing. A variable with storage is an expression too,
-/// which an editor can also read while the program runs.
-fn value_of(
-    db: &dyn WorkspaceDataBase,
-    first: VariableDecl,
-    chained: bool,
-    range: Range,
-    text: String,
-) -> InlineValue {
-    match (chained, first.storage_class(db)) {
-        (false, StorageClass::Local) => InlineValue::VariableLookup(InlineValueVariableLookup {
-            range,
-            variable_name: Some(text),
-            // IEC folds case, so `Motor` and `motor` are one name. The flag
-            // exists for exactly this.
-            case_sensitive_lookup: false,
-        }),
-        _ => InlineValue::EvaluatableExpression(InlineValueEvaluatableExpression {
-            range,
-            expression: Some(text),
-        }),
-    }
+/// A name alone at `range`, which a client looks up among the variables of
+/// the stopped frame.
+fn lookup(range: Range, name: String) -> InlineValue {
+    InlineValue::VariableLookup(InlineValueVariableLookup {
+        range,
+        variable_name: Some(name),
+        // IEC folds case, so `Motor` and `motor` are one name. The flag
+        // exists for exactly this.
+        case_sensitive_lookup: false,
+    })
+}
+
+/// A chain or an address at `range`, which a client evaluates: it matches
+/// a lookup's name with the frame's variables and never splits it, so
+/// `p.x` looked up found nothing.
+fn expression(range: Range, text: String) -> InlineValue {
+    InlineValue::EvaluatableExpression(InlineValueEvaluatableExpression {
+        range,
+        expression: Some(text),
+    })
 }
 
 pub fn inline_values(
@@ -153,14 +146,17 @@ pub fn inline_values(
                     && let Some(range) = hir::denormalize(db, file, &name)
                 {
                     let text = var.get_name_with_case(db).text(db).to_string();
-                    found.push((name.start_byte, value_of(db, *var, false, range, text)));
+                    found.push((name.start_byte, lookup(range, text)));
                 }
             }
-            HirNode::VariableAccess(access) => {
-                if let VariableAccessKind::Symbolic(begin) = access.kind(db) {
+            HirNode::VariableAccess(access) => match access.kind(db) {
+                VariableAccessKind::Symbolic(begin) => {
                     found.extend(chain_value(db, file, source, begin));
                 }
-            }
+                VariableAccessKind::Direct(address) => {
+                    found.extend(address_value(db, file, address));
+                }
+            },
             // `REF(x)` names `x`, whose value is the one to see.
             HirNode::Expr(expr) => {
                 if let ExprKind::PrimaryExpr(PrimaryExpr::RefValue {
@@ -212,6 +208,22 @@ fn range_of_value(value: &InlineValue) -> &Range {
         InlineValue::Text(text) => &text.range,
         InlineValue::EvaluatableExpression(expression) => &expression.range,
     }
+}
+
+/// What an address the code writes shows, as one inline value by the byte
+/// it starts at: an expression spelled as the located map spells the
+/// address, upper-cased and with a bit's size letter written in, so `%ix1`
+/// is read as `%IX1`. A part of one, `%MW4.%X1`, shows the address. None
+/// for an address that names no area (E1417).
+fn address_value<'db>(
+    db: &'db dyn WorkspaceDataBase,
+    file: File,
+    address: DirectVariable<'db>,
+) -> Option<(usize, InlineValue)> {
+    let located = LocatedAddress::of(db, address)?;
+    let span = address.get_span(db);
+    let range = hir::denormalize(db, file, &span)?;
+    Some((span.start_byte, expression(range, located.text.to_string())))
 }
 
 /// What a chain of names shows, as one inline value by the byte it starts
@@ -331,7 +343,11 @@ fn chain_value<'db>(
     let chained = steps.len() > 1 || begin.invocation(db).is_some();
     let start = begin.get_span(db).start_byte;
     let range = range_of(db, file, start, path_end(db, last, source))?;
-    Some((start, value_of(db, first, chained, range, text)))
+    let value = match chained {
+        true => expression(range, text),
+        false => lookup(range, text),
+    };
+    Some((start, value))
 }
 
 /// The type of what a step names. An index and a dereference record the
