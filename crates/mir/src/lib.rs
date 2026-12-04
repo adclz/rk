@@ -39,6 +39,11 @@ pub struct MirModule {
     /// Instance type layouts (FB and Class types used in the module).
     pub instance_types: Vec<MirInstanceType>,
 
+    /// The VAR_EXTERNALs of each instance's POU, by the name of its
+    /// instance's struct, for the debug symbols: no part of the instance,
+    /// so no part of its type. A POU that declares none has no entry.
+    pub instance_externals: FxHashMap<Ident, Vec<types::MirExternal>>,
+
     /// Function name → function index (imports first, then locals).
     pub function_indices: FxHashMap<Ident, u32>,
 

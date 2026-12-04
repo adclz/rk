@@ -210,6 +210,7 @@ fn lower_module_from_pous<'db>(
     let mut function_indices = FxHashMap::default();
     let type_indices = FxHashMap::default();
     let mut instance_types = Vec::new();
+    let mut instance_externals = FxHashMap::default();
     let mut memory_layout = MirMemoryLayout::new();
     // The instances lowered here are kept for the pass, until it ends.
     let _pass = super::lower_type::LoweringPass::begin();
@@ -544,6 +545,11 @@ fn lower_module_from_pous<'db>(
                         size: struct_type.size,
                         align: struct_type.align,
                     });
+                    let externals =
+                        super::lower_type::instance_externals(db, Pou::FunctionBlock(*fb));
+                    if !externals.is_empty() {
+                        instance_externals.insert(struct_type.name, externals);
+                    }
                 }
 
                 // Lower methods + __body__.
@@ -642,6 +648,10 @@ fn lower_module_from_pous<'db>(
                         size: struct_type.size,
                         align: struct_type.align,
                     });
+                    let externals = super::lower_type::instance_externals(db, Pou::Class(*class));
+                    if !externals.is_empty() {
+                        instance_externals.insert(struct_type.name, externals);
+                    }
                 }
 
                 // Lower methods
@@ -702,6 +712,10 @@ fn lower_module_from_pous<'db>(
                 program.name_with_case(db).text(db)
             )));
         };
+        let externals = super::lower_type::externals(db, program.variables(db));
+        if !externals.is_empty() {
+            instance_externals.insert(struct_type.name, externals);
+        }
         // E0102 refuses duplicate PROGRAMs at check; lowering refuses them too.
         if program_infos
             .insert(
@@ -835,6 +849,7 @@ fn lower_module_from_pous<'db>(
         extern_functions,
         async_calls,
         instance_types,
+        instance_externals,
         function_indices,
         type_indices,
         memory_layout,
@@ -943,7 +958,7 @@ fn lower_module_from_pous<'db>(
     let mut array_syms = Vec::new();
     let mut pointers = Vec::new();
     let mut containers = Vec::new();
-    let mut type_table = crate::debug_symbols::TypeTable::new();
+    let mut type_table = crate::debug_symbols::TypeTable::naming(&module.instance_externals);
     let mut tables = crate::debug_symbols::Tables {
         symbols: &mut symbols,
         arrays: &mut array_syms,
@@ -967,6 +982,11 @@ fn lower_module_from_pous<'db>(
                     address: inst.instance_addr,
                     global: false,
                     type_name: inst.prog_name_with_case.text(db).to_string(),
+                    ty: Some(
+                        tables
+                            .types
+                            .intern(db, &MirType::Struct(info.struct_type.clone())),
+                    ),
                 });
                 for f in &info.struct_type.fields {
                     let path = crate::debug_symbols::join_path(
@@ -990,6 +1010,7 @@ fn lower_module_from_pous<'db>(
                         inst.instance_addr + f.offset,
                         &f.ty,
                         false,
+                        tables.types,
                         &mut containers,
                     );
                 }
@@ -1093,6 +1114,7 @@ fn lower_module_from_pous<'db>(
             *addr,
             ty,
             true,
+            tables.types,
             &mut containers,
         );
     }

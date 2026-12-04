@@ -30,6 +30,9 @@ pub struct TypeTable {
     /// Every named struct interned so far, by name: what a `REF_TO` back to
     /// one refers to when neither the interning nor the walk is inside it.
     named: FxHashMap<Ident, u32>,
+    /// The VAR_EXTERNALs of each instance's POU, by its struct's name, which
+    /// its entry lists ([`crate::MirModule::instance_externals`]).
+    externals: FxHashMap<Ident, Vec<crate::types::MirExternal>>,
 }
 
 /// The structs a walk is inside of, outermost first: what a `REF_TO` back to
@@ -40,6 +43,15 @@ pub type Outer<'t> = [(Ident, &'t MirType)];
 impl TypeTable {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A table whose instance types list their POU's VAR_EXTERNALs, as
+    /// `externals` gives them by the name of the instance's struct.
+    pub fn naming(externals: &FxHashMap<Ident, Vec<crate::types::MirExternal>>) -> Self {
+        Self {
+            externals: externals.clone(),
+            ..Self::default()
+        }
     }
 
     /// The finished table, ready for `DebugSymbols::types` / `DebugLocals::types`.
@@ -152,6 +164,16 @@ impl TypeTable {
             name: s.name.text(db).to_string(),
             size: s.size,
             fields,
+            externals: self
+                .externals
+                .get(&s.name)
+                .into_iter()
+                .flatten()
+                .map(|e| debug_format::ExternalDesc {
+                    name: e.name_with_case.text(db).to_string(),
+                    global: e.global.text(db).to_string(),
+                })
+                .collect(),
         };
         id
     }
@@ -411,13 +433,15 @@ pub fn collect_root(
 }
 
 /// Name every aggregate under `root` by its base address: what a frame's
-/// `this` may point at (structs and struct array elements).
+/// `this` may point at (structs and struct array elements). Each is given
+/// its type in `types`, which names an instance's VAR_EXTERNALs.
 pub fn collect_containers(
     db: &dyn WorkspaceDataBase,
     path: &str,
     addr: u32,
     ty: &MirType,
     global: bool,
+    types: &mut TypeTable,
     out: &mut Vec<debug_format::ContainerSym>,
 ) {
     if out.len() as u32 >= MAX_CONTAINERS {
@@ -430,6 +454,7 @@ pub fn collect_containers(
                 address: addr,
                 global,
                 type_name: s.name.text(db).to_string(),
+                ty: Some(types.intern(db, ty)),
             });
             for f in s.fields.iter().filter(|f| !f.is_hidden(db)) {
                 collect_containers(
@@ -438,6 +463,7 @@ pub fn collect_containers(
                     addr + f.offset,
                     &f.ty,
                     global,
+                    types,
                     out,
                 );
             }
@@ -451,6 +477,7 @@ pub fn collect_containers(
                     addr + k * a.element_size,
                     &a.element_type,
                     global,
+                    types,
                     out,
                 );
             }

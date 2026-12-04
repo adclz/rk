@@ -647,6 +647,54 @@ fn lower_instance_struct<'db>(
     })
 }
 
+/// The VAR_EXTERNALs of a FUNCTION_BLOCK's or a CLASS's instance, a base's
+/// first: a base's body and METHODs run on the instance too, so its
+/// VAR_EXTERNALs are names the instance reads, as its members are.
+pub(crate) fn instance_externals<'db>(
+    db: &'db dyn WorkspaceDataBase,
+    pou: hir::hir_def::pous::pou::Pou<'db>,
+) -> Vec<crate::types::MirExternal> {
+    let declared = hir::hir_ty::oop::ancestry(db, pou)
+        .chain
+        .iter()
+        .rev()
+        .flat_map(|owner| {
+            let vars: &[hir::hir_def::pous::variable::VariableDecl<'db>] = match owner {
+                hir::hir_def::pous::pou::Pou::FunctionBlock(fb) => fb.variables(db),
+                hir::hir_def::pous::pou::Pou::Class(class) => class.variables(db),
+                _ => &[],
+            };
+            vars.iter().copied()
+        })
+        .collect::<Vec<_>>();
+    externals(db, &declared)
+}
+
+/// The VAR_EXTERNALs among `variables`, each with the global it stands
+/// for, once each: a derived block may declare its base's again.
+pub(crate) fn externals<'db>(
+    db: &'db dyn WorkspaceDataBase,
+    variables: &[hir::hir_def::pous::variable::VariableDecl<'db>],
+) -> Vec<crate::types::MirExternal> {
+    let mut seen = Vec::new();
+    let mut externals = Vec::new();
+    for var in variables.iter().filter(|var| var.is_external(db)) {
+        if seen.contains(&var.name(db)) {
+            continue;
+        }
+        // A name no global answers is an error, which stops a build.
+        let Some(global) = hir::hir_ty::index_graphs::external_var_lookup(db, var.name(db)) else {
+            continue;
+        };
+        seen.push(var.name(db));
+        externals.push(crate::types::MirExternal {
+            name_with_case: var.name_with_case(db),
+            global: super::lower_module::global_key(db, global),
+        });
+    }
+    externals
+}
+
 /// The struct of an instance HIR laid out: each part named and typed as the
 /// code reads it.
 fn instance_struct<'db>(
