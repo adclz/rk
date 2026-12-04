@@ -1467,14 +1467,7 @@ impl<'db> InitInference<'db> {
         let Some(anchor) = fb.test_pragma(db) else {
             return;
         };
-        let refused = if fb.modifier(db).contains(crate::Modifier::ABSTRACT) {
-            Some("FUNCTION_BLOCK declared ABSTRACT")
-        } else if fb.extern_pragma(db).is_some() {
-            Some("FUNCTION_BLOCK declared {extern}")
-        } else {
-            None
-        };
-        if let Some(pou_kind) = refused {
+        if let Some(pou_kind) = crate::hir_ty::test_pous::refused_block(db, fb) {
             self.refuse_test_on(db, Some(anchor), pou_kind);
             return;
         }
