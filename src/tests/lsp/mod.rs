@@ -88,6 +88,28 @@ VAR_GLOBAL CONSTANT which : INT := 2; END_VAR
 END_CONFIGURATION
 "#;
 
+/// A body whose partial accesses end a path on a field: an element of a
+/// STRUCT and an output of a block, both of a named type.
+pub(crate) const SLICED: &str = r#"
+TYPE Bits : WORD; END_TYPE
+TYPE Bowl : STRUCT flags : Bits; level : INT; END_STRUCT; END_TYPE
+
+FUNCTION_BLOCK Gear
+VAR_OUTPUT out : Bits; END_VAR
+END_FUNCTION_BLOCK
+
+PROGRAM Main
+VAR
+    bowl : Bowl;
+    g : Gear;
+    b : BOOL;
+END_VAR
+    g();
+    bowl.flags.%X1 := TRUE;
+    b := g.out.%X2;
+END_PROGRAM
+"#;
+
 /// Where `needle` is written in [`TRIGGERED`], searching from the
 /// CONFIGURATION.
 pub(crate) fn triggered_at(needle: &str) -> usize {

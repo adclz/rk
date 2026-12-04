@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Clauzel Adrien
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use auto_lsp::core::document_symbols_builder::DocumentSymbolsBuilder;
 use auto_lsp::default::db::file::File;
 use auto_lsp::lsp_types::{
     InlineValue, InlineValueContext, InlineValueParams, Position, Range, TextDocumentIdentifier,
@@ -8,7 +9,8 @@ use auto_lsp::lsp_types::{
 };
 use db::{RootDatabase, WorkspaceDataBase};
 use debug_format::{DebugInfo, VarValue};
-use ide_proto::handlers::inline_value::inline_values;
+use hir::hir_def::semantic_index::semantic_index;
+use ide_proto::handlers::{DocumentSymbolsHandler, inline_value::inline_values};
 use insta::assert_snapshot;
 use rstest::rstest;
 
@@ -50,12 +52,11 @@ fn read_by(value: &InlineValue) -> &str {
     }
 }
 
-/// One line per value: where it is, `line:from-to`, whether it is a lookup
-/// in the stopped frame or an expression over storage, and what it is read
-/// by.
-fn shown(db: &mut RootDatabase, source: &str, stopped_line: u32) -> String {
-    let file = add_source(db, source);
-    let out: Vec<String> = offered(db, file, stopped_line)
+/// One line per value: where it is, `line:from-to`, whether it is a lookup,
+/// a name alone, or an expression, a chain or an address, and what it is
+/// read by.
+fn rendered(values: &[InlineValue]) -> String {
+    let out: Vec<String> = values
         .iter()
         .map(|value| {
             let (range, kind) = match value {
@@ -77,6 +78,35 @@ fn shown(db: &mut RootDatabase, source: &str, stopped_line: u32) -> String {
         true => "<none>".to_string(),
         false => out.join("\n"),
     }
+}
+
+/// The values offered in `source`, stopped at the start of `stopped_line`,
+/// [`rendered`].
+fn shown(db: &mut RootDatabase, source: &str, stopped_line: u32) -> String {
+    let file = add_source(db, source);
+    rendered(&offered(db, file, stopped_line))
+}
+
+/// The names `method` of `block` declares, as the outline of `file` lists
+/// them: what an editor reads in the METHOD's frame alone.
+fn declared_by(db: &RootDatabase, file: File, block: &str, method: &str) -> Vec<String> {
+    let mut builder = DocumentSymbolsBuilder::default();
+    for pou in semantic_index(db, file).global_pous.iter() {
+        pou.document_symbols(db, &mut builder);
+    }
+    let children = |symbols: Vec<auto_lsp::lsp_types::DocumentSymbol>, name: &str| {
+        symbols
+            .into_iter()
+            .find(|symbol| symbol.name == name)
+            .unwrap_or_else(|| panic!("{name} is in the outline"))
+            .children
+            .unwrap_or_default()
+    };
+    let block = children(builder.finalize(), block);
+    children(block, method)
+        .into_iter()
+        .map(|symbol| symbol.name)
+        .collect()
 }
 
 const SOURCE: &str = r#"
@@ -104,17 +134,17 @@ END_PROGRAM"#;
 #[rstest]
 fn values_stop_where_execution_did(mut with_db: RootDatabase) {
     assert_snapshot!(shown(&mut with_db, SOURCE, 14), @r"
-    9:4-5 expression n
-    10:4-9 expression total
-    13:4-5 expression n
-    14:15-16 expression n
+    9:4-5 lookup n
+    10:4-9 lookup total
+    13:4-5 lookup n
+    14:15-16 lookup n
     ");
 }
 
 /// Stopping earlier shows less, and nothing after the stop.
 #[rstest]
 fn nothing_past_the_stop(mut with_db: RootDatabase) {
-    assert_snapshot!(shown(&mut with_db, SOURCE, 9), @"9:4-5 expression n");
+    assert_snapshot!(shown(&mut with_db, SOURCE, 9), @"9:4-5 lookup n");
 }
 
 /// Stopped in Gear, Gear's names show and Main's do not; stopped outside
@@ -122,10 +152,10 @@ fn nothing_past_the_stop(mut with_db: RootDatabase) {
 #[rstest]
 fn only_the_code_the_stop_is_in(mut with_db: RootDatabase) {
     assert_snapshot!(shown(&mut with_db, SOURCE, 4), @r"
-    2:10-15 expression ratio
-    3:11-14 expression out
-    4:4-7 expression out
-    4:11-16 expression ratio
+    2:10-15 lookup ratio
+    3:11-14 lookup out
+    4:4-7 lookup out
+    4:11-16 lookup ratio
     ");
     let mut db = RootDatabase::default();
     assert_snapshot!(shown(&mut db, SOURCE, 6), @"<none>");
@@ -162,21 +192,21 @@ END_FUNCTION_BLOCK"#;
     ");
     let mut db = RootDatabase::default();
     assert_snapshot!(shown(&mut db, source, 11), @r"
-    3:4-9 expression count
-    11:4-9 expression count
-    11:13-18 expression count
+    3:4-9 lookup count
+    11:4-9 lookup count
+    11:13-18 lookup count
     ");
 }
 
-/// A variable of the frame named alone, a FUNCTION's or a METHOD's own or
-/// a VAR_TEMP, is a lookup, which a client matches with the frame's
-/// variables by name: `w` of `w.%X3` too. A chain is an expression wherever
-/// its first name lives, `p.x` too, since a client never splits a lookup's
-/// name. A member and a global named alone are expressions too, which an
-/// editor reads while the program runs. A METHOD's input named as a member
-/// of its block is the METHOD's, a lookup, and `THIS.speed` the member.
+/// A name alone is a lookup, which a client matches by name with the
+/// variables the stopped frame shows: a FUNCTION's or a METHOD's own, a
+/// VAR_TEMP, a member, a global, and `w` of `w.%X3`. A chain is an
+/// expression, wherever its first name lives: a client never splits a
+/// lookup's name on dots, and `p.x` looked up found nothing. A METHOD's
+/// input named as a member of its block is the METHOD's, and `THIS.speed`
+/// the member.
 #[rstest]
-fn the_kind_follows_where_the_first_name_lives(mut with_db: RootDatabase) {
+fn a_name_alone_is_a_lookup_and_a_chain_an_expression(mut with_db: RootDatabase) {
     let source = r#"
 TYPE Point : STRUCT x : INT; END_STRUCT; END_TYPE
 
@@ -205,12 +235,12 @@ END_CONFIGURATION"#;
     assert_snapshot!(shown(&mut with_db, source, 9), @r"
     4:10-11 lookup k
     5:15-16 lookup w
-    6:13-18 expression total
+    6:13-18 lookup total
     7:4-7 expression p.x
     7:11-12 lookup k
     8:4-5 lookup w
     9:13-16 expression p.x
-    9:19-24 expression total
+    9:19-24 lookup total
     ");
     let mut db = RootDatabase::default();
     assert_snapshot!(shown(&mut db, source, 17), @r"
@@ -220,10 +250,10 @@ END_CONFIGURATION"#;
     ");
     let mut db = RootDatabase::default();
     assert_snapshot!(shown(&mut db, source, 19), @r"
-    13:4-9 expression speed
+    13:4-9 lookup speed
     14:9-10 lookup t
     19:4-5 lookup t
-    19:9-14 expression speed
+    19:9-14 lookup speed
     ");
 }
 
@@ -251,8 +281,8 @@ END_VAR
     bowl.flags.%X1 := TRUE;
 END_PROGRAM"#;
     assert_snapshot!(shown(&mut with_db, source, 15), @r"
-    12:4-5 expression n
-    14:4-5 expression n
+    12:4-5 lookup n
+    14:4-5 lookup n
     14:9-25 expression bowl.level.value
     14:28-39 expression Heater1.Out
     15:4-14 expression bowl.flags
@@ -287,21 +317,21 @@ END_VAR
     rows[1] := rows[0];
 END_PROGRAM"#;
     assert_snapshot!(shown(&mut with_db, source, 18), @r"
-    5:4-9 expression LIMIT
-    11:4-5 expression i
-    12:4-5 expression n
-    14:4-5 expression n
+    5:4-9 lookup LIMIT
+    11:4-5 lookup i
+    12:4-5 lookup n
+    14:4-5 lookup n
     14:9-15 expression buf[3]
     14:18-28 expression buf[3]
-    14:22-27 expression LIMIT
+    14:22-27 lookup LIMIT
     14:31-45 expression buf[4]
-    14:35-40 expression LIMIT
-    15:4-5 expression n
+    14:35-40 lookup LIMIT
+    15:4-5 lookup n
     15:9-16 expression m[1, 2]
     15:19-26 expression m[2, 3]
     15:29-39 expression rows[1][2]
-    16:4-5 expression n
-    16:13-14 expression i
+    16:4-5 lookup n
+    16:13-14 lookup i
     ");
 }
 
@@ -326,13 +356,13 @@ END_VAR
     copy := p^;
 END_PROGRAM"#;
     assert_snapshot!(shown(&mut with_db, source, 13), @r"
-    6:4-5 expression p
-    7:4-5 expression q
-    8:4-5 expression n
-    10:4-5 expression p
-    11:4-5 expression q
-    11:13-14 expression n
-    12:4-5 expression n
+    6:4-5 lookup p
+    7:4-5 lookup q
+    8:4-5 lookup n
+    10:4-5 lookup p
+    11:4-5 lookup q
+    11:13-14 lookup n
+    12:4-5 lookup n
     12:9-13 expression p^.x
     12:16-18 expression q^
     ");
@@ -367,10 +397,10 @@ END_VAR
     flag := g.done;
 END_PROGRAM"#;
     assert_snapshot!(shown(&mut with_db, source, 22), @r"
-    15:4-5 expression n
-    16:4-8 expression flag
-    18:15-16 expression n
-    22:4-8 expression flag
+    15:4-5 lookup n
+    16:4-8 lookup flag
+    18:15-16 lookup n
+    22:4-8 lookup flag
     22:12-18 expression g.done
     ");
 }
@@ -393,17 +423,20 @@ END_VAR
     n := Plant.LIMIT;
 END_PROGRAM"#;
     assert_snapshot!(shown(&mut with_db, source, 11), @r"
-    9:4-5 expression n
-    11:4-5 expression n
+    9:4-5 lookup n
+    11:4-5 lookup n
     ");
 }
 
-/// An instance's path, a `.` and the expression are the path the debug
-/// information reads a value by: an editor watching the running program
-/// shows each value with no parser of its own. Each one offered in Main is
-/// an expression, read back from `Run`, its instance; an element is spelled
-/// as `debug_format::element_path` spells it. A leading `THIS.` is the
-/// instance's path instead (`this_is_the_instance_s_path`).
+/// An instance's path, a `.` and the text of a value, a lookup's name as an
+/// expression's, are the path the debug information reads it by: an editor
+/// watching the running program shows each value with no parser of its
+/// own. Each one offered in Main is read back from `Run`, its instance; an
+/// element is spelled as `debug_format::element_path` spells it. Two texts
+/// are read otherwise: a leading `THIS.` is the instance's path
+/// (`this_is_the_instance_s_path`), and a global's path is its own, which
+/// no instance holds, `total` and not `Run.total`
+/// (`a_global_is_read_by_its_own_path`).
 #[rstest]
 fn the_instance_and_the_expression_are_the_debug_path(mut with_db: RootDatabase) {
     let source = r#"
@@ -452,10 +485,6 @@ END_CONFIGURATION"#;
     let read: Vec<(String, Option<VarValue>)> = values
         .iter()
         .map(|value| {
-            assert!(
-                matches!(value, InlineValue::EvaluatableExpression(_)),
-                "a PROGRAM's variable has storage: {value:?}"
-            );
             let path = format!("Run.{}", read_by(value));
             let value = plc.read_var(&info, &path);
             (path, value)
@@ -485,8 +514,9 @@ END_CONFIGURATION"#;
 /// information has no name for: an editor puts the instance's path in its
 /// place. Stopped on a METHOD's last line, as an editor asks for each
 /// METHOD of a block it shows: `THIS.count` is read as `Run.counter.count`,
-/// a member named alone as in the block's body, and the METHOD's own
-/// `amount` is in its frame alone.
+/// a member named alone as in the block's body. The METHOD's own `amount`
+/// is in its frame alone, which an editor tells by the METHOD's children in
+/// the outline, and leaves out.
 #[rstest]
 fn this_is_the_instance_s_path(mut with_db: RootDatabase) {
     let source = r#"
@@ -523,24 +553,25 @@ END_CONFIGURATION"#;
     let &[file] = with_db.get_files() else {
         panic!("the program is the one file");
     };
+    let own = declared_by(&with_db, file, "Counter", "Bump");
+    assert_eq!(own, ["amount"]);
     let instance = "Run.counter";
-    let mut read = Vec::new();
-    for value in offered(&with_db, file, 10) {
-        match &value {
-            InlineValue::VariableLookup(lookup) => {
-                assert_eq!(lookup.variable_name.as_deref(), Some("amount"));
-            }
-            InlineValue::EvaluatableExpression(_) => {
-                let expression = read_by(&value);
-                let path = match expression.strip_prefix("THIS.") {
-                    Some(member) => format!("{instance}.{member}"),
-                    None => format!("{instance}.{expression}"),
-                };
-                read.push((expression.to_string(), plc.read_var(&info, &path)));
-            }
-            InlineValue::Text(text) => panic!("no value is a text: {text:?}"),
-        }
-    }
+    let values = offered(&with_db, file, 10);
+    let read: Vec<(String, Option<VarValue>)> = values
+        .iter()
+        .map(read_by)
+        .filter(|text| {
+            let first = text.split(['.', '[', '^']).next().expect("a name");
+            !own.iter().any(|name| name.eq_ignore_ascii_case(first))
+        })
+        .map(|text| {
+            let path = match text.strip_prefix("THIS.") {
+                Some(member) => format!("{instance}.{member}"),
+                None => format!("{instance}.{text}"),
+            };
+            (text.to_string(), plc.read_var(&info, &path))
+        })
+        .collect();
     assert_eq!(
         read,
         [
@@ -553,7 +584,7 @@ END_CONFIGURATION"#;
     assert_eq!(plc.read_var(&info, "Run.counter.THIS.count"), None);
 }
 
-/// A global's expression is its own path, which no instance holds: the
+/// A global is read by its own path, which no instance holds: the
 /// `VAR_EXTERNAL` `total` is read as `total`, and `Run.total` names
 /// nothing. A PROGRAM's located variable is read in the instance, as a
 /// member is.
@@ -583,18 +614,67 @@ END_CONFIGURATION"#;
         panic!("the program is the one file");
     };
     let values = offered(&with_db, file, 6);
-    let expressions: Vec<&str> = values
-        .iter()
-        .map(|value| {
-            assert!(
-                matches!(value, InlineValue::EvaluatableExpression(_)),
-                "a global and a located variable have storage: {value:?}"
-            );
-            read_by(value)
-        })
-        .collect();
-    assert_eq!(expressions, ["total", "lamp", "total", "lamp"]);
+    let texts: Vec<&str> = values.iter().map(read_by).collect();
+    assert_eq!(texts, ["total", "lamp", "total", "lamp"]);
     assert_eq!(plc.read_var(&info, "total"), Some(VarValue::I16(4)));
     assert_eq!(plc.read_var(&info, "Run.total"), None);
     assert_eq!(plc.read_var(&info, "Run.lamp"), Some(VarValue::Bool(true)));
+}
+
+/// An address the code writes is an expression, spelled as the located map
+/// and the debug information spell it, upper-cased and with a bit's size
+/// letter written in: `%i0.1` is `%IX0.1`. It is its own path, which no
+/// instance holds.
+#[rstest]
+fn an_address_is_read_by_its_own_spelling(mut with_db: RootDatabase) {
+    let source = r#"
+PROGRAM Main
+VAR b : BOOL; w : WORD; END_VAR
+    b := %i0.1;
+    %QX0.2 := NOT b;
+    %MW4 := 7;
+    w := %mw4;
+END_PROGRAM
+
+CONFIGURATION Cfg
+    RESOURCE Res ON CPU
+        TASK T(INTERVAL := T#10ms, PRIORITY := 1);
+        PROGRAM Run WITH T : Main;
+    END_RESOURCE
+END_CONFIGURATION"#;
+    let (_mir, wasm) = compile_to_mir_and_wasm(&mut with_db, source);
+    let mut plc = TestPlc::load(&wasm).expect("load");
+    plc.run(1).expect("scan");
+    let info = DebugInfo::from_wasm(&wasm);
+
+    let &[file] = with_db.get_files() else {
+        panic!("the program is the one file");
+    };
+    let values = offered(&with_db, file, 7);
+    assert_snapshot!(rendered(&values), @r"
+    2:4-5 lookup b
+    2:14-15 lookup w
+    3:4-5 lookup b
+    3:9-14 expression %IX0.1
+    4:4-10 expression %QX0.2
+    4:18-19 lookup b
+    5:4-8 expression %MW4
+    6:4-5 lookup w
+    6:9-13 expression %MW4
+    ");
+    let read: Vec<(&str, Option<VarValue>)> = values
+        .iter()
+        .filter(|value| matches!(value, InlineValue::EvaluatableExpression(_)))
+        .map(|value| (read_by(value), plc.read_var(&info, read_by(value))))
+        .collect();
+    assert_eq!(
+        read,
+        [
+            ("%IX0.1", Some(VarValue::Bool(false))),
+            ("%QX0.2", Some(VarValue::Bool(true))),
+            ("%MW4", Some(VarValue::U16(7))),
+            ("%MW4", Some(VarValue::U16(7))),
+        ]
+    );
+    assert_eq!(plc.read_var(&info, "Run.%MW4"), None);
 }
