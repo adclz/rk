@@ -1739,6 +1739,7 @@ dependencies = [
  "linter",
  "rustc-hash",
  "salsa",
+ "serde",
  "serde_json",
  "tracing",
  "tree-sitter-rk",

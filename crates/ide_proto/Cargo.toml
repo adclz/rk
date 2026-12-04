@@ -13,6 +13,7 @@ ast = { workspace = true }
 db = { workspace = true }
 linter = { workspace = true }
 index = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
 camelpaste = { workspace = true }
 rustc-hash = { workspace = true }
