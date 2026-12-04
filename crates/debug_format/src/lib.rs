@@ -29,8 +29,9 @@ pub const DEBUG_SYMBOLS_SECTION: &str = "debug-symbols";
 /// variant is written by its name: its place in the enum is free, and a new
 /// one is what an older reader cannot step over. 11: a BOOL and an 8-bit
 /// integer take one byte, a 16-bit one two, where a reader before took 4
-/// bytes and would write past them.
-pub const DEBUG_SYMBOLS_VERSION: u16 = 11;
+/// bytes and would write past them. 12: an instance's type names its
+/// VAR_EXTERNALs ([`ExternalDesc`]), and each [`ContainerSym`] its type.
+pub const DEBUG_SYMBOLS_VERSION: u16 = 12;
 
 /// The complete debug-symbol table for a module.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -112,6 +113,12 @@ pub struct ContainerSym {
     /// ambiguous when an aggregate's first field is itself an aggregate.
     #[serde(default)]
     pub type_name: String,
+    /// Its layout in the type table of its section (v12), which names the
+    /// VAR_EXTERNALs of an instance: `P1.total` reads as the global
+    /// `total` when `P1`'s PROGRAM declares it. `None` from a producer
+    /// before.
+    #[serde(default)]
+    pub ty: Option<TypeId>,
 }
 
 /// Index into a `types` table.
@@ -147,6 +154,11 @@ pub enum TypeDesc {
         size: u32,
         /// Fields in declaration order.
         fields: Vec<FieldDesc>,
+        /// The VAR_EXTERNALs of an instance (v12), its bases' first: names
+        /// it reads that are none of its fields, each standing for a
+        /// global. Left out when there are none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        externals: Vec<ExternalDesc>,
     },
     /// A nested array (an array INSIDE a struct element reached through the
     /// type walk — top-level arrays get an [`ArraySym`] instead).
@@ -221,6 +233,17 @@ pub struct FieldDesc {
     pub name: String,
     pub offset: u32,
     pub ty: TypeId,
+}
+
+/// A VAR_EXTERNAL of an instance's POU: no part of the instance, the global
+/// it names is. A path that goes through it reads as one from that global:
+/// `P1.total.x` is `total.x`, wherever `P1` is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExternalDesc {
+    /// The name as the POU declares it.
+    pub name: String,
+    /// The global's path, as its own entries spell it.
+    pub global: String,
 }
 
 /// The shape of one array-typed variable — enough to locate and decode any
@@ -559,8 +582,9 @@ pub const DEBUG_LOCALS_SECTION: &str = "debug-locals";
 
 /// On-wire format version for [`DebugLocals`]. v2 adds `memory`/`arrays`
 /// per function; v3 adds the module-level `types` table; v6 lets a pointer
-/// of that table say what an `ARRAY[*]` is bound to ([`Conformand`]).
-pub const DEBUG_LOCALS_VERSION: u16 = 6;
+/// of that table say what an `ARRAY[*]` is bound to ([`Conformand`]); v7
+/// gives each container its type, which names an instance's VAR_EXTERNALs.
+pub const DEBUG_LOCALS_VERSION: u16 = 7;
 
 /// Per-function scalar-local tables: wasm local slot → IEC name and type;
 /// memory-resident variables are reached via [`DebugSymbols`].
@@ -1614,7 +1638,8 @@ mod tests {
         }
     }
 
-    /// The v5 additions round-trip.
+    /// The type table round-trips, with a container's type and an
+    /// instance's VAR_EXTERNALs.
     #[test]
     fn symbols_with_types_round_trip() {
         let table = DebugSymbols {
@@ -1647,6 +1672,20 @@ mod tests {
                             ty: 0,
                         },
                     ],
+                    externals: Vec::new(),
+                },
+                TypeDesc::Struct {
+                    name: "Prog".into(),
+                    size: 80,
+                    fields: vec![FieldDesc {
+                        name: "pts".into(),
+                        offset: 0,
+                        ty: 1,
+                    }],
+                    externals: vec![ExternalDesc {
+                        name: "Total".into(),
+                        global: "total".into(),
+                    }],
                 },
             ],
             containers: vec![ContainerSym {
@@ -1654,6 +1693,7 @@ mod tests {
                 address: 64,
                 global: false,
                 type_name: "Prog".into(),
+                ty: Some(2),
             }],
             pointers: vec![],
             stack: Some((4096, 8192)),
@@ -1751,6 +1791,19 @@ mod tests {
                 by_ref: true,
                 conformand: Some(of_ints),
             },
+            TypeDesc::Struct {
+                name: "Main".into(),
+                size: 4,
+                fields: vec![FieldDesc {
+                    name: "n".into(),
+                    offset: 0,
+                    ty: 0,
+                }],
+                externals: vec![ExternalDesc {
+                    name: "total".into(),
+                    global: "total".into(),
+                }],
+            },
         ];
         table.pointers = vec![
             PointerSym {
@@ -1779,6 +1832,11 @@ mod tests {
         assert!(
             matches!(read.types[1], V8Type::Opaque { size: 4 }),
             "the pointer's entry, its target skipped: {:?}",
+            read.types
+        );
+        assert!(
+            matches!(&read.types[3], V8Type::Struct { fields, .. } if fields.len() == 1),
+            "the instance's entry, its VAR_EXTERNALs skipped: {:?}",
             read.types
         );
 

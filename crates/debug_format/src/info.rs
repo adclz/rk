@@ -145,6 +145,9 @@ pub struct DebugInfo {
     /// Aggregate base addresses with what each is an instance OF
     /// (`debug-symbols` v7).
     containers: Vec<crate::ContainerSym>,
+    /// The containers by folded path: where a path through an instance's
+    /// VAR_EXTERNAL finds the instance's type.
+    container_index: HashMap<String, usize>,
     /// `DefinedFuncIndex` → IEC function name (from `debug-functions`), for
     /// naming wasm stack frames.
     function_names: HashMap<u32, String>,
@@ -241,6 +244,11 @@ impl DebugInfo {
             .enumerate()
             .map(|(i, p)| (fold_path(&p.path), i))
             .collect();
+        let container_index = containers
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (fold_path(&c.path), i))
+            .collect();
         let by_address = by_address(&symbols);
         let body_ranges = read_body_ranges(wasm);
         let imported_functions = count_imported_functions(wasm);
@@ -261,6 +269,7 @@ impl DebugInfo {
             array_index,
             types,
             containers,
+            container_index,
             frame_locals,
             local_types,
             pointers,
@@ -291,6 +300,7 @@ impl DebugInfo {
             array_index: HashMap::new(),
             types: Vec::new(),
             containers: Vec::new(),
+            container_index: HashMap::new(),
             frame_locals: HashMap::new(),
             local_types: Vec::new(),
             pointers: Vec::new(),
@@ -464,7 +474,32 @@ impl DebugInfo {
 
     /// Resolve a dotted path to where its value lives, once, behind a
     /// monitoring handle; `None` for a path that names nothing readable.
+    /// A path through a VAR_EXTERNAL of an instance is read as the global
+    /// it stands for: `P1.total` as `total`, wherever `P1` is.
     pub fn resolve(&self, path: &str) -> Option<VarLoc> {
+        self.resolve_named(&self.global_path(Scope::Module, path)?)
+    }
+
+    /// `path`, or the global's path it is once each VAR_EXTERNAL on it is
+    /// put as the global ([`through_external`](Self::through_external)).
+    /// `None` for a table where a global's VAR_EXTERNAL leads back to it.
+    fn global_path<'p>(&self, scope: Scope, path: &'p str) -> Option<std::borrow::Cow<'p, str>> {
+        let Some(global) = self.through_external(scope, path) else {
+            return Some(std::borrow::Cow::Borrowed(path));
+        };
+        let mut path = global;
+        // The global is the module's, and its own type may name another.
+        for _ in 0..NESTING {
+            match self.through_external(Scope::Module, &path) {
+                Some(global) => path = global,
+                None => return Some(std::borrow::Cow::Owned(path)),
+            }
+        }
+        None
+    }
+
+    /// [`resolve`](Self::resolve) of a path the tables name as it is.
+    fn resolve_named(&self, path: &str) -> Option<VarLoc> {
         if let Some(sym) = self.symbol(path) {
             return leaf_loc(sym, 0, crate::Table::Module);
         }
@@ -502,8 +537,19 @@ impl DebugInfo {
     /// `r.x`, `recs[12].a`. As [`resolve`](Self::resolve), against the
     /// frame's own leaves and arrays and the type table of `debug-locals`.
     /// `None` for a wasm local, which has no address, and for a recursive
-    /// function, whose memory locals are in the frame of each call.
+    /// function, whose memory locals are in the frame of each call. A path
+    /// through a VAR_EXTERNAL of a local instance, `fb.total`, is the
+    /// global's.
     pub fn resolve_local(&self, defined_index: u32, path: &str) -> Option<VarLoc> {
+        match self.through_external(Scope::Frame(defined_index), path) {
+            Some(global) => self.resolve(&global),
+            None => self.resolve_local_named(defined_index, path),
+        }
+    }
+
+    /// [`resolve_local`](Self::resolve_local) of a path the frame's tables
+    /// name as it is.
+    fn resolve_local_named(&self, defined_index: u32, path: &str) -> Option<VarLoc> {
         let frame = self.frame_locals.get(&defined_index)?;
         let folded = fold_path(path);
         if let Some(sym) = frame.memory.iter().find(|s| fold_path(&s.path) == folded) {
@@ -532,6 +578,20 @@ impl DebugInfo {
     /// each address counted from `frame_base`, the value of the wasm local
     /// [`FrameLocals::slot`](crate::FrameLocals::slot) names in that call.
     pub fn resolve_in_frame(
+        &self,
+        defined_index: u32,
+        path: &str,
+        frame_base: u32,
+    ) -> Option<VarLoc> {
+        match self.through_external(Scope::Frame(defined_index), path) {
+            Some(global) => self.resolve(&global),
+            None => self.resolve_in_frame_named(defined_index, path, frame_base),
+        }
+    }
+
+    /// [`resolve_in_frame`](Self::resolve_in_frame) of a path the frame's
+    /// tables name as it is.
+    fn resolve_in_frame_named(
         &self,
         defined_index: u32,
         path: &str,
@@ -590,9 +650,12 @@ impl DebugInfo {
     /// What `path` names once the pointers on it are followed: `head^.value`
     /// through a `REF_TO`, `motor.speed` through a VAR_IN_OUT member, as far
     /// as `live` reads the module. `None` for a path that names nothing, or
-    /// that goes through a pointer without `^`.
+    /// that goes through a pointer without `^`. A path through a
+    /// VAR_EXTERNAL of an instance is followed from the global, whatever a
+    /// pointer before it holds: the program reads the global without it.
     pub fn follow(&self, path: &str, live: &mut dyn Live) -> Option<Place> {
-        let (cursor, rest) = self.module_stem(path)?;
+        let path = self.global_path(Scope::Module, path)?;
+        let (cursor, rest) = self.module_stem(&path)?;
         let toks = tokenize_accessors(rest)?;
         self.walk(&self.types, crate::Table::Module, cursor, &toks, live)
     }
@@ -608,9 +671,90 @@ impl DebugInfo {
         frame_base: Option<u32>,
         live: &mut dyn Live,
     ) -> Option<Place> {
+        if let Some(global) = self.through_external(Scope::Frame(defined_index), path) {
+            return self.follow(&global, live);
+        }
         let (cursor, rest) = self.frame_stem(defined_index, path, frame_base)?;
         let toks = tokenize_accessors(rest)?;
         self.walk(&self.local_types, crate::Table::Frames, cursor, &toks, live)
+    }
+
+    /// `path` with its steps up to a VAR_EXTERNAL of an instance put as
+    /// the global it stands for: `P1.total.x` as `total.x`,
+    /// `P1.fbs[2].total` as `total`. The instance is reached by its type,
+    /// from a container, an array or a pointer of `scope`'s tables, and no
+    /// pointer on the way is read: which instance it holds does not change
+    /// the global. `None` when no step of `path` is one.
+    fn through_external(&self, scope: Scope, path: &str) -> Option<String> {
+        stems(path).into_iter().find_map(|(stem, rest)| {
+            let (types, start) = self.start_of(scope, stem)?;
+            let toks = tokenize_accessors(rest)?;
+            let (at, external) = external_in(types, start, &toks)?;
+            Some(format!("{}{}", external.global, render(&toks[at + 1..])))
+        })
+    }
+
+    /// What `stem` is in the tables of `scope`, as far as its type goes,
+    /// with the type table that type is in.
+    fn start_of(&self, scope: Scope, stem: &str) -> Option<(&[crate::TypeDesc], Start<'_>)> {
+        let folded = fold_path(stem);
+        let named = |path: &str| fold_path(path) == folded;
+        fn array(a: &crate::ArraySym) -> Start<'_> {
+            Start::Array {
+                dimensions: &a.dimensions,
+                elem: a.elem_type,
+            }
+        }
+        fn pointer(p: &crate::PointerSym) -> Start<'static> {
+            Start::Pointer {
+                target: p.target,
+                by_ref: p.by_ref,
+            }
+        }
+        match scope {
+            Scope::Module => {
+                let start = if let Some(&i) = self.container_index.get(&folded) {
+                    Start::Type(self.containers[i].ty?)
+                } else if let Some(&i) = self.array_index.get(&folded) {
+                    array(&self.arrays[i])
+                } else {
+                    pointer(&self.pointers[*self.pointer_index.get(&folded)?])
+                };
+                Some((&self.types, start))
+            }
+            Scope::Frame(defined_index) => {
+                let locals = self.frame_locals.get(&defined_index)?;
+                // A recursive function's are in the frame of each call: the
+                // type of one is all this asks.
+                let frame = locals.frame.as_ref();
+                let mut containers = locals
+                    .containers
+                    .iter()
+                    .chain(frame.into_iter().flat_map(|f| &f.containers));
+                let mut arrays = locals
+                    .arrays
+                    .iter()
+                    .chain(frame.into_iter().flat_map(|f| &f.arrays));
+                let mut pointers = locals
+                    .pointers
+                    .iter()
+                    .chain(frame.into_iter().flat_map(|f| &f.pointers));
+                let start = if let Some(c) = containers.find(|c| named(&c.path)) {
+                    Start::Type(c.ty?)
+                } else if let Some(a) = arrays.find(|a| named(&a.path)) {
+                    array(a)
+                } else if let Some(p) = pointers.find(|p| named(&p.path)) {
+                    pointer(p)
+                } else {
+                    let p = locals.local_pointers.iter().find(|p| named(&p.name))?;
+                    Start::Pointer {
+                        target: p.target,
+                        by_ref: p.by_ref,
+                    }
+                };
+                Some((&self.local_types, start))
+            }
+        }
     }
 
     /// The variable at `address`, when a table names one: a leaf, an element
@@ -1729,6 +1873,118 @@ enum Access {
     Deref,
 }
 
+/// Where the first name of a path is looked up.
+#[derive(Clone, Copy)]
+enum Scope {
+    /// The module's tables.
+    Module,
+    /// The locals of the function of this defined index, those in the
+    /// frame of a recursive call included.
+    Frame(u32),
+}
+
+/// What a path's stem is, as far as its type goes: where the search for a
+/// VAR_EXTERNAL along the path starts.
+#[derive(Clone, Copy)]
+enum Start<'a> {
+    /// A value of this entry of the type table.
+    Type(crate::TypeId),
+    /// An array, before its subscripts.
+    Array {
+        dimensions: &'a [(i64, i64)],
+        elem: Option<crate::TypeId>,
+    },
+    /// A pointer, before its `^`. A VAR_IN_OUT's is read through without
+    /// one.
+    Pointer {
+        target: Option<crate::TypeId>,
+        by_ref: bool,
+    },
+}
+
+/// The VAR_EXTERNAL that `toks` name from `start` in `types`, and the
+/// place of its token among them: each step typed, none read. `None` when
+/// they name none.
+fn external_in<'a>(
+    types: &'a [crate::TypeDesc],
+    mut at: Start<'a>,
+    toks: &[Access],
+) -> Option<(usize, &'a crate::ExternalDesc)> {
+    let mut pos = 0;
+    // A step that takes no token, into what a pointer or an array holds,
+    // comes before one that does, but a table can describe a pointer to
+    // itself.
+    for _ in 0..3 * toks.len() + 3 {
+        let ty = match at {
+            Start::Type(ty) => ty,
+            Start::Array { dimensions, elem } => {
+                flatten_indices(dimensions, toks, &mut pos)?;
+                elem?
+            }
+            Start::Pointer { target, by_ref } => {
+                match toks.get(pos)? {
+                    Access::Deref => pos += 1,
+                    _ if by_ref => {}
+                    _ => return None,
+                }
+                target?
+            }
+        };
+        at = match types.get(ty as usize)? {
+            crate::TypeDesc::Struct {
+                fields, externals, ..
+            } => {
+                let Access::Field(name) = toks.get(pos)? else {
+                    return None;
+                };
+                let name = fold_path(name);
+                let Some(field) = fields.iter().find(|f| fold_path(&f.name) == name) else {
+                    return externals
+                        .iter()
+                        .find(|e| fold_path(&e.name) == name)
+                        .map(|e| (pos, e));
+                };
+                pos += 1;
+                Start::Type(field.ty)
+            }
+            crate::TypeDesc::Array {
+                dimensions, elem, ..
+            } => Start::Array {
+                dimensions,
+                elem: Some(*elem),
+            },
+            crate::TypeDesc::Opaque {
+                size: 4,
+                target,
+                by_ref,
+                ..
+            } => Start::Pointer {
+                target: *target,
+                by_ref: *by_ref,
+            },
+            _ => return None,
+        };
+    }
+    None
+}
+
+/// `toks` written back as the tail of a path, each subscript in brackets
+/// of its own, which a reader takes as one list.
+fn render(toks: &[Access]) -> String {
+    let mut tail = String::new();
+    for tok in toks {
+        match tok {
+            Access::Field(name) => {
+                tail.push('.');
+                tail.push_str(name);
+            }
+            Access::Index(index) => tail.push_str(&format!("[{index}]")),
+            Access::Deref => tail.push('^'),
+        }
+    }
+    tail
+}
+
 /// Tokenize a path's accessor tail (`"[7][2].y"` → `Index(7), Index(2),
 /// Field("y")`), chained and comma forms; `None` on anything malformed.
 fn tokenize_accessors(mut rest: &str) -> Option<Vec<Access>> {
@@ -2396,6 +2652,7 @@ mod section_health_tests {
                     ty: 2,
                 },
             ],
+            externals: Vec::new(),
         };
         let mut symbols = crate::DebugSymbols::new();
         // Id 0 of the module table is another enum than id 0 of the frames'.
@@ -2543,6 +2800,7 @@ mod follow_tests {
             address,
             global: false,
             type_name: type_name.to_string(),
+            ty: None,
         }
     }
 
@@ -2572,11 +2830,13 @@ mod follow_tests {
             name: "Node".to_string(),
             size: 8,
             fields: vec![field("value", 0, 1), field("next", 4, 2)],
+            externals: Vec::new(),
         };
         let pt = TypeDesc::Struct {
             name: "Pt".to_string(),
             size: 8,
             fields: vec![field("x", 0, 6), field("y", 4, 6)],
+            externals: Vec::new(),
         };
         let table = crate::DebugSymbols {
             version: crate::DEBUG_SYMBOLS_VERSION,
@@ -2943,12 +3203,14 @@ mod follow_tests {
                     name: "Rec".to_string(),
                     size: 20,
                     fields: vec![field("hist", 0, 1), field("k", 16, 0)],
+                    externals: Vec::new(),
                 },
                 TypeDesc::Scalar(SymType::Real),
                 TypeDesc::Struct {
                     name: "Cell".to_string(),
                     size: 12,
                     fields: vec![field("tag", 0, 0), field("list", 4, 5)],
+                    externals: Vec::new(),
                 },
                 TypeDesc::Array {
                     dimensions: vec![(1, 2)],
@@ -2960,6 +3222,7 @@ mod follow_tests {
                     name: "Loop".to_string(),
                     size: 8,
                     fields: vec![field("again", 0, 6)],
+                    externals: Vec::new(),
                 },
             ],
             containers: Vec::new(),
@@ -3212,6 +3475,7 @@ mod follow_tests {
             name: "Pt".to_string(),
             size: 8,
             fields: vec![field("x", 0, 2), field("y", 4, 2)],
+            externals: Vec::new(),
         };
         let locals = crate::DebugLocals {
             version: crate::DEBUG_LOCALS_VERSION,
@@ -3580,5 +3844,263 @@ mod follow_tests {
             ]
         );
         assert!(stems("").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod external_tests {
+    use super::*;
+    use crate::{ArraySym, ContainerSym, ExternalDesc, FieldDesc, PointerSym, TypeDesc};
+
+    fn leaf(path: &str, address: u32, global: bool) -> Symbol {
+        Symbol {
+            path: path.to_string(),
+            address,
+            size: 2,
+            ty: SymType::Int,
+            global,
+            named_type: None,
+            bits: None,
+        }
+    }
+
+    fn field(name: &str, offset: u32, ty: u32) -> FieldDesc {
+        FieldDesc {
+            name: name.to_string(),
+            offset,
+            ty,
+        }
+    }
+
+    fn external(name: &str, global: &str) -> ExternalDesc {
+        ExternalDesc {
+            name: name.to_string(),
+            global: global.to_string(),
+        }
+    }
+
+    fn container(path: &str, address: u32, global: bool, type_name: &str, ty: u32) -> ContainerSym {
+        ContainerSym {
+            path: path.to_string(),
+            address,
+            global,
+            type_name: type_name.to_string(),
+            ty: Some(ty),
+        }
+    }
+
+    fn pointer(path: &str, address: u32, target: u32, by_ref: bool) -> PointerSym {
+        PointerSym {
+            path: path.to_string(),
+            address,
+            global: false,
+            target: Some(target),
+            by_ref,
+            conformand: None,
+        }
+    }
+
+    /// `PROGRAM Main` as `Run`, declaring `VAR_EXTERNAL Total` and `cfg`,
+    /// with a block `c` and an array `cs` of blocks `Counter`, which declare
+    /// `VAR_EXTERNAL total`, a `REF_TO Counter` `p` and a VAR_IN_OUT
+    /// Counter `io`. The globals: `total` at 500, the STRUCT `cfg` at 520,
+    /// and `g`, whose type names itself as a VAR_EXTERNAL, which no program
+    /// does. `cs[2]` has no container, as past the budget of them. A
+    /// function's frame holds a Counter `fb`.
+    fn module() -> DebugInfo {
+        let symbols = crate::DebugSymbols {
+            version: crate::DEBUG_SYMBOLS_VERSION,
+            symbols: vec![
+                leaf("Run.c.n", 100, false),
+                leaf("total", 500, true),
+                leaf("cfg.speed", 520, true),
+            ],
+            arrays: vec![ArraySym {
+                path: "Run.cs".to_string(),
+                address: 104,
+                dimensions: vec![(1, 2)],
+                total_elements: 2,
+                elem_size: 4,
+                elem_ty: None,
+                global: false,
+                elem_type: Some(1),
+            }],
+            types: vec![
+                TypeDesc::Scalar(SymType::Int),
+                TypeDesc::Struct {
+                    name: "Counter".to_string(),
+                    size: 4,
+                    fields: vec![field("n", 0, 0)],
+                    externals: vec![external("total", "total")],
+                },
+                TypeDesc::Struct {
+                    name: "Main".to_string(),
+                    size: 24,
+                    fields: vec![field("c", 0, 1), field("cs", 4, 3), field("p", 12, 4)],
+                    externals: vec![external("Total", "total"), external("cfg", "cfg")],
+                },
+                TypeDesc::Array {
+                    dimensions: vec![(1, 2)],
+                    total_elements: 2,
+                    elem_size: 4,
+                    elem: 1,
+                },
+                TypeDesc::Opaque {
+                    size: 4,
+                    target: Some(1),
+                    by_ref: false,
+                    conformand: None,
+                },
+                TypeDesc::Struct {
+                    name: "Settings".to_string(),
+                    size: 2,
+                    fields: vec![field("speed", 0, 0)],
+                    externals: Vec::new(),
+                },
+                TypeDesc::Struct {
+                    name: "Loop".to_string(),
+                    size: 0,
+                    fields: Vec::new(),
+                    externals: vec![external("again", "g.again")],
+                },
+                TypeDesc::Opaque {
+                    size: 4,
+                    target: Some(7),
+                    by_ref: true,
+                    conformand: None,
+                },
+            ],
+            containers: vec![
+                container("Run", 100, false, "Main", 2),
+                container("Run.c", 100, false, "Counter", 1),
+                container("Run.cs[1]", 104, false, "Counter", 1),
+                container("cfg", 520, true, "Settings", 5),
+                container("g", 540, true, "Loop", 6),
+            ],
+            pointers: vec![
+                pointer("Run.p", 112, 1, false),
+                pointer("Run.io", 116, 1, true),
+                pointer("Run.q", 120, 7, true),
+            ],
+            stack: None,
+        };
+        let locals = crate::DebugLocals {
+            version: crate::DEBUG_LOCALS_VERSION,
+            functions: vec![crate::FuncLocals {
+                defined_index: 0,
+                locals: Vec::new(),
+                memory: vec![leaf("fb.n", 600, false)],
+                arrays: Vec::new(),
+                this_slot: None,
+                pointers: Vec::new(),
+                local_pointers: Vec::new(),
+                frame: None,
+                containers: vec![container("fb", 600, false, "Counter", 0)],
+            }],
+            types: vec![
+                TypeDesc::Struct {
+                    name: "Counter".to_string(),
+                    size: 4,
+                    fields: vec![field("n", 0, 1)],
+                    externals: vec![external("total", "total")],
+                },
+                TypeDesc::Scalar(SymType::Int),
+            ],
+        };
+        let info = DebugInfo::from_wasm(&module_with_sections(&[
+            (crate::DEBUG_SYMBOLS_SECTION, &symbols.to_msgpack()),
+            (crate::DEBUG_LOCALS_SECTION, &locals.to_msgpack()),
+        ]));
+        assert!(info.problems().is_empty(), "{:?}", info.problems());
+        info
+    }
+
+    fn address(info: &DebugInfo, path: &str) -> Option<(u32, bool)> {
+        info.resolve(path).map(|loc| (loc.address, loc.global))
+    }
+
+    /// A VAR_EXTERNAL is no part of the instance: a path through it reads
+    /// the global it stands for, whatever case it is written in, from the
+    /// PROGRAM's instance, from a block in it, and from an element of an
+    /// array of blocks with or without a container of its own.
+    #[test]
+    fn a_path_through_a_var_external_reads_the_global() {
+        let info = module();
+        let total = Some((500, true));
+        assert_eq!(address(&info, "total"), total);
+        assert_eq!(address(&info, "Run.total"), total);
+        assert_eq!(address(&info, "run.TOTAL"), total);
+        assert_eq!(address(&info, "Run.c.total"), total);
+        assert_eq!(address(&info, "Run.cs[1].total"), total, "its container");
+        assert_eq!(
+            address(&info, "Run.cs[2].total"),
+            total,
+            "the array's element"
+        );
+        assert_eq!(address(&info, "Run.cs[3].total"), None, "no element 3");
+        assert_eq!(address(&info, "Run.cfg.speed"), Some((520, true)));
+        assert_eq!(address(&info, "Run.c.n"), Some((100, false)), "a member");
+        assert_eq!(address(&info, "Run.nothing"), None);
+        assert_eq!(address(&info, "Run.c.total.x"), None, "an INT has none");
+        assert_eq!(
+            info.encode_var("Run.c.total", VarValue::I16(7)),
+            Some((500, 7i16.to_le_bytes().to_vec())),
+            "forced as the global"
+        );
+    }
+
+    /// The global does not depend on which instance a pointer holds, so a
+    /// path through one reads it without reading the pointer: `^` after a
+    /// `REF_TO`, and a VAR_IN_OUT read through.
+    #[test]
+    fn a_pointer_on_the_way_is_not_read() {
+        let info = module();
+        assert_eq!(address(&info, "Run.p^.total"), Some((500, true)));
+        assert_eq!(address(&info, "Run.io.total"), Some((500, true)));
+        assert_eq!(address(&info, "Run.p.total"), None, "a REF_TO needs `^`");
+        let mut mem = vec![0u8; 1024];
+        mem[500..502].copy_from_slice(&7i16.to_le_bytes());
+        let mut live = |at: u32, size: u32| {
+            mem.get(at as usize..(at + size) as usize)
+                .map(<[u8]>::to_vec)
+        };
+        let Some(Place::Value(loc)) = info.follow("Run.p^.total", &mut live) else {
+            panic!("a value");
+        };
+        assert_eq!(
+            (loc.address, loc.decode(&mem[500..502])),
+            (500, VarValue::I16(7))
+        );
+    }
+
+    /// In a function's frame, a block among its locals reads its
+    /// VAR_EXTERNAL as the global, which the module's tables hold.
+    #[test]
+    fn a_local_block_s_var_external_is_the_global() {
+        let info = module();
+        assert_eq!(
+            info.resolve_local(0, "fb.n").map(|loc| loc.address),
+            Some(600)
+        );
+        assert_eq!(
+            info.resolve_local(0, "fb.total")
+                .map(|loc| (loc.address, loc.global)),
+            Some((500, true))
+        );
+        let mut live = |_: u32, _: u32| None;
+        assert!(matches!(
+            info.follow_local(0, "FB.Total", None, &mut live),
+            Some(Place::Value(VarLoc { address: 500, .. }))
+        ));
+        assert_eq!(info.resolve_local(1, "fb.total"), None, "no such function");
+    }
+
+    /// A table can make a global's VAR_EXTERNAL lead back to it, or a
+    /// pointer point at itself: the search ends.
+    #[test]
+    fn a_hostile_table_ends_the_search() {
+        let info = module();
+        assert_eq!(address(&info, "g.again"), None);
+        assert_eq!(address(&info, "Run.q.total"), None);
     }
 }
