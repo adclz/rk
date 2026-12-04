@@ -431,12 +431,11 @@ END_PROGRAM"#;
 /// An instance's path, a `.` and the text of a value, a lookup's name as an
 /// expression's, are the path the debug information reads it by: an editor
 /// watching the running program shows each value with no parser of its
-/// own. Each one offered in Main is read back from `Run`, its instance; an
-/// element is spelled as `debug_format::element_path` spells it. Two texts
-/// are read otherwise: a leading `THIS.` is the instance's path
-/// (`this_is_the_instance_s_path`), and a global's path is its own, which
-/// no instance holds, `total` and not `Run.total`
-/// (`a_global_is_read_by_its_own_path`).
+/// own. Each one offered in Main is read back from `Run`, its instance, the
+/// global `total` it declares `VAR_EXTERNAL` included, which `Run.total`
+/// reads (`a_var_external_is_read_through_the_instance`); an element is
+/// spelled as `debug_format::element_path` spells it. A leading `THIS.` is
+/// read otherwise: it is the instance's path (`this_is_the_instance_s_path`).
 #[rstest]
 fn the_instance_and_the_expression_are_the_debug_path(mut with_db: RootDatabase) {
     let source = r#"
@@ -459,15 +458,18 @@ VAR
     buf : ARRAY[0..9] OF INT;
     n : INT;
 END_VAR
+VAR_EXTERNAL total : INT; END_VAR
     bowl.level.value := 7;
     heater(In := 21);
     m[2][3] := 23;
     rows[1][2] := 12;
     buf[4] := 4;
     n := bowl.level.value + HEATER.OUT + m[2][3] + rows[1][2] + buf[3 + 1];
+    total := n + 1;
 END_PROGRAM
 
 CONFIGURATION Cfg
+VAR_GLOBAL total : INT; END_VAR
     RESOURCE Res ON CPU
         TASK T(INTERVAL := T#10ms, PRIORITY := 1);
         PROGRAM Run WITH T : Main;
@@ -481,7 +483,7 @@ END_CONFIGURATION"#;
     let &[file] = with_db.get_files() else {
         panic!("the program is the one file");
     };
-    let values = offered(&with_db, file, 26);
+    let values = offered(&with_db, file, 28);
     let read: Vec<(String, Option<VarValue>)> = values
         .iter()
         .map(|value| {
@@ -508,6 +510,7 @@ END_CONFIGURATION"#;
     assert_eq!(read("Run.rows[1][2]"), Some(VarValue::I16(12)));
     assert_eq!(read("Run.buf[4]"), Some(VarValue::I16(4)));
     assert_eq!(read("Run.n"), Some(VarValue::I16(88)));
+    assert_eq!(read("Run.total"), Some(VarValue::I16(89)));
 }
 
 /// `THIS.` stands for the instance the code runs on, which the debug
@@ -584,17 +587,26 @@ END_CONFIGURATION"#;
     assert_eq!(plc.read_var(&info, "Run.counter.THIS.count"), None);
 }
 
-/// A global is read by its own path, which no instance holds: the
-/// `VAR_EXTERNAL` `total` is read as `total`, and `Run.total` names
-/// nothing. A PROGRAM's located variable is read in the instance, as a
-/// member is.
+/// A `VAR_EXTERNAL` is read through the instance, as a member is: in Main,
+/// run as `Run`, `total` is `Run.total`, and in a block, `Run.counter.total`,
+/// each the global `total`, which is also its own path. An element of an
+/// array of blocks reads it too, one with a container of its own as one
+/// without: the type an array's element has names it. A PROGRAM's located
+/// variable is read in the instance as well.
 #[rstest]
-fn a_global_is_read_by_its_own_path(mut with_db: RootDatabase) {
+fn a_var_external_is_read_through_the_instance(mut with_db: RootDatabase) {
     let source = r#"
+FUNCTION_BLOCK Counter
+VAR_EXTERNAL total : INT; END_VAR
+    total := total + 1;
+END_FUNCTION_BLOCK
+
 PROGRAM Main
 VAR_EXTERNAL total : INT; END_VAR
-VAR lamp AT %QX0.0 : BOOL; END_VAR
+VAR lamp AT %QX0.0 : BOOL; counter : Counter; counters : ARRAY[1..2] OF Counter; END_VAR
     total := 4;
+    counter();
+    counters[2]();
     lamp := TRUE;
 END_PROGRAM
 
@@ -613,12 +625,39 @@ END_CONFIGURATION"#;
     let &[file] = with_db.get_files() else {
         panic!("the program is the one file");
     };
-    let values = offered(&with_db, file, 6);
-    let texts: Vec<&str> = values.iter().map(read_by).collect();
-    assert_eq!(texts, ["total", "lamp", "total", "lamp"]);
-    assert_eq!(plc.read_var(&info, "total"), Some(VarValue::I16(4)));
-    assert_eq!(plc.read_var(&info, "Run.total"), None);
-    assert_eq!(plc.read_var(&info, "Run.lamp"), Some(VarValue::Bool(true)));
+    let read = |instance: &str, stop: u32| -> Vec<(String, Option<VarValue>)> {
+        offered(&with_db, file, stop)
+            .iter()
+            .map(|value| {
+                let path = format!("{instance}.{}", read_by(value));
+                let value = plc.read_var(&info, &path);
+                (path, value)
+            })
+            .collect()
+    };
+    let six = Some(VarValue::I16(6));
+    let total = |path: &str| (path.to_string(), six.clone());
+    assert_eq!(
+        read("Run", 13),
+        [
+            total("Run.total"),
+            ("Run.lamp".to_string(), Some(VarValue::Bool(true))),
+            total("Run.total"),
+            ("Run.lamp".to_string(), Some(VarValue::Bool(true))),
+        ]
+    );
+    assert_eq!(
+        read("Run.counter", 4),
+        [
+            total("Run.counter.total"),
+            total("Run.counter.total"),
+            total("Run.counter.total"),
+        ]
+    );
+    let first = debug_format::element_path("Run.counters", 0, &[(1, 2)]);
+    for path in ["total", "Run.counters[2].total", &format!("{first}.total")] {
+        assert_eq!(plc.read_var(&info, path), six, "{path}");
+    }
 }
 
 /// An address the code writes is an expression, spelled as the located map
