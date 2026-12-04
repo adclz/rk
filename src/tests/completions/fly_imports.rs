@@ -3,7 +3,13 @@
 
 use db::RootDatabase;
 use hir::HirNodeInfo;
-use ide_proto::handlers::completions_utils::{CompletionCtx, QueryMode};
+use ide_proto::{
+    handlers::{
+        CompletionHandler, CompletionRequest,
+        completions_utils::{CompletionCtx, QueryMode},
+    },
+    walk::completion_descendant_at,
+};
 use rstest::rstest;
 
 use crate::tests::utils::{add_library_sources, add_source, find_pou_with_name, with_db};
@@ -156,11 +162,12 @@ END_FUNCTION_BLOCK
     assert!(!format!("{completions:?}").contains("USING ns;\n"));
 }
 
-/// A `{test}` FUNCTION is what the runner calls. Completing it inside
-/// production code would suggest calling it by hand, so it is offered only
-/// from another test; the plain function beside it is offered to both.
+/// A `{test}` FUNCTION is what the runner calls, and nothing names it, a
+/// test included (E1007): completion offers it nowhere, to production code
+/// or to another test, by its name or after its namespace's. The plain
+/// function beside it is offered to both.
 #[rstest]
-pub fn a_test_is_offered_only_to_another_test(mut with_db: RootDatabase) {
+pub fn no_test_is_offered(mut with_db: RootDatabase) {
     let source = r#"NAMESPACE ns
 	{test}
 	FUNCTION test_it
@@ -177,29 +184,44 @@ END_FUNCTION
 FUNCTION test_other
 END_FUNCTION
 "#;
+    let typing = r#"
+{test}
+FUNCTION test_typing
+VAR
+    x : INT;
+END_VAR
+    x := ns.
+END_FUNCTION
+"#;
 
     let file = add_source(&mut with_db, source);
+    for caller in ["production", "test_other"] {
+        let pou = find_pou_with_name(&with_db, file, caller).unwrap();
+        let mut ctx = CompletionCtx::new(0, QueryMode::Body);
+        ctx.scope_completion(pou.get_scope_id(&with_db), "", &with_db);
+        let offered = format!("{:?}", ctx.take_items());
+        assert!(
+            offered.contains("helper"),
+            "the plain function is offered to {caller}: {offered}"
+        );
+        assert!(
+            !offered.contains("test_"),
+            "no test is offered to {caller}: {offered}"
+        );
+    }
 
-    let production = find_pou_with_name(&with_db, file, "production").unwrap();
-    let mut ctx = CompletionCtx::new(0, QueryMode::Body);
-    ctx.scope_completion(production.get_scope_id(&with_db), "", &with_db);
-    let offered = format!("{:?}", ctx.take_items());
-    assert!(
-        offered.contains("helper"),
-        "the plain function is offered: {offered}"
-    );
-    assert!(
-        !offered.contains("test_it") && !offered.contains("test_other"),
-        "no test is offered to production code: {offered}"
-    );
-
-    let test = find_pou_with_name(&with_db, file, "test_other").unwrap();
-    let mut ctx = CompletionCtx::new(0, QueryMode::Body);
-    ctx.scope_completion(test.get_scope_id(&with_db), "", &with_db);
-    let offered = format!("{:?}", ctx.take_items());
-    assert!(
-        offered.contains("test_it"),
-        "a test is offered to another test: {offered}"
-    );
+    let file = add_source(&mut with_db, typing);
+    let offset = typing.find("ns.").unwrap() + "ns.".len();
+    let (node, node_key, is_last_before) =
+        completion_descendant_at(&with_db, file, offset).unwrap();
+    let req = CompletionRequest {
+        offset,
+        trigger_character: Some(".".into()),
+        query: "".into(),
+        node_index_pos: Some(node_key),
+        is_last_before,
+    };
+    let offered = format!("{:?}", node.completion(&with_db, &req).unwrap());
     assert!(offered.contains("helper"), "{offered}");
+    assert!(!offered.contains("test_it"), "{offered}");
 }
