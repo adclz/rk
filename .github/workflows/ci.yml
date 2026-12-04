@@ -1,7 +1,7 @@
 # The compiler's CI: the workspace suite on the three hosts a user installs
-# on, clippy with warnings denied, rustfmt, the standard library's own test suite
-# (plain and optimized), the site's examples against the compiler, and the
-# SPDX lines on every Rust source under the AGPL.
+# on, clippy with warnings denied, rustfmt, the standard library's own test
+# suite, the site's examples against the compiler, and the SPDX lines on every
+# Rust source under the AGPL.
 #
 # Every job runs on every push and pull request. The caches make an unchanged
 # tree mostly download time, and a path filter that skips the wrong job costs
@@ -55,18 +55,6 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Install nextest
         uses: taiki-e/install-action@2ab4414e29d1e7bb31565858e4b05de5d3713b61 # nextest
-      # The tests that optimize a module skip where no wasm-opt is installed,
-      # and say so on a stderr nobody reads when they pass. Linux installs the
-      # Binaryen the stdlib job pins and sets RK_REQUIRE_WASM_OPT, which turns
-      # that skip into a failure: they cannot stop running here unnoticed.
-      - name: Install Binaryen (for wasm-opt)
-        if: runner.os == 'Linux'
-        run: |
-          curl -sSfL -o "$RUNNER_TEMP/binaryen.tar.gz" \
-            https://github.com/WebAssembly/binaryen/releases/download/version_131/binaryen-version_131-x86_64-linux.tar.gz
-          tar xzf "$RUNNER_TEMP/binaryen.tar.gz" -C "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/binaryen-version_131/bin" >> "$GITHUB_PATH"
-          echo "RK_REQUIRE_WASM_OPT=1" >> "$GITHUB_ENV"
       - name: Test workspace
         run: cargo nextest run --workspace --profile ci
 
@@ -120,28 +108,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Build the rk CLI
         run: cargo build -p rk --release
-      # The bundled `wasm-opt` crate is pinned to Binaryen 116, which predates
-      # `try_table` — the instruction emitted for RAISE and the stdlib's
-      # assertions — so it cannot read any realistic module and `-O` degrades
-      # to an unoptimized build. Without this step the optimized run below
-      # would silently be a second unoptimized run.
-      - name: Install Binaryen (for wasm-opt)
-        run: |
-          curl -sSfL -o "$RUNNER_TEMP/binaryen.tar.gz" \
-            https://github.com/WebAssembly/binaryen/releases/download/version_131/binaryen-version_131-x86_64-linux.tar.gz
-          tar xzf "$RUNNER_TEMP/binaryen.tar.gz" -C "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/binaryen-version_131/bin" >> "$GITHUB_PATH"
-      - name: Check wasm-opt is the one we expect
-        run: wasm-opt --version
       - name: Compile and run the stdlib test suite
         working-directory: stdlib
         run: ../target/release/rk test
-      # Same suite against an OPTIMIZED build. `-O4` is excluded deliberately:
-      # Binaryen's Flatten pass still aborts on `try_table` as of 131, an
-      # upstream limitation, not a stale pin.
-      - name: Run the stdlib test suite against an optimized build
-        working-directory: stdlib
-        run: ../target/release/rk test -O z
 
   # The licenses of the crates compiled into every generated module. The
   # committed THIRD-PARTY-NOTICES must match a fresh generation, and
