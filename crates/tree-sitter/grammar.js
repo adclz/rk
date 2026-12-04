@@ -669,8 +669,8 @@ module.exports = grammar({
     // Export pragma - the annotated FUNCTION is a function a host calls,
     // under the WIT name its own name gives, or under the one given.
     // {export} or {export 'name'}
-    // Nothing else a workspace declares is exported, so an optimizer may drop
-    // what nothing calls.
+    // Nothing else a workspace declares is exported, so a build drops what
+    // nothing calls.
     // `{export}` stays one token, as {test} and {once} are: out of place it
     // is reported whole.
     export_pragma: ($) =>
