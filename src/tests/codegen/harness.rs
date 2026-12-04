@@ -999,11 +999,11 @@ fn test_build(db: &RootDatabase, mut mir: mir::MirModule) -> TestBuild {
 }
 
 /// Run the `{test}` functions of `component` on the host `rk test` runs
-/// them on, so what passes here is what passes for a user. `filter` selects
-/// by a substring of the path.
+/// them on, so what passes here is what passes for a user. `name` selects
+/// as `rk test NAME` does ([`rk::test_host::selected`]).
 pub fn run_tests(
     component: &[u8],
-    filter: Option<&str>,
+    name: Option<&str>,
 ) -> Result<Vec<debug_format::test_report::TestRecord>> {
-    rk::test_host::run_each(component, &[], filter, None, |_| {})
+    rk::test_host::run_each(component, &[], name, None, |_| {})
 }
