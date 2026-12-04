@@ -2,9 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! rk's cache directory: what it keeps between builds. Each library is
-//! there under the hash of its files, the standard library with them, the
-//! optimizer beside them, and what each workspace builds under a hash of
-//! its path.
+//! there under the hash of its files, the standard library with them, and
+//! what each workspace builds under a hash of its path.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
