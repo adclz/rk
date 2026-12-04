@@ -2654,8 +2654,8 @@ fn declarations(component: &[u8]) -> String {
         .collect()
 }
 
-/// `rk test` of the workspace `ws`, of the tests whose name holds `only`
-/// when it is given.
+/// `rk test` of the workspace `ws`, of the test named `only` when it is
+/// given.
 fn tested(ws: &Path, only: Option<&str>) -> rk::error::CliResult<()> {
     rk::run(
         ws,

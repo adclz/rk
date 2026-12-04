@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! What `rk test` writes: the component it ran, named after the project,
-//! and what a failed test wrote.
+//! what a failed test wrote, and which tests a name runs.
 
 use std::process::Command;
 
@@ -158,4 +158,59 @@ END_FUNCTION
         lines.contains(r#""output":"reading the sensor\npressure is high\n""#),
         "{lines}"
     );
+}
+
+/// A name runs the test of that whole name, in any case: what the editor's
+/// lens passes, so a click runs that test alone. A namespace's name runs
+/// every test inside it, and a name that selects no test fails the run.
+#[test]
+fn rk_test_runs_the_test_it_names() {
+    let ws = tempfile::tempdir().unwrap();
+    std::fs::write(
+        ws.path().join("config.toml"),
+        "[project]\nname = \"plant\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        ws.path().join("main.st"),
+        r#"
+{test}
+FUNCTION t_add
+END_FUNCTION
+
+{test}
+FUNCTION t_add_more
+END_FUNCTION
+
+NAMESPACE Ns
+{test}
+FUNCTION t_add
+END_FUNCTION
+END_NAMESPACE
+"#,
+    )
+    .unwrap();
+    let _builds = Builds::of(ws.path());
+    let ran = |args: &[&str]| -> Vec<String> {
+        let out = rk(args, ws.path());
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success(),
+            "{stdout}{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let mut names: Vec<String> = stdout
+            .lines()
+            .filter_map(|line| {
+                let (_, name) = line.trim().strip_prefix("PASS [")?.split_once("] ")?;
+                Some(name.to_string())
+            })
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(ran(&["test", "T_ADD"]), ["t_add"]);
+    assert_eq!(ran(&["test", "ns"]), ["Ns.t_add"]);
+    let out = rk(&["test", "t_ad"], ws.path());
+    assert!(!out.status.success(), "a part of a name selects nothing");
 }
