@@ -146,6 +146,19 @@ impl<'db> ScopeInference<'db> {
         self.recorded(|r| r.variable_for_path_expr(path))
     }
 
+    /// The STRUCT element a path step names, when it names one.
+    pub fn struct_element_for_path_expr(self, path: PathExpr<'db>) -> Option<StructElement<'db>> {
+        self.recorded(|r| r.struct_element_of_path_expr.get(&path).copied())
+    }
+
+    /// The integer an expression of the scope folds to, its names bound as
+    /// inference bound them: a literal, a CONSTANT, an operation on them.
+    pub fn const_int(self, expr: Expr<'db>) -> Option<i128> {
+        self.both()
+            .into_iter()
+            .find_map(|r| crate::hir_ty::infer::const_eval::const_int(self.db, expr, r))
+    }
+
     /// Whether a path step named a namespace rather than a value.
     pub fn path_expr_is_namespace(self, path: PathExpr<'db>) -> bool {
         self.both().iter().any(|r| r.path_expr_is_namespace(path))
@@ -615,6 +628,11 @@ pub struct BodyInferenceResult<'db> {
     /// the name a second time.
     pub(crate) variable_of_path_expr: FxHashMap<PathExpr<'db>, VariableDecl<'db>>,
 
+    /// The STRUCT element each field step resolved to, kept for the same
+    /// reason: a partial access types its path's last step as the slice, so
+    /// `bowl.flags` in `bowl.flags.%X1` is typed BOOL, not as the element.
+    pub(crate) struct_element_of_path_expr: FxHashMap<PathExpr<'db>, StructElement<'db>>,
+
     /// The path steps that named a NAMESPACE on the way to a fully-qualified
     /// item. A namespace is not a value, so it has no type to record, and
     /// without this the `Std` in `Std.Convert.X` is indistinguishable from a
@@ -761,6 +779,7 @@ impl<'db> BodyInferenceResult<'db> {
             case_label_value: FxHashMap::default(),
             type_of_path_expr: FxHashMap::default(),
             variable_of_path_expr: FxHashMap::default(),
+            struct_element_of_path_expr: FxHashMap::default(),
             namespace_of_path_expr: FxHashSet::default(),
             path_expr_adjustments: FxHashMap::default(),
             indexed_arrays: FxHashMap::default(),

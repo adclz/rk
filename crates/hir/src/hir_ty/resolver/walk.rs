@@ -647,6 +647,7 @@ impl<'db> Type<'db> {
             FieldLookup::StructElement(field) => {
                 let ty = Type::StructElement(field);
                 ctx.type_of_path_expr.insert(expr, ty);
+                ctx.struct_element_of_path_expr.insert(expr, field);
                 place.current_typ = ty;
                 place.current_path = expr;
             }
