@@ -180,7 +180,7 @@ impl<'db> DefinitionHandler<'db> for PathExpr<'db> {
         db: &'db dyn WorkspaceDataBase,
         offset: usize,
     ) -> Option<GotoDefinitionResponse> {
-        let ty = self.infer(db);
+        let ty = crate::hir_node::named_by_step(db, *self);
         // The resource or the instance a VAR_CONFIG path starts with.
         if ty.is_never()
             && let Some(step) = crate::hir_node::config_path_step(db, *self)

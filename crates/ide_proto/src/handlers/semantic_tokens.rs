@@ -261,7 +261,13 @@ impl<'db> SemanticTokensHandler<'db> for PathExpr<'db> {
             push_span(db, builder, file, span, variable_kind(db, var));
             return;
         }
-        semantic_tokens_for_type(db, self.infer(db), builder, span, file);
+        semantic_tokens_for_type(
+            db,
+            crate::hir_node::named_by_step(db, *self),
+            builder,
+            span,
+            file,
+        );
     }
 }
 

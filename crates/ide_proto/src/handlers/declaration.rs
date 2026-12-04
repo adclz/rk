@@ -86,7 +86,7 @@ impl<'db> DeclarationHandler<'db> for BeginPathExpr<'db> {
 
 impl<'db> DeclarationHandler<'db> for PathExpr<'db> {
     fn declaration(&'db self, db: &'db dyn WorkspaceDataBase) -> Option<GotoDeclarationResponse> {
-        self.infer(db).declaration(db)
+        crate::hir_node::named_by_step(db, *self).declaration(db)
     }
 }
 
@@ -112,6 +112,7 @@ impl<'db> DeclarationHandler<'db> for Type<'db> {
     fn declaration(&'db self, db: &'db dyn WorkspaceDataBase) -> Option<GotoDeclarationResponse> {
         match self {
             Type::Variable((var, _multibits)) => var.declaration(db),
+            Type::StructElement(element) => element.declaration(db),
             _ => None,
         }
     }
