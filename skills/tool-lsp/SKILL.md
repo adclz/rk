@@ -85,8 +85,8 @@ A symbol declared in the library is refused rather than renamed: the edit could 
 `textDocument/inlayHint` End-marker labels (`FUNCTION_BLOCK Motor` on `END_FUNCTION_BLOCK`), parameter names on positional call arguments, and element types in struct initializers.
 
 `textDocument/inlineValue` Where a debugger or a view of the running program shows values, for the innermost POU or METHOD holding `stoppedLocation`, from its first line to the stop's; a FUNCTION_BLOCK's METHODs are left out of its body's answer, each asked for on its own.
-A variable of the frame named alone (a FUNCTION's or a METHOD's own, a VAR_TEMP) is an `InlineValueVariableLookup`; a chain, wherever its first name lives, and a variable with storage (a member, a global) are `InlineValueEvaluatableExpression`s, since a client never splits a lookup's name on dots.
-Either covers the whole chain, spelled as declared: `HEATER.OUT` is `heater.Out`, `buf[LIMIT + 1]` is `buf[4]`, `m[2][3]` is `m[2, 3]`, `w.%X3` is `w`.
+A name alone is an `InlineValueVariableLookup`; a chain, and an address the code writes, are `InlineValueEvaluatableExpression`s, since a client never splits a lookup's name on dots.
+Either covers the whole chain, spelled as declared: `HEATER.OUT` is `heater.Out`, `buf[LIMIT + 1]` is `buf[4]`, `m[2][3]` is `m[2, 3]`, `w.%X3` is `w`, `%ix0.1` is `%IX0.1`.
 An instance, a STRUCT, an array, an index that does not fold and a namespace's constant show nothing.
 
 `textDocument/semanticTokens/full` and `/range` The legend has 13 token types (`namespace`, `function`, `method`, `interface`, `class`, `struct`, `enum`, `enumMember`, `event`, `variable`, `parameter`, `property`, `type`) and no modifiers.

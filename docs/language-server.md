@@ -78,10 +78,11 @@ Each value is one of the protocol's two kinds:
 
 | Kind | Given for | What the client reads |
 | --- | --- | --- |
-| `InlineValueVariableLookup` | A variable of the frame named alone: a FUNCTION's or a METHOD's own, and a VAR_TEMP. | `variableName`, among the stopped frame's variables. `caseSensitiveLookup` is false. |
-| `InlineValueEvaluatableExpression` | A chain, wherever its first name lives, and a variable with storage named alone: a member of an instance, or a global. | `expression`, evaluated in the stopped frame, or read while the program runs. |
+| `InlineValueVariableLookup` | A name alone: a variable of the frame, a member, a global. | `variableName`, among the variables the stopped frame shows. `caseSensitiveLookup` is false. |
+| `InlineValueEvaluatableExpression` | A chain, and an address the code writes. | `expression`, evaluated in the stopped frame. |
 
-A client matches a lookup's name with the frame's variables and does not split it on dots, so a chain is always an expression: `p.x` of a FUNCTION's own `p` too.
+A client matches a lookup's name with the frame's variables and does not split it on dots, so a chain is an expression, `p.x` of a FUNCTION's own `p` too.
+An editor that shows the running program reads both kinds the same way, below.
 
 ```iecst
 FUNCTION_BLOCK Counter
@@ -108,9 +109,11 @@ A value covers its whole chain, and spells each step as it is declared, whatever
 | `rows[1][2]`, with `rows` an array of arrays | `rows[1][2]` |
 | `w.%X3` | `w` |
 | `THIS^.count` | `THIS.count` |
+| `%ix0.1` | `%IX0.1` |
 
 An index that folds to a constant names its element, written as `debug_format::element_path` writes one: one list of subscripts per array.
 `THIS.` is kept, because in a METHOD `count` alone could be one of the METHOD's own variables.
+An address is spelled as the module's `located-map` section spells it ([direct variables](direct-variables.md)): in capitals, with the size letter a bit may leave out written in.
 
 These show no value:
 
@@ -119,9 +122,11 @@ These show no value:
 - **An index outside its array.**
 - **A namespace's constant**, which has no storage: its value is folded where it is read, as its hover shows.
 
-For a running program, an expression whose first name is a member is read in the instance the code runs on.
-The instance's path, a `.` and the expression are the path the [debug symbols](debug-symbols.md) give the value: `count` in the instance `Run.counter` is `Run.counter.count`.
+For a running program, a value whose first name is a member is read in the instance the code runs on, whichever its kind.
+The instance's path, a `.` and the text are the path the [debug symbols](debug-symbols.md) give the value: `count` in the instance `Run.counter` is `Run.counter.count`.
 A leading `THIS.` stands for the instance, so the client puts the instance's path in its place: `THIS.count` is `Run.counter.count` too.
 A PROGRAM's located variable, `lamp AT %QX0.0`, is read in the instance as a member is: `Run.lamp`.
-A global's expression is its own path, which no instance holds: `total`, declared `VAR_EXTERNAL` in `Run`, is read as `total`, and `Run.total` names nothing.
-A chain from a variable of the frame, `p.x` of a FUNCTION's own `p`, exists only while the call runs, so only a debugger reads it.
+A global's path is its own, which no instance holds: `total`, declared `VAR_EXTERNAL` in `Run`, is read as `total`, and `Run.total` names nothing.
+So is an address's: `%IX0.1` is read as `%IX0.1`.
+A FUNCTION's and a METHOD's variables, and a VAR_TEMP, live in the frame of a call, which only a debugger reads, and so does a chain from one of them, `p.x` of a FUNCTION's own `p`; a `VAR_EXTERNAL` is its global, wherever it is declared.
+The outline lists a FUNCTION's and a METHOD's variables as its children (`textDocument/documentSymbol`), its `VAR_EXTERNAL`s among them, which tells them from the members of the block.
