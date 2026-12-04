@@ -151,9 +151,8 @@ END_FUNCTION
 }
 
 /// The names are the ones `rk test` prints and finds a test by: the paths
-/// of the manifest lowering writes, an overload's signature included
-/// (`check$:INT`), and the same tests. A library's are in neither: `rk
-/// test` leaves them out of a program.
+/// of the manifest lowering writes, and the same tests. A library's are in
+/// neither: `rk test` leaves them out of a program.
 #[rstest]
 fn the_tests_are_named_as_rk_test_names_them(mut with_db: RootDatabase) {
     add_library_sources(
@@ -170,11 +169,6 @@ END_FUNCTION
 {test}
 FUNCTION check : INT
     check := 1;
-END_FUNCTION
-
-{test}
-FUNCTION check : REAL
-    check := 1.0;
 END_FUNCTION
 
 NAMESPACE Plant.Line
@@ -204,12 +198,7 @@ END_NAMESPACE
         .collect();
     assert_eq!(
         listed,
-        [
-            "check$:INT",
-            "check$:REAL",
-            "Plant.Line.test_conveyor",
-            "Plant.test_pump"
-        ]
+        ["check", "Plant.Line.test_conveyor", "Plant.test_pump"]
     );
     let mut manifest: Vec<String> = lower_workspace(&with_db)
         .test_manifest
@@ -221,6 +210,45 @@ END_NAMESPACE
     let mut sorted = listed.clone();
     sorted.sort();
     assert_eq!(sorted, manifest);
+}
+
+/// A test FUNCTION with an overload, which E1519 refuses, is not listed.
+/// The overload may be declared in another file: the test leaves the list
+/// when that file comes.
+#[rstest]
+fn an_overloaded_test_is_not_listed(mut with_db: RootDatabase) {
+    let file = add_source(
+        &mut with_db,
+        r#"
+{test}
+FUNCTION test_level
+END_FUNCTION
+
+{test}
+FUNCTION test_run
+END_FUNCTION
+"#,
+    );
+    assert_eq!(
+        names_and_kinds(&tests_of_file(&with_db, file)),
+        [
+            ("test_level", TestKind::Function),
+            ("test_run", TestKind::Function)
+        ]
+    );
+    add_source(
+        &mut with_db,
+        r#"
+FUNCTION test_level : INT
+VAR_INPUT x : INT; END_VAR
+    test_level := x;
+END_FUNCTION
+"#,
+    );
+    assert_eq!(
+        names_and_kinds(&tests_of_file(&with_db, file)),
+        [("test_run", TestKind::Function)]
+    );
 }
 
 /// The workspace's tests come file by file, in the order of the files'
