@@ -42,8 +42,11 @@ They need the standard library: if `rk env stdlib` prints nothing, the run stops
 
 ## Usage
 
-`[TEST_NAME]` Run tests whose name contains this.
-A namespaced test is matched by its path, `Ns1.Ns2.TestName`.
+`[TEST_NAME]` Run the test of this name, in any case: the name `rk test` prints.
+A namespaced test is named by its path, `Ns1.Ns2.TestName`, and a namespace's name runs every test inside it: `rk test Ns1` runs those of `Ns1.Ns2` too.
+An overloaded test FUNCTION is named with its signature, `check$:INT`, and its name alone, `check`, runs every overload.
+A test comes before a namespace of the same name, which the name of a test runs alone.
+A name that selects no test fails the run: a part of a name selects nothing.
 
 `--timeout <TIMEOUT>` How long one test may run, e.g. `30s`, `500ms`; 5 s by default.
 Each call of a test has that time to return, and a test FUNCTION_BLOCK that time to set its `DONE`: one still running then fails with the number of cycles it ran.

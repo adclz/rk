@@ -86,11 +86,11 @@ FUNCTION test_next
 END_FUNCTION
 ```
 
-Then run every test, or the ones whose name contains a word:
+Then run every test, or one by its name:
 
 ```sh
 rk test
-rk test next
+rk test test_next
 ```
 
 ## Compile it

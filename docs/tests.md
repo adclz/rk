@@ -163,7 +163,7 @@ All three use [overloading](overloading.md) so they can be used with all element
 __Every test gets fresh instances, so tests never leak state into each other.__
 
 >[!TIP]
-> A test can be selected by its qualified path in the workspace, or by any part of it.
+> A test can be selected by its qualified path in the workspace, and the tests of a namespace by the namespace's.
 > ```st
 >   NAMESPACE Ns1
 >       NAMESPACE Tests
@@ -181,4 +181,4 @@ __Every test gets fresh instances, so tests never leak state into each other.__
 > 
 >  `rk test Ns1.Tests.MyTest`
 >
-> The name is matched as a substring, so `rk test Tests` runs every test of that namespace.
+> The name is matched whole, in any case, so it runs that test alone, and `rk test Ns1.Tests` runs every test of that namespace.
