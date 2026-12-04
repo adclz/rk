@@ -89,8 +89,20 @@
       {
         "command": "rk.runTest",
         "title": "rk: Run Test"
+      },
+      {
+        "command": "rk.tests",
+        "title": "rk: List Tests"
       }
     ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "rk.tests",
+          "when": "false"
+        }
+      ]
+    },
     "taskDefinitions": [
       {
         "type": "rk",
