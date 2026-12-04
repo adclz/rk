@@ -103,8 +103,12 @@ A `PROGRAM` answers outgoing calls and never appears as an incoming one: a `TASK
 On an interface METHOD it returns the same-named method of every POU implementing that interface, which is the question a reader actually has there.
 Returns `null` on anything else.
 
-`textDocument/codeLens` Two lenses only: an implementation count on a `CLASS`/`INTERFACE`, and a run action on a `{test}` POU.
+`textDocument/codeLens` Two lenses only: an implementation count on a `CLASS`/`INTERFACE`, and a run action on the `{test}` of each test `rk test` runs.
 Both are `Command`s addressed to VSCode extension commands (`rk.showImplementations`, `rk.runTest`), useless to another client.
+
+`rk/tests` rk's own request: the tests `rk test` runs, of one document (`{"textDocument": {"uri": …}}`) or, with no params, of the whole workspace.
+Each has the name `rk test` prints (`Plant.test_valve`, and `check$:INT` for an overload), its `kind` (`function` or `functionBlock`), its `uri`, a `range` from its `{test}` to its end and a `selectionRange` on its name.
+A `{test}` that `E1503` refuses is not listed, which a search for `{test}` cannot tell.
 
 `textDocument/signatureHelp` The callee's label with input/output/inout parameters and the active one.
 It resolves in every body: `FUNCTION`, `FUNCTION_BLOCK`, `METHOD` and `PROGRAM`.
@@ -148,3 +152,4 @@ vim.lsp.start({
 
 The VSCode extension adds what the protocol does not carry: it copies the built binary to `vscode/server/bin/`, owns the two code lens commands, and consumes a custom `rk/serverStatus` notification for its status bar.
 Another client sees that notification and can drop it.
+The repository's `docs/language-server.md` describes both of rk's own messages.
