@@ -237,16 +237,27 @@ fn a_struct_is_laid_out_as_the_canonical_abi_lays_out_a_record(mut with_db: db::
         .collect();
     canonical.sort();
 
-    // The table describes a STRUCT where an array's elements need it, which
-    // is why the program holds arrays of them.
+    // The table describes each STRUCT a container or an array's elements
+    // have, and the program's instance, which is no record.
     let (_, wasm) = compile_to_mir_and_wasm(&mut with_db, source);
     let table = DebugSymbols::from_msgpack(expect_section(&wasm, DEBUG_SYMBOLS_SECTION))
         .expect("a debug symbol table");
+    let program = table
+        .containers
+        .iter()
+        .find(|c| c.path == "P1")
+        .and_then(|c| c.ty)
+        .expect("the instance's type");
     let mut laid_out: Vec<String> = table
         .types
         .iter()
-        .filter_map(|ty| {
-            let TypeDesc::Struct { name, size, fields } = ty else {
+        .enumerate()
+        .filter(|(id, _)| *id as u32 != program)
+        .filter_map(|(_, ty)| {
+            let TypeDesc::Struct {
+                name, size, fields, ..
+            } = ty
+            else {
                 return None;
             };
             let fields: Vec<String> = fields

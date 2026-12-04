@@ -809,7 +809,10 @@ fn aggregate_elements_resolve_through_the_type_table(mut with_db: db::RootDataba
     let elem_id = arr
         .elem_type
         .expect("v5: aggregate element carries a TypeId") as usize;
-    let debug_format::TypeDesc::Struct { name, size, fields } = &table.types[elem_id] else {
+    let debug_format::TypeDesc::Struct {
+        name, size, fields, ..
+    } = &table.types[elem_id]
+    else {
         panic!(
             "Pt should be described as a struct, got {:?}",
             table.types[elem_id]
@@ -1041,6 +1044,88 @@ fn a_frame_s_locals_read_through_debug_info(mut with_db: db::RootDatabase) {
     assert_eq!(info.resolve("recs[12].n"), None, "not a module path");
 }
 
+/// An instance's type names the VAR_EXTERNALs of its POU, a base's first,
+/// each with the path of the global it stands for, and each container gives
+/// its type: `Run.d.total` reads the global `total`, written in any case. A
+/// METHOD's VAR_EXTERNAL is its frame's, no name of the instance, and so is a
+/// global the PROGRAM reads by its bare name with no VAR_EXTERNAL (L0118). A
+/// block in a FUNCTION's frame reads the same way, its type in the frames'
+/// table.
+#[rstest]
+fn an_instance_names_its_var_externals(mut with_db: db::RootDatabase) {
+    let source = r#"
+FUNCTION_BLOCK Base
+VAR_EXTERNAL total : INT; END_VAR
+METHOD Bump
+VAR_EXTERNAL limit : INT; END_VAR
+    total := limit;
+END_METHOD
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK Derived EXTENDS Base
+VAR_EXTERNAL Count : INT; END_VAR
+END_FUNCTION_BLOCK
+
+FUNCTION tally : INT
+VAR c : Derived; END_VAR
+    c.Bump();
+    tally := 0;
+END_FUNCTION
+
+PROGRAM Main
+VAR d : Derived; n : INT; END_VAR
+    d.Bump();
+    n := tally() + limit;
+END_PROGRAM
+
+CONFIGURATION Cfg
+VAR_GLOBAL total : INT := 3; count : INT := 4; limit : INT := 9; END_VAR
+    RESOURCE Res ON CPU
+        TASK T(INTERVAL := T#10ms, PRIORITY := 1);
+        PROGRAM Run WITH T : Main;
+    END_RESOURCE
+END_CONFIGURATION
+"#;
+    let (_mir, wasm) = compile_to_mir_and_wasm(&mut with_db, source);
+    let table = read_debug_symbols(&wasm);
+    let ty = table
+        .containers
+        .iter()
+        .find(|c| c.path == "Run.d")
+        .and_then(|c| c.ty)
+        .expect("the block's container gives its type");
+    let debug_format::TypeDesc::Struct { externals, .. } = &table.types[ty as usize] else {
+        panic!("an instance's type: {:?}", table.types[ty as usize]);
+    };
+    let externals: Vec<(&str, &str)> = externals
+        .iter()
+        .map(|e| (e.name.as_str(), e.global.as_str()))
+        .collect();
+    assert_eq!(externals, [("total", "total"), ("Count", "count")]);
+
+    let mut plc = TestPlc::load(&wasm).expect("load");
+    plc.run(1).expect("scan");
+    let info = DebugInfo::from_wasm(&wasm);
+    assert_eq!(plc.read_var(&info, "Run.d.total"), Some(VarValue::I16(9)));
+    assert_eq!(plc.read_var(&info, "run.D.COUNT"), Some(VarValue::I16(4)));
+    assert_eq!(plc.read_var(&info, "Run.d.limit"), None);
+    assert_eq!(plc.read_var(&info, "Run.limit"), None);
+    assert_eq!(plc.read_var(&info, "limit"), Some(VarValue::I16(9)));
+
+    let funcs =
+        debug_format::DebugFunctions::from_msgpack(super::expect_section(&wasm, "debug-functions"))
+            .unwrap();
+    let tally = funcs
+        .functions
+        .iter()
+        .find(|f| f.name == "tally")
+        .expect("tally is named")
+        .defined_index;
+    let global = info.resolve("total").expect("the global");
+    assert_eq!(info.resolve_local(tally, "c.total"), Some(global));
+    assert_eq!(info.resolve_local(tally, "c.limit"), None);
+}
+
 /// The artifact cost of an array is its DESCRIPTOR, not its length.
 ///
 /// An `ARRAY[0..4999] OF DINT` used to spend ~22 KB — 98% of the module — on
@@ -1075,9 +1160,11 @@ END_CONFIGURATION
     let ten = section_size("a : ARRAY[0..9] OF DINT;");
     let five_thousand = section_size("a : ARRAY[0..4999] OF DINT;");
     // Not byte-identical (msgpack spends a couple more bytes writing `4999`
-    // than `9`), but within a fixed slack — never per-element.
+    // than `9`, in the descriptor and in the program's type, which gives the
+    // bounds, the size and the offset of `n` again), but within a fixed
+    // slack — never per-element.
     assert!(
-        five_thousand <= ten + 8,
+        five_thousand <= ten + 16,
         "5000 elements must not cost more than 10 plus integer-width slack: \
          {ten} vs {five_thousand}"
     );
@@ -1371,12 +1458,14 @@ fn a_container_table_without_types_degrades_and_says_so() {
                 address: 64,
                 global: false,
                 type_name: String::new(),
+                ty: None,
             },
             ContainerSym {
                 path: "P1.belt".into(),
                 address: 64,
                 global: false,
                 type_name: String::new(),
+                ty: None,
             },
         ],
         pointers: vec![],
