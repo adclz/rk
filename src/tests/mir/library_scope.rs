@@ -131,10 +131,10 @@ END_CONFIGURATION
 
 // ── What a module EXPORTS ─────────────────────────────────────────────────
 //
-// An export is a root: an optimizer keeps whatever a host could call. With
-// every POU exported, and the standard library's 341 tests lowered into every
-// module, a one-line program compiled to 128 KB and Binaryen could remove none
-// of it. A FUNCTION is exported when it says so, with `{export}`.
+// An export is a root: a build keeps whatever a host could call. With every
+// POU exported, and the standard library's 341 tests lowered into every
+// module, a one-line program compiled to 128 KB, none of it removable. A
+// FUNCTION is exported when it says so, with `{export}`.
 
 /// A library with a helper the workspace calls, a FUNCTION of its own it
 /// wants a host to reach, and a test.
@@ -297,19 +297,14 @@ fn a_librarys_tests_are_not_lowered(mut with_db: RootDatabase) {
     assert_eq!(listed, vec!["ws_test"]);
 }
 
-/// What the module exports, in each profile. A release is what a plant runs:
-/// its tests are still lowered, which keeps the memory layout equal to the
-/// debug build's, but none is exported and none is listed, so the optimizer
-/// is free to remove them.
+/// What the module exports: the workspace's test is one of them, listed in
+/// the test manifest; the library's is not lowered.
 #[rstest]
-fn a_release_exports_no_test_and_lists_none(mut with_db: RootDatabase) {
+fn the_module_exports_the_workspace_s_test_and_lists_it(mut with_db: RootDatabase) {
     let module = lower_with_library(&mut with_db, LIBRARY_WITH_A_TEST, WORKSPACE_WITH_A_TEST);
-    let debug = wasm_codegen::generate_wasm(&with_db, &module).finish();
-    let release =
-        wasm_codegen::generate_wasm_profile(&with_db, &module, wasm_codegen::Profile::Release)
-            .finish();
+    let wasm = wasm_codegen::generate_wasm(&with_db, &module).finish();
 
-    let (exports, sections) = exports_and_sections(&debug);
+    let (exports, sections) = exports_and_sections(&wasm);
     // Each `{export}` FUNCTION twice: under its own name, and as the
     // component exports it, `<interface>#<WIT name>`.
     assert_eq!(
@@ -325,22 +320,6 @@ fn a_release_exports_no_test_and_lists_none(mut with_db: RootDatabase) {
     );
     assert!(
         sections.contains(&"test-manifest".to_string()),
-        "{sections:?}"
-    );
-
-    let (exports, sections) = exports_and_sections(&release);
-    assert_eq!(
-        exports,
-        [
-            "Main$__body__",
-            "Std.LibEntry",
-            "Twice",
-            "std#std-libentry",
-            "std#twice"
-        ]
-    );
-    assert!(
-        !sections.contains(&"test-manifest".to_string()),
         "{sections:?}"
     );
 }

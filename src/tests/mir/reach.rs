@@ -18,8 +18,7 @@ use crate::tests::utils::{add_sources, assert_workspace_is_clean, lower_workspac
 /// What `sources` keep once lowered: each import by its module and name,
 /// with the longest list a call keeps when it gives one, each function by
 /// its name, `export` for a root, a function lowering marks for export (a
-/// test is one in both profiles, which codegen leaves unexported in a
-/// release build). The numbers are checked on the way, imports first, each
+/// test is one). The numbers are checked on the way, imports first, each
 /// name finding its own function and none left over, and so is each kept
 /// import's longest list, the one it had before the pass.
 fn kept(db: &mut RootDatabase, sources: &[&str]) -> String {
@@ -128,8 +127,7 @@ fn what_no_export_reaches_is_dropped(mut with_db: RootDatabase) {
     ");
 }
 
-/// A FUNCTION only a test calls stays, since a test is a root: exported in
-/// a debug build, and left to Binaryen in a release one, as before.
+/// A FUNCTION only a test calls stays, since a test is a root.
 #[rstest]
 fn a_function_only_a_test_calls_stays(mut with_db: RootDatabase) {
     let source = r#"
