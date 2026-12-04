@@ -794,41 +794,6 @@ fn a_single_reads_a_global_of_another_fragment(mut with_db: db::RootDatabase) {
     assert_eq!(count(&plc, &info, "Runs.n"), 1);
 }
 
-/// Optimizing keeps what a host reads: the program's writes to the bit, which
-/// nothing in the module reads back, and the section naming it.
-#[rstest]
-fn an_optimized_module_keeps_what_a_single_reads(mut with_db: db::RootDatabase) {
-    let source = r#"
-        PROGRAM Source
-        VAR_OUTPUT done : BOOL; END_VAR
-        VAR ticks : DINT; END_VAR
-            ticks := ticks + 1;
-            done := ticks = 2;
-        END_PROGRAM
-        PROGRAM Count VAR_OUTPUT n : DINT; END_VAR n := n + 1; END_PROGRAM
-        CONFIGURATION Cfg
-            RESOURCE Res ON CPU
-                TASK Base(INTERVAL := T#10ms, PRIORITY := 0);
-                TASK Ev(SINGLE := P1.done, PRIORITY := 1);
-                PROGRAM P1 WITH Base : Source;
-                PROGRAM Runs WITH Ev : Count;
-            END_RESOURCE
-        END_CONFIGURATION
-    "#;
-    if !crate::tests::utils::wasm_opt_installed() {
-        crate::tests::utils::skip_without_wasm_opt("a SINGLE in an optimized module");
-        return;
-    }
-    let (wasm, manifest, info, _plc) = load(&mut with_db, source);
-    let optimized = rk::compiler::optimize_wasm(wasm.clone(), Some("2"), false);
-    assert_ne!(optimized, wasm, "wasm-opt rewrote the module");
-    let section = super::expect_section(&optimized, debug_format::SCHEDULE_SECTION);
-    assert_eq!(ScheduleManifest::from_msgpack(section).unwrap(), manifest);
-    let mut plc = TestPlc::load(&optimized).expect("load");
-    plc.run(5).expect("scans");
-    assert_eq!(count(&plc, &info, "Runs.n"), 1);
-}
-
 /// The whole rule: an edge runs the task, a period only while the bit stands
 /// at FALSE, and the two together are one run.
 #[rstest]

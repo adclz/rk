@@ -5,41 +5,17 @@
 //! lands in the handler with its message, the checks the compiler inserts
 //! included, the cleanup runs on every way out, and the stack of recursive
 //! calls is put back where the `__TRY` found it.
-//!
-//! What a test computes through [`call`] it computes again at each level of
-//! the optimizer, where a wasm-opt is installed.
 
 use crate::tests::codegen::{
     TestPlc, compile_tests, compile_to_mir_and_wasm, compile_to_wasm, compile_with_libraries,
     execute_wasm, run_tests, with_db,
 };
-use crate::tests::utils::{skip_without_wasm_opt, wasm_opt_installed};
 use debug_format::{DebugInfo, VarValue};
 use rstest::*;
 
-/// What `name` of `wasm` returns for `params`: as built, and as each level
-/// of the optimizer leaves the module, which has to return the same. The
-/// jumps out of a `__TRY` with a `__FINALLY` are the control flow the
-/// optimizer has the most to rewrite.
-fn call<P>(wasm: &[u8], name: &str, params: P) -> i32
-where
-    P: wasmtime::WasmParams + Copy,
-{
-    let built = execute_wasm::<P, i32>(wasm, name, params);
-    if !wasm_opt_installed() {
-        skip_without_wasm_opt("the optimized module");
-        return built;
-    }
-    for level in ["1", "3", "s", "z"] {
-        let optimized = rk::compiler::optimize_wasm_release(wasm.to_vec(), level, false)
-            .unwrap_or_else(|e| panic!("-O{level}: {e}"));
-        assert_eq!(
-            execute_wasm::<P, i32>(&optimized, name, params),
-            built,
-            "-O{level}"
-        );
-    }
-    built
+/// What `name` of `wasm` returns for `params`.
+fn call<P: wasmtime::WasmParams>(wasm: &[u8], name: &str, params: P) -> i32 {
+    execute_wasm::<P, i32>(wasm, name, params)
 }
 
 /// `run : DINT` of `source`, which raises nothing the host sees.

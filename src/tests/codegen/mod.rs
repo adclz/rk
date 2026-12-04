@@ -51,7 +51,6 @@ mod move_map;
 mod namespace_constants;
 mod namespaces;
 mod overloads;
-mod profile_swap;
 mod recursion;
 mod ref_to;
 mod references;

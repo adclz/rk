@@ -449,22 +449,6 @@ fn a_test_runs_by_its_place_in_the_manifest(mut with_db: db::RootDatabase) {
     assert_eq!(plc.run_test(2), Err(TestError::NoSuchTest));
 }
 
-/// A release runs no test: it keeps none.
-#[rstest]
-fn a_release_runs_no_test(mut with_db: db::RootDatabase) {
-    let source = r#"
-        {test}
-        FUNCTION test_passes
-        END_FUNCTION
-    "#;
-    let (mir, _) = compile_to_mir_and_wasm(&mut with_db, source);
-    let release =
-        wasm_codegen::generate_wasm_profile(&with_db, &mir, wasm_codegen::Profile::Release)
-            .finish();
-    let mut plc = Plc::load(&release);
-    assert_eq!(plc.run_test(0), Err(TestError::NoSuchTest));
-}
-
 /// `cabi_realloc` hands out the scratch piece by piece, as large as the
 /// largest list a function of the interface takes and a page more for what
 /// is too long, and a function that takes a list starts it over. What does

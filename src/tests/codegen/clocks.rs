@@ -86,7 +86,7 @@ impl Readings {
         if let Some(zone) = zone {
             rk::test_host::wire_zone(&mut linker, TIMEZONE, zone).unwrap();
         }
-        // What the clocks do not read, a debug build imports too: it traps.
+        // What the clocks do not read, the module imports too: it traps.
         linker
             .define_unknown_imports_as_traps(&self.module)
             .unwrap();

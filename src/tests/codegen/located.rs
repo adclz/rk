@@ -10,7 +10,7 @@ use rstest::*;
 
 /// An export name appears verbatim in the module's export section, so a byte
 /// search answers whether the band was emitted at all — which is the point of
-/// gating the exports: an export is a root the optimizer cannot remove.
+/// gating the exports: an export stays in the module.
 fn exports(wasm: &[u8], name: &str) -> bool {
     wasm.windows(name.len()).any(|w| w == name.as_bytes())
 }
@@ -177,9 +177,9 @@ fn a_band_is_ordered_by_address_not_by_declaration(mut with_db: db::RootDatabase
     );
 }
 
-/// A workspace with no located variable exports no band at all: an export is
-/// a root the optimizer cannot remove, and a module with no I/O must not pay
-/// for six of them.
+/// A workspace with no located variable exports no band at all: an export
+/// stays in the module, and a module with no I/O must not pay for six of
+/// them.
 #[rstest]
 fn no_located_variable_exports_no_band(mut with_db: db::RootDatabase) {
     let source = r#"

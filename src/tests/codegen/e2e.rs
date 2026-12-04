@@ -311,12 +311,10 @@ END_FUNCTION
 }
 
 /// A `RETURN` leaves a test as reaching its end does, wherever it stands and whatever
-/// the test's result, through the optimizer too. It built an invalid module: the
-/// wrapper returns the address of its result area, and a RETURN left nothing.
+/// the test's result. It built an invalid module: the wrapper returns the address of
+/// its result area, and a RETURN left nothing.
 #[rstest]
 fn test_e2e_a_return_ends_a_test(mut with_db: db::RootDatabase) {
-    use crate::tests::utils::{skip_without_wasm_opt, wasm_opt_installed};
-
     let source = r#"
 TYPE Pair : STRUCT a : INT; b : INT; END_STRUCT; END_TYPE
 
@@ -429,35 +427,20 @@ END_FUNCTION
     __END_TRY;
 END_FUNCTION
 "#;
-    let assert_results = |wasm: &[u8], built: &str| {
-        let results = crate::tests::codegen::run_tests(wasm, None).expect("run tests");
-        assert_eq!(results.len(), 14, "{built}");
-        let mut failed: Vec<_> = results
-            .iter()
-            .filter(|r| !r.passed())
-            .map(|r| (r.name.as_str(), reported_failure(r)))
-            .collect();
-        failed.sort_unstable();
-        assert_eq!(
-            failed,
-            [
-                ("fails_before_its_return", "reached"),
-                ("fails_in_its_finally", "from the finally"),
-            ],
-            "{built}"
-        );
-    };
-
     let build = super::compile_tests(&mut with_db, source);
-    assert_results(&build.component, "as built");
-
-    if !wasm_opt_installed() {
-        skip_without_wasm_opt("a RETURN in an optimized test");
-        return;
-    }
-    for level in ["1", "3", "4", "s", "z"] {
-        let optimized = rk::compiler::optimize_wasm_release(build.core.clone(), level, false)
-            .unwrap_or_else(|e| panic!("-O{level}: {e}"));
-        assert_results(&build.wrap(&optimized), level);
-    }
+    let results = crate::tests::codegen::run_tests(&build.component, None).expect("run tests");
+    assert_eq!(results.len(), 14);
+    let mut failed: Vec<_> = results
+        .iter()
+        .filter(|r| !r.passed())
+        .map(|r| (r.name.as_str(), reported_failure(r)))
+        .collect();
+    failed.sort_unstable();
+    assert_eq!(
+        failed,
+        [
+            ("fails_before_its_return", "reached"),
+            ("fails_in_its_finally", "from the finally"),
+        ]
+    );
 }
