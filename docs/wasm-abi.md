@@ -1,6 +1,6 @@
 # WASM ABI
 
-A workspace compiles to one component, named after the project: `rk compile` writes `debug/plant.wasm` for the project `plant`, and `release/plant.wasm` with `--release`, in the workspace's build folder, in rk's cache (`rk env build`).
+A workspace compiles to one component, named after the project: `rk compile` writes `plant.wasm` for the project `plant`, in the workspace's build folder, in rk's cache (`rk env build`).
 The component carries the types of everything it imports and exports, so rk writes no WIT beside it.
 A host's tools read them from the binary: `wasm-tools component wit plant.wasm --out-dir wit/` writes them as WIT files, without their doc comments.
 
@@ -31,7 +31,7 @@ interface control {
 - `run-task` runs the task at that place in the `rk.schedule` section: `inputs` is copied into the input area, each program instance of the task runs, and the output area comes back.
   Every list a host passes, the inputs and the retain image included, lands in the module's scratch area first, below: one longer than that area traps, and a component that trapped takes no other call. A host calls it for each task the section says is due, in the order the section lists them. The `located-map` section says where each address is in the two lists.
 - `read-memory` reads ranges of the memory between two scans, and `write-memory` forces bytes into the variables, at the addresses the `debug-symbols` section gives. Writing anywhere but the variables is refused, and so is a write that touches a constant. A read larger than the module's scratch area, below, is `too-large`: a host reads the ranges in parts.
-- `run-test` runs the test at that place in the `test-manifest` section: a test FUNCTION whole, `passed` when it returns, or one cycle of a test FUNCTION_BLOCK, `running` until a cycle leaves its `DONE` TRUE. The block keeps its instance from one call to the next, and a host calls it again for its next cycle. A release build has no test.
+- `run-test` runs the test at that place in the `test-manifest` section: a test FUNCTION whole, `passed` when it returns, or one cycle of a test FUNCTION_BLOCK, `running` until a cycle leaves its `DONE` TRUE. The block keeps its instance from one call to the next, and a host calls it again for its next cycle.
 
 No function of the interface waits.
 An exception never leaves the component, where it would be a trap that stops the whole PLC: it comes back as the error of the result, `raised` with its message for a scan.
@@ -63,7 +63,7 @@ Inside the component, one core module does the work:
 ```schema
 core module                         one for the workspace
 ├─ IMPORT
-│  ├─ wasi:clocks, wasi:cli         what a timer, Std.Timers or Std.Console uses, all of it in debug
+│  ├─ wasi:clocks, wasi:cli         what a timer, Std.Timers or Std.Console uses
 │  └─ {extern} FUNCTION             the host's, when you declare some
 ├─ EXPORT                           what the component calls
 │  ├─ __init                        every POU's starting values, called first
@@ -71,7 +71,7 @@ core module                         one for the workspace
 │  ├─ C1$__scan__                   a program instance with connections
 │  ├─ Filter$__body__               a function block a task runs
 │  ├─ Scale                         a FUNCTION marked {export}
-│  ├─ test_scale                    a {test}, in the debug profile only
+│  ├─ test_scale                    a {test}
 │  ├─ test_valve$__test__           a {test} FUNCTION_BLOCK, a cycle per call
 │  ├─ memory                        the module's own memory
 │  └─ input_base, input_size        each band, see Memory bands
@@ -86,7 +86,7 @@ core module                         one for the workspace
    └─ debug-symbols                 names, types and places
 ```
 
-Everything the component calls is exported, everything else stays internal, the stdlib included: a release build only keeps what you call.
+Everything the component calls is exported, everything else stays internal, the stdlib included: a build only keeps what you call.
 
 `__init` writes the starting value of every variable, in every POU.
 Call it once, before anything else, then restore the retained values over it.
@@ -382,7 +382,7 @@ The clocks a module imports are WASI 0.3's, in their core forms, and the host pr
 | `wasi:clocks/timezone@0.3.0` `utc-offset` | `(i64, i32, i32)` | takes an instant as its seconds and nanoseconds, and writes at the address whether the host has a zone, in one byte, and if it has, 8 bytes on, the nanoseconds the zone is east of UTC at that instant |
 
 The time zone is still unstable in WASI 0.3, `@unstable(feature = clocks-timezone)`: a host has it only with that feature on, and its signature can change in a 0.3 release.
-A build imports the functions the program calls, in debug as in release: a host provides those, and a host that has no zone still defines `utc-offset` for a program that reads it, answering that it has none, or the module does not instantiate. Where the monotonic clock starts is the host's choice, as WASI leaves it.
+A build imports the functions the program calls: a host provides those, and a host that has no zone still defines `utc-offset` for a program that reads it, answering that it has none, or the module does not instantiate. Where the monotonic clock starts is the host's choice, as WASI leaves it.
 
 [`Std.Console`](console.md) writes to WASI 0.3's standard output and error, `wasi:cli/stdout@0.3.0` and `wasi:cli/stderr@0.3.0`, through the declarations `rk bindgen` writes for them.
 Each is one function, `write-via-stream`, which takes a stream of bytes.
@@ -399,4 +399,4 @@ A component's host provides all four by providing WASI's command line interfaces
 A scan never waits for a write: one the host has not taken stays pending in the block, `BUSY`, and a later scan sees it end.
 The host's side of the stream runs while the host calls the component through wasmtime's async API; a synchronous call hands over only what the host takes within it.
 
-Each output's stream is made and written, and its future read, with the built-ins named after its own `write-via-stream`, through its interface's `WRITE_VIA_STREAM_WRITER`. The built-ins come from the component model, not from the host: a release build that writes only to the standard error imports only that interface. A debug build imports both.
+Each output's stream is made and written, and its future read, with the built-ins named after its own `write-via-stream`, through its interface's `WRITE_VIA_STREAM_WRITER`. The built-ins come from the component model, not from the host: a build that writes only to the standard error imports only that interface.

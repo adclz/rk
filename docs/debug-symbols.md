@@ -10,13 +10,13 @@ All these tables are stored as custom sections, encoded with [MessagePack](https
 | Section | Present in | Carries |
 |---|---|---|
 | `debug-symbols` | every build | every elementary leaf: path, address, size, type |
-| `debug-functions` | debug only | wasm function index → POU name |
-| `debug-lines` | debug only | code offset → file, line, column |
-| `debug-locals` | debug only | wasm local slot → variable name and type |
+| `debug-functions` | every build | wasm function index → POU name |
+| `debug-lines` | every build | code offset → file, line, column |
+| `debug-locals` | every build | wasm local slot → variable name and type |
 | `rk.schedule` | every build | tasks, periods, the bit each `SINGLE` reads, priorities, instance addresses |
 | `retain-map` | every build | the byte ranges a power cycle must preserve |
 | `move-map` | every build | the byte ranges a new instance takes over, the calls a move would cut, and the cells of each resource's handles, with the functions that hand them over |
-| `test-manifest` | debug only, when there are tests | the tests `rk test` runs, in the order `run-test` numbers them |
+| `test-manifest` | every build with a test | the tests `rk test` runs, in the order `run-test` numbers them |
 
 > [!WARNING]
 > The last four are **not** debug information.

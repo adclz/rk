@@ -20,7 +20,6 @@ The rest is WebAssembly arithmetic:
 - `REAL#1.0 / 0.0` is `+inf` and the scan continues. Nothing faults on NaN or infinity.
 
 A Rust panic inside a grafted builtin arrives as the same exception, with the panic text as the message.
-None of this depends on the profile.
 
 ## Strings
 

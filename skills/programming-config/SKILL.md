@@ -15,7 +15,7 @@ A workspace has exactly one CONFIGURATION.
 
 Blocks with the same name in different files are fragments of that one configuration and merge, which is what lets a library ship its `VAR_GLOBAL`s in their own file.
 
-Do not confuse this with `config.toml`, which is the project file (name, version, optimization, lints) and has nothing to do with the PLC logic.
+Do not confuse this with `config.toml`, which is the project file (name, version, stack size, lints) and has nothing to do with the PLC logic.
 It is described at the end.
 
 ## Syntax
@@ -321,7 +321,6 @@ name = "conveyor"
 version = "0.1.0"
 
 [settings]
-opt_level = "2"
 stack_size = 1048576
 
 [linter]
@@ -337,11 +336,6 @@ drives = { url = "https://github.com/acme/drives/archive/refs/tags/v2.1.0.tar.gz
 
 `[project]` Required, with both `name` and `version` as strings.
 A missing `[project]` section is an error.
-
-`[settings] opt_level` WASM optimization level for release builds: `"0"`, `"1"`, `"2"`, `"3"`, `"4"`, `"s"`, `"z"`.
-
-Defaults to `"2"`, and a `--opt-level` flag on `rk compile` wins over it.
-Release builds use the `wasm-opt` on PATH, else a checksum-verified Binaryen downloaded once (see `cli-compile`); the debug artifact is never optimized, so this key does not touch it.
 
 `[settings] stack_size` The size of the stack recursive calls push their frames on, in bytes: `1048576` for 1 MiB.
 At most 4294967296, the 4 GiB a module can address.

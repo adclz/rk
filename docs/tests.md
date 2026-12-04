@@ -13,7 +13,7 @@ END_FUNCTION
 ```
 
 `rk test` compiles the workspace and runs all of them, showing a summary at the end.
-It runs them on the component of the workspace, unoptimized, the way a host runs it, and leaves it in the `test/` folder of the workspace's build folder, in rk's cache, which `rk env build` prints.
+It runs them on the component of the workspace, the way a host runs it, and leaves it in the `test/` folder of the workspace's build folder, in rk's cache, which `rk env build` prints.
 That build tells `rk test` where each raise is (below), so no other command writes it.
 The clocks are WASI's, as wasmtime gives them, and the time zone is the machine's.
 The components of the libraries the workspace calls run beside it, with the same WASI, see [Dependencies](dependencies.md#a-component).
@@ -99,8 +99,6 @@ A test is given 5 seconds, which `--timeout` changes: each of its calls has that
 A trap comes back with the calls in progress.
 An exception does not, so the module `rk test` builds calls `rk test` just before each raise, through `rk:test/raise`, and the calls are taken there.
 An exception that went through a `__FINALLY` keeps its place, and one raised again in a `__CATCH` is placed at that `__RAISE`.
-
-`rk test -O` runs an optimized build, which has lost its line tables: a failure there shows its message and the line of its test, without the calls.
 
 With `--output-format concise` the calls follow the reason on the same line, and with `json-lines` they are the record's `backtrace`.
 

@@ -4,7 +4,7 @@ Fuzzing infrastructure for testing the IEC ST compiler using [libfuzzer](https:/
 
 ## Targets
 
-- **fuzz_compiler** runs the whole pipeline: check, lint, lower, emit both profiles, validate, run.
+- **fuzz_compiler** runs the whole pipeline: check, lint, lower, emit, validate, run.
 - **fuzz_formatter** checks that the formatter's output parses, is stable, and means what the input meant.
 - **fuzz_incremental** replays an edit the way the editor sends it, and compares the result with a fresh build.
 - **fuzz_semantics** writes a well-typed program from the fuzzer's bytes, works out what it must compute, and checks that the compiled module computes it.
@@ -54,14 +54,13 @@ Use it to check a hypothesis: write the program that should break the compiler a
 ## What Gets Tested
 
 - **Lowering**: a source `rk check` accepts must lower to MIR.
-- **Wasm validation**: both profiles validate against the features rk claims, the ones `rk compile -O` enables in wasm-opt.
-- **Profiles**: the debug and release modules have the same imports, globals, code and data.
+- **Wasm validation**: the module validates against the features rk claims.
 - **Custom sections**: every section decodes at the current version, and the retain and located maps lie inside their bands.
 - **Execution**: the module instantiates and runs `__init`, a few scans and its `{test}` and `{export}` functions under a fuel budget. An out-of-bounds access, an `unreachable` or a stack overflow is a bug; a RAISE or a division by zero is not.
 - **Formatter**: the output parses, formatting twice changes nothing, and an accepted program keeps its diagnostics.
 - **Spacing**: written again with no space where two tokens stay two, a program parses to the same tree. A token read by its context fails it: in a CASE body, `x+1` was read as `x` and the signed literal `+1`. `fuzz_formatter` checks it on every input, `fuzz_semantics` on every program.
 - **Incremental**: after the edit, the text, the syntax tree, the diagnostics (positions included) and the emitted module match a fresh build.
-- **Semantics**: after two scans, every variable, array element, struct field and FB member holds the value the program's header gives, read back through the debug symbols. The programs use integers, REAL, LREAL, BOOL, STRING, arrays of one and two dimensions, `ARRAY[*]` parameters, structs, references, function blocks with methods, interfaces, classes with inheritance, `__TRY` blocks with a `__CATCH` and a `__FINALLY`, and constants of a POU, of the configuration and of a namespace, named bare, qualified or through `USING`, read whole, by field, by element or by bit. Integers wrap at their width after each operation, as [Math operations](../../docs/math-operations.md) says, and a string is cut to its capacity, as [Strings](../../docs/strings.md) says. Now and then an addition or a subtraction is written with no parentheses and no space, `v := a-5;`. A struct's start value gives its fields by name, in order with `()` keeping a field's default, or in order then by name. With `RK_FUZZ_OPTIMIZE=1`, the release module optimized by wasm-opt must hold the same values.
+- **Semantics**: after two scans, every variable, array element, struct field and FB member holds the value the program's header gives, read back through the debug symbols. The programs use integers, REAL, LREAL, BOOL, STRING, arrays of one and two dimensions, `ARRAY[*]` parameters, structs, references, function blocks with methods, interfaces, classes with inheritance, `__TRY` blocks with a `__CATCH` and a `__FINALLY`, and constants of a POU, of the configuration and of a namespace, named bare, qualified or through `USING`, read whole, by field, by element or by bit. Integers wrap at their width after each operation, as [Math operations](../../docs/math-operations.md) says, and a string is cut to its capacity, as [Strings](../../docs/strings.md) says. Now and then an addition or a subtraction is written with no parentheses and no space, `v := a-5;`. A struct's start value gives its fields by name, in order with `()` keeping a field's default, or in order then by name.
 - **Language server**: no request panics, every range and position in a response lies inside the document, a `selectionRange` lies inside its `range`, semantic tokens are sorted, apart and within their line, a completion edit is one line around the cursor, and a rename's edits each replace the same name, without overlapping.
 - **Assertions**: the targets build with debug assertions, so the compiler's own `debug_assert!`s are oracles too. One checks that an initializer `rk check` passes drops no value: each value written reaches what MIR gets, once each time a repetition writes it. `((x := 5))` passed the checks with its 5 dropped.
 
