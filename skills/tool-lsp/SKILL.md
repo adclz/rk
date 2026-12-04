@@ -107,8 +107,8 @@ Returns `null` on anything else.
 Both are `Command`s addressed to VSCode extension commands (`rk.showImplementations`, `rk.runTest`), useless to another client.
 
 `rk/tests` rk's own request: the tests `rk test` runs, of one document (`{"textDocument": {"uri": …}}`) or, with no params, of the whole workspace.
-Each has the name `rk test` prints (`Plant.test_valve`, and `check$:INT` for an overload), its `kind` (`function` or `functionBlock`), its `uri`, a `range` from its `{test}` to its end and a `selectionRange` on its name.
-A `{test}` that `E1503` refuses is not listed, which a search for `{test}` cannot tell.
+Each has the name `rk test` prints (`Plant.test_valve`), its `kind` (`function` or `functionBlock`), its `uri`, a `range` from its `{test}` to its end and a `selectionRange` on its name.
+A `{test}` that `E1503` or `E1519` refuses is not listed, which a search for `{test}` cannot tell.
 
 `textDocument/signatureHelp` The callee's label with input/output/inout parameters and the active one.
 It resolves in every body: `FUNCTION`, `FUNCTION_BLOCK`, `METHOD` and `PROGRAM`.

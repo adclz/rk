@@ -31,7 +31,7 @@ With no params, or no `textDocument`, it is the tests of the whole workspace: fi
 
 | Field | What it holds |
 | --- | --- |
-| `name` | The name `rk test` prints the test under, and runs it by: its namespaces and its own name, `Plant.test_valve`, which `rk test Plant.test_valve` runs alone. An overloaded test FUNCTION has its signature after its name, `check$:INT`. |
+| `name` | The name `rk test` prints the test under, and runs it by: its namespaces and its own name, `Plant.test_valve`, which `rk test Plant.test_valve` runs alone. |
 | `kind` | `function` for a FUNCTION, which runs once, or `functionBlock` for a FUNCTION_BLOCK, which runs cycle by cycle until its `DONE` is TRUE. |
 | `uri` | The document that declares it. |
 | `range` | From its `{test}` to the end of its declaration. |
@@ -39,10 +39,10 @@ With no params, or no `textDocument`, it is the tests of the whole workspace: fi
 
 Only what `rk test` runs is listed.
 A `{test}` that `E1503` refuses is not: one on a PROGRAM, on a METHOD, or on an ABSTRACT or `{extern}` FUNCTION_BLOCK.
-Neither is an `{extern}` FUNCTION, which is an import, nor a library's test, which `rk test` leaves out of a program.
+Neither is an overloaded test FUNCTION (`E1519`), an `{extern}` FUNCTION, which is an import, nor a library's test, which `rk test` leaves out of a program.
 
 The server does not say when the tests change: a client asks again after a file changes.
-A test's name can change with another file: a FUNCTION of the same name declared elsewhere makes a test FUNCTION an overload, and adds its signature to its name.
+A test can leave the list because of another file: a FUNCTION of the same name declared elsewhere makes a test FUNCTION an overload, which `E1519` refuses.
 
 The VS Code extension sends this request for its command `rk.tests`, which an editor built on VS Code's extension API calls: `executeCommand("rk.tests", uri)` gives the tests of the document at `uri`, a string or a `Uri`, and with no `uri` the workspace's, in the shape above.
 

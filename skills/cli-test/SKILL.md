@@ -44,7 +44,7 @@ They need the standard library: if `rk env stdlib` prints nothing, the run stops
 
 `[TEST_NAME]` Run the test of this name, in any case: the name `rk test` prints.
 A namespaced test is named by its path, `Ns1.Ns2.TestName`, and a namespace's name runs every test inside it: `rk test Ns1` runs those of `Ns1.Ns2` too.
-An overloaded test FUNCTION is named with its signature, `check$:INT`, and its name alone, `check`, runs every overload.
+A test FUNCTION has no overload (E1519), so its name is its own.
 A test comes before a namespace of the same name, which the name of a test runs alone.
 A name that selects no test fails the run: a part of a name selects nothing.
 

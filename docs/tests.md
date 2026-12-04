@@ -18,6 +18,7 @@ That build tells `rk test` where each raise is (below), so no other command writ
 The clocks are WASI's, as wasmtime gives them, and the time zone is the machine's.
 The components of the libraries the workspace calls run beside it, with the same WASI, see [Dependencies](dependencies.md#a-component).
 It calls a test with no arguments, so a test FUNCTION has no `VAR_INPUT`, `VAR_OUTPUT` or `VAR_IN_OUT` (`E1511`).
+It runs a test by its name, so a test FUNCTION is the only FUNCTION of its name: an overload is refused (`E1519`).
 
 ```sh
     // ...

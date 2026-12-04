@@ -51,8 +51,7 @@ export function registerCommands(
                 // The same `rk` everything else in the extension uses; a
                 // hardcoded one here would run a different build's tests.
                 // The name is matched whole, so this runs the lens's test
-                // alone. No shell, so an overload's `$` stays as it is
-                // (`check$:INT`).
+                // alone. No shell: the name reaches `rk` as it is.
                 new ProcessExecution(rkCommand(), ["test", testName], { cwd: workspaceFolder }),
             );
             task.presentationOptions = { reveal: TaskRevealKind.Always, panel: TaskPanelKind.Dedicated };

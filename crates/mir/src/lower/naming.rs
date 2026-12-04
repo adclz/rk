@@ -12,8 +12,7 @@
 //!   overloaded, one `$<type>` per `VAR_INPUT`/`VAR_IN_OUT`, then `$:<type>`
 //!   for the return of a RETURN-directed set (`F$INT$:REAL`, which
 //!   `F(INT, REAL)` cannot spell). HIR computes it, with every POU's
-//!   qualified name (`hir::hir_ty::symbol`), and the language server names
-//!   a test with it too;
+//!   qualified name (`hir::hir_ty::symbol`);
 //! - its specializations: `$@<implementer>` per interface parameter and
 //!   `$[<bounds>]` per `ARRAY[*]` one, by parameter name, and `$<count>` per
 //!   variadic arity;
