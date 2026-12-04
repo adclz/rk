@@ -98,7 +98,11 @@ fn positional<'db>(db: &'db dyn WorkspaceDataBase, node: Option<&HirNode<'db>>) 
 
 /// Where a path ends in the source. Its node spans the last name alone, and a
 /// subscript or a `^` after that name is part of the path.
-fn path_end<'db>(db: &'db dyn WorkspaceDataBase, path: PathExpr<'db>, source: &str) -> usize {
+pub(crate) fn path_end<'db>(
+    db: &'db dyn WorkspaceDataBase,
+    path: PathExpr<'db>,
+    source: &str,
+) -> usize {
     let closed_by = |from: usize, closer: char| {
         let rest = source.get(from..).unwrap_or_default();
         let blank = rest.len() - rest.trim_start().len();
@@ -116,7 +120,11 @@ fn path_end<'db>(db: &'db dyn WorkspaceDataBase, path: PathExpr<'db>, source: &s
             };
             closed_by(inside, ']')
         }
-        PathExprKind::Deref(deref) => closed_by(path_end(db, deref.path, source), '^'),
+        // `p^^` is one step of two.
+        PathExprKind::Deref(deref) => (0..deref.count)
+            .fold(path_end(db, deref.path, source), |end, _| {
+                closed_by(end, '^')
+            }),
         _ => path.get_span(db).end_byte,
     }
 }
