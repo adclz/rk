@@ -140,7 +140,7 @@ pub struct MirModule {
     /// The size of the stack recursive calls push their frames on, when
     /// `config.toml` sets one (`stack_size`). `None` gives the stack the
     /// largest frame and 64 KiB more. Lowering leaves it unset: the build
-    /// reads the setting, as it does the optimization level.
+    /// reads the setting.
     pub stack_size: Option<u64>,
 
     /// For each import, by its place in [`Self::extern_functions`], the most
