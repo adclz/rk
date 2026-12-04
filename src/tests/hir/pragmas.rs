@@ -3450,7 +3450,7 @@ END_FUNCTION_BLOCK
 }
 
 /// An import has no body to export, and a test is exported for the runner
-/// under the same name, in a debug build only.
+/// under the same name.
 #[rstest]
 fn invalid_export_on_an_extern_or_a_test(mut with_db: RootDatabase) {
     let source = r#"
@@ -3481,7 +3481,7 @@ END_FUNCTION
        | ^^^^|^^^
        |     `----- 'checks_something' cannot be exported: it is a {test} FUNCTION
        |
-       | Note: a {test} FUNCTION is already exported for `rk test` and left out of a release build
+       | Note: a {test} FUNCTION is already exported, for `rk test`
     ---'
     ");
 }
@@ -3605,7 +3605,7 @@ END_FUNCTION
     ");
 }
 
-/// A `{test}` is exported under its name in a debug build.
+/// A `{test}` is exported under its name.
 #[rstest]
 fn test_named_like_a_module_export_is_refused(mut with_db: RootDatabase) {
     let source = r#"
