@@ -108,29 +108,22 @@ pub struct Beside {
 
 /// The places in `tests` of those `rk test NAME` runs: the test of that
 /// whole name, which an editor runs a test of the language server's list by
-/// (`Plant.test_pump`, `check$:INT`), or every overload of the test
-/// FUNCTION of that name (`check`); with no test of that name, every test
-/// inside the namespace of that name (`Plant` for
-/// `Plant.Line.test_conveyor`). A test comes first, so a test's name runs
-/// that test alone, beside a namespace of the same name too. A name is an
-/// identifier, matched in any case: `T_ADD` finds `t_add` (IEC 61131-3
-/// §6.1.2), with the same Unicode fold the compiler matches names in.
+/// (`Plant.test_pump`); with no test of that name, every test inside the
+/// namespace of that name (`Plant` for `Plant.Line.test_conveyor`). A test
+/// comes first, so a test's name runs that test alone, beside a namespace of
+/// the same name too. A name is an identifier, matched in any case: `T_ADD`
+/// finds `t_add` (IEC 61131-3 §6.1.2), with the same Unicode fold the
+/// compiler matches names in.
 pub fn selected(name: &str, tests: &[&str]) -> Vec<usize> {
-    /// The qualified name, without an overload's signature.
-    fn path(test: &str) -> &str {
-        test.split_once('$').map_or(test, |(path, _)| path)
-    }
     let name = name.to_lowercase();
     let tests: Vec<String> = tests.iter().map(|test| test.to_lowercase()).collect();
-    let named: Vec<usize> = (0..tests.len())
-        .filter(|&i| tests[i] == name || path(&tests[i]) == name)
-        .collect();
+    let named: Vec<usize> = (0..tests.len()).filter(|&i| tests[i] == name).collect();
     if !named.is_empty() {
         return named;
     }
     (0..tests.len())
         .filter(|&i| {
-            path(&tests[i])
+            tests[i]
                 .strip_prefix(name.as_str())
                 .is_some_and(|rest| rest.starts_with('.'))
         })
