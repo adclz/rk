@@ -547,8 +547,8 @@ impl<'db> InitExprInferenceResult<'db> {
         // Every value written reaches the leaves, once each time a
         // repetition writes it. `((x := 5))` and `(x := 2(5))` passed the
         // walk and reached none: the value was dropped with nothing said.
-        // Past a type that did not resolve, nothing is placed, and the
-        // program does not compile anyway.
+        // Past a type that did not resolve, or an index that could not be
+        // placed, nothing is placed, and the program does not compile anyway.
         debug_assert!(
             ctx.unresolved || placed(&out) == written(db, expr),
             "an initializer of {} at {:?} drops a value",
@@ -949,7 +949,10 @@ impl<'db> InitExprInferenceResult<'db> {
                 self.check_bounds(db, *expr, ctx, ctx.current_pos());
             }
             InitExprWalkStep::ElementAt { expr, index, value } => {
+                // An index refused, or one past a bound that does not fold,
+                // which the declaration refused, places its value nowhere.
                 let Some(offset) = self.element_offset(db, *expr, index, body_ctx, ctx) else {
+                    ctx.unresolved = true;
                     return;
                 };
                 ctx.offsets.insert(*expr, offset);
@@ -1186,9 +1189,10 @@ struct InitContext<'db> {
     /// The cell each element at its index lands in, from the start of the
     /// bracket that holds it, which the leaves follow.
     offsets: FxHashMap<InitExpr<'db>, usize>,
-    /// Whether the walk met a type that did not resolve. Its error is
-    /// reported where the name is written, the walk says nothing more, and
-    /// what it holds is placed nowhere: no program with it compiles.
+    /// Whether the walk met a type that did not resolve, or an element at an
+    /// index it could not place. The error is reported where the name, the
+    /// bound or the index is written, the walk says nothing more, and what
+    /// it holds is placed nowhere: no program with it compiles.
     unresolved: bool,
 }
 

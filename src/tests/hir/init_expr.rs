@@ -746,6 +746,68 @@ fn invalid_an_initializer_of_an_unknown_type(mut with_db: RootDatabase) {
     ");
 }
 
+/// An element at its index, in an array whose bound does not fold, is
+/// placed nowhere, and the bound is the one error: nothing else is said
+/// about its values, given by name or by place, in one dimension or two, or
+/// in a STRUCT's field.
+#[rstest]
+fn invalid_an_element_at_its_index_where_a_bound_does_not_fold(mut with_db: RootDatabase) {
+    let source = r#"
+        TYPE
+            Point : STRUCT x : INT; y : INT; END_STRUCT;
+            Holder : STRUCT p : Point; n : INT; END_STRUCT;
+            Line : STRUCT a : ARRAY[0..top] OF Point; END_STRUCT;
+        END_TYPE
+
+        FUNCTION F
+            VAR
+                low : INT;
+                rows : ARRAY[low..3] OF Point := [[2] := (5, 6)];
+                grid : ARRAY[0..1, low..3] OF Point := [[1, 2] := (5, 6)];
+                held : ARRAY[low..3] OF Holder := [[2] := (p := (1, 2), n := 3)];
+                line : Line := (a := [[2] := (5, 6)]);
+            END_VAR
+        END_FUNCTION
+        "#;
+    assert_snapshot!(test_diagnostics(&mut with_db, &[source]), @r"
+    [E0502] Error: invalid array upper bound
+       ,-[ file:///test0.st:5:40 ]
+       |
+     5 |             Line : STRUCT a : ARRAY[0..top] OF Point; END_STRUCT;
+       |                                        ^|^
+       |                                         `--- the upper bound is not an integer constant
+    ---'
+    [E0201] Error: unknown name
+       ,-[ file:///test0.st:5:40 ]
+       |
+     5 |             Line : STRUCT a : ARRAY[0..top] OF Point; END_STRUCT;
+       |                                        ^|^
+       |                                         `--- no item 'top' found in scope
+    ---'
+    [E0501] Error: invalid array lower bound
+        ,-[ file:///test0.st:11:30 ]
+        |
+     11 |                 rows : ARRAY[low..3] OF Point := [[2] := (5, 6)];
+        |                              ^|^
+        |                               `--- the lower bound is not an integer constant
+    ----'
+    [E0501] Error: invalid array lower bound
+        ,-[ file:///test0.st:12:36 ]
+        |
+     12 |                 grid : ARRAY[0..1, low..3] OF Point := [[1, 2] := (5, 6)];
+        |                                    ^|^
+        |                                     `--- the lower bound is not an integer constant
+    ----'
+    [E0501] Error: invalid array lower bound
+        ,-[ file:///test0.st:13:30 ]
+        |
+     13 |                 held : ARRAY[low..3] OF Holder := [[2] := (p := (1, 2), n := 3)];
+        |                              ^|^
+        |                               `--- the lower bound is not an integer constant
+    ----'
+    ");
+}
+
 /// Values that name a member make one element, which a repetition repeats:
 /// `[3(PT := T#1s)]` gives each instance its PT, as `[3((PT := T#1s))]` does,
 /// values without a name following the named ones as in parentheses.
