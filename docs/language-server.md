@@ -2,6 +2,7 @@
 
 rk's language server answers the requests of the Language Server Protocol, and two messages of its own, named `rk/…`, for what the protocol has no message for.
 The VS Code extension starts it, and any other client can send or receive these messages as it does the protocol's own.
+This page also describes rk's answer to one request of the protocol, `textDocument/inlineValue`, which an editor reads values by.
 
 ## `rk/tests`
 
@@ -61,3 +62,66 @@ A notification from the server, sent each time it reads the workspace's `config.
 | `error` | `config.toml` has errors. | `config.toml: ` and the errors, joined by `; `. Each is also a diagnostic of `config.toml`. |
 
 The VS Code extension shows it in its status bar.
+
+## `textDocument/inlineValue`
+
+A request from the client: where an editor shows the value of a variable beside the code, and what it reads the value by.
+The values come from a debugger stopped in the program, or from the running program an editor shows; the server never sees one.
+
+The request gives where execution stopped, `context.stoppedLocation`, and the `range` of the document the editor shows.
+The answer is for the innermost POU or METHOD that holds the end of `stoppedLocation`, from its first line down to the line of the stop: below that line, a value is the previous scan's.
+Another POU's names are left out, and so are the METHODs of a FUNCTION_BLOCK whose body holds the stop: a METHOD runs in a frame of its own.
+To show a block and its METHODs, a client asks once for the block and once for each METHOD, each time with the stop on its last line.
+Only the values on the lines of `range` are given.
+
+Each value is one of the protocol's two kinds:
+
+| Kind | Given for | What the client reads |
+| --- | --- | --- |
+| `InlineValueVariableLookup` | A variable of the frame named alone: a FUNCTION's or a METHOD's own, and a VAR_TEMP. | `variableName`, among the stopped frame's variables. `caseSensitiveLookup` is false. |
+| `InlineValueEvaluatableExpression` | A chain, wherever its first name lives, and a variable with storage named alone: a member of an instance, or a global. | `expression`, evaluated in the stopped frame, or read while the program runs. |
+
+A client matches a lookup's name with the frame's variables and does not split it on dots, so a chain is always an expression: `p.x` of a FUNCTION's own `p` too.
+
+```iecst
+FUNCTION_BLOCK Counter
+VAR
+    count : INT;
+END_VAR
+METHOD Bump
+VAR_INPUT amount : INT; END_VAR
+    THIS.count := THIS.count + amount;
+END_METHOD
+END_FUNCTION_BLOCK
+```
+
+Stopped on `END_METHOD`, the answer is `amount` on its declaration, a lookup, then `THIS.count` twice, an expression, and `amount`, a lookup.
+
+A value covers its whole chain, and spells each step as it is declared, whatever case the code writes it in:
+
+| In the code | Read by |
+| --- | --- |
+| `HEATER.OUT` | `heater.Out` |
+| `p^.x` | `p^.x` |
+| `buf[LIMIT + 1]`, with `LIMIT` a constant 3 | `buf[4]` |
+| `m[2][3]`, with `m` of two dimensions | `m[2, 3]` |
+| `rows[1][2]`, with `rows` an array of arrays | `rows[1][2]` |
+| `w.%X3` | `w` |
+| `THIS^.count` | `THIS.count` |
+
+An index that folds to a constant names its element, written as `debug_format::element_path` writes one: one list of subscripts per array.
+`THIS.` is kept, because in a METHOD `count` alone could be one of the METHOD's own variables.
+
+These show no value:
+
+- **What holds many values**: an instance, a STRUCT, an array, a part of an array of several dimensions (`m[2]`), and what a reference to one of them points at. Their parts show theirs.
+- **A chain through an index that does not fold**, `buf[i]`: no element is named before the program runs. `i` shows its own value.
+- **An index outside its array.**
+- **A namespace's constant**, which has no storage: its value is folded where it is read, as its hover shows.
+
+For a running program, an expression whose first name is a member is read in the instance the code runs on.
+The instance's path, a `.` and the expression are the path the [debug symbols](debug-symbols.md) give the value: `count` in the instance `Run.counter` is `Run.counter.count`.
+A leading `THIS.` stands for the instance, so the client puts the instance's path in its place: `THIS.count` is `Run.counter.count` too.
+A PROGRAM's located variable, `lamp AT %QX0.0`, is read in the instance as a member is: `Run.lamp`.
+A global's expression is its own path, which no instance holds: `total`, declared `VAR_EXTERNAL` in `Run`, is read as `total`, and `Run.total` names nothing.
+A chain from a variable of the frame, `p.x` of a FUNCTION's own `p`, exists only while the call runs, so only a debugger reads it.
