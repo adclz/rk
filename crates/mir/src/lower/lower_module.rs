@@ -489,8 +489,10 @@ fn lower_module_from_pous<'db>(
                         .map(|s| s.to_string())
                         .unwrap_or_else(|| mir_func.name.text(db).to_string());
                     let (file, line) = test_location(db, Pou::Function(*func));
+                    // The name the language server lists the test under.
+                    let path = hir::hir_ty::test_pous::test_name(db, Pou::Function(*func));
                     test_entries.push(crate::test_manifest::TestEntry {
-                        path: export_name.clone(),
+                        path: path.text(db).to_string(),
                         export: export_name,
                         file,
                         line,
@@ -594,8 +596,9 @@ fn lower_module_from_pous<'db>(
                     )?;
                     next_fn_idx += 1;
                     let (file, line) = test_location(db, Pou::FunctionBlock(*fb));
+                    let path = hir::hir_ty::test_pous::test_name(db, Pou::FunctionBlock(*fb));
                     test_entries.push(crate::test_manifest::TestEntry {
-                        path: fb_qualified.text(db).to_string(),
+                        path: path.text(db).to_string(),
                         export: test.name.text(db).to_string(),
                         file,
                         line,
@@ -1552,7 +1555,7 @@ fn lower_extern_function<'db>(
         .transpose()?;
 
     Ok(MirExternFunction {
-        name: super::naming::mir_function_symbol(db, func),
+        name: super::naming::function_symbol(db, func),
         index,
         module: extern_decl.module.clone(),
         import_name: extern_decl.name.clone(),

@@ -444,7 +444,7 @@ fn lower_function_inner<'db>(
     };
 
     Ok(MirFunction {
-        name: super::naming::mir_function_symbol(db, func),
+        name: super::naming::function_symbol(db, func),
         origin_name: func.name(db),
         index,
         params,

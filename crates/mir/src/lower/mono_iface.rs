@@ -74,7 +74,7 @@ impl<'db> IfaceTarget<'db> {
     /// overloads specialized alike are two bodies.
     fn base_symbol(&self, db: &'db dyn WorkspaceDataBase) -> Ident {
         match self {
-            IfaceTarget::Function(f) => super::naming::mir_function_symbol(db, *f),
+            IfaceTarget::Function(f) => super::naming::function_symbol(db, *f),
             IfaceTarget::Method { owner, method } => {
                 super::naming::method_copy_symbol(db, *owner, *method)
             }
