@@ -12,11 +12,12 @@
 //! A chain is an expression, which a debugger evaluates in the stopped
 //! frame: a client never splits a lookup's name on dots. A chain is covered
 //! whole, `heater.out`, `buf[3]`, `p^.x`, each step spelled as declared, as
-//! the debug information spells its paths: a member's is the instance's
-//! path, a `.` and the text, the instance's path standing for a leading
-//! `THIS.`, and a global's is the text alone. An address the code writes,
-//! `%IX0.1`, is an expression too, spelled as the located map spells it,
-//! which is its path (docs/language-server.md).
+//! the debug information spells its paths: a member's, and a VAR_EXTERNAL's
+//! of the PROGRAM or the block, is the instance's path, a `.` and the text,
+//! the instance's path standing for a leading `THIS.`; a FUNCTION's or a
+//! METHOD's own VAR_EXTERNAL is the global's, the text alone. An address
+//! the code writes, `%IX0.1`, is an expression too, spelled as the located
+//! map spells it, which is its path (docs/language-server.md).
 
 use std::ops::ControlFlow;
 
