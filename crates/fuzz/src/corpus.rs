@@ -219,7 +219,7 @@ impl Seeds {
     }
 }
 
-/// The custom sections of the debug build of `source`, as a module of
+/// The custom sections of the build of `source`, as a module of
 /// their own: what `fuzz_debug_format` reads. `None` when the source does
 /// not compile on its own.
 pub(crate) fn debug_module(source: &str) -> Option<Vec<u8>> {
@@ -230,7 +230,7 @@ pub(crate) fn debug_module(source: &str) -> Option<Vec<u8>> {
     let mir = crate::session::lower(&db, file).ok()?;
     // A program codegen refuses is `fuzz_compiler`'s finding, not a seed.
     let wasm = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        wasm_codegen::generate_wasm_profile(&db, &mir, wasm_codegen::Profile::Debug).finish()
+        wasm_codegen::generate_wasm(&db, &mir).finish()
     }))
     .ok()?;
     Some(custom_sections_only(&wasm))

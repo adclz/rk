@@ -140,8 +140,8 @@ fn prime(db: &RootDatabase, file: File) {
     }
 }
 
-/// The debug module: its line table carries every span, so a span left
-/// stale by an edit shows here even when the code is right.
+/// The module: its line table carries every span, so a span left stale by
+/// an edit shows here even when the code is right.
 fn emit(db: &RootDatabase, file: File) -> Option<Vec<u8>> {
     let mir = session::lower(db, file).ok()?;
     Some(wasm_codegen::generate_wasm(db, &mir).finish())

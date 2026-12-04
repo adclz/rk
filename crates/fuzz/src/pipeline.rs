@@ -5,7 +5,6 @@
 //! a host do with it.
 
 use hir::check::diagnostics_for_file;
-use wasm_codegen::Profile;
 
 use crate::{Finding, session, wasm};
 
@@ -21,8 +20,8 @@ pub enum Verdict {
     Compiled,
 }
 
-/// Check, lint, and when the source is accepted, lower, emit both profiles,
-/// validate them, decode their sections and run the debug module.
+/// Check, lint, and when the source is accepted, lower, emit, validate,
+/// decode the module's sections and run it.
 pub fn check(source: &str) -> Result<Verdict, Finding> {
     let Some((db, file)) = session::load(source) else {
         return Ok(Verdict::Unparsed);
@@ -45,14 +44,10 @@ pub fn check(source: &str) -> Result<Verdict, Finding> {
     // source is what `rk compile` reports as an internal compiler error.
     let mir = session::lower(&db, file).map_err(|e| lowering(&e))?;
 
-    let debug = wasm_codegen::generate_wasm_profile(&db, &mir, Profile::Debug).finish();
-    let release = wasm_codegen::generate_wasm_profile(&db, &mir, Profile::Release).finish();
-    wasm::validate(&debug, "debug")?;
-    wasm::validate(&release, "release")?;
-    wasm::same_program(&debug, &release)?;
-    wasm::decode_sections(&release)?;
-    let sections = wasm::decode_sections(&debug)?;
-    wasm::execute(&debug, &sections)?;
+    let module = wasm_codegen::generate_wasm(&db, &mir).finish();
+    wasm::validate(&module)?;
+    let sections = wasm::decode_sections(&module)?;
+    wasm::execute(&module, &sections)?;
     Ok(Verdict::Compiled)
 }
 
