@@ -137,7 +137,11 @@ pub enum Command {
     /// Compile the workspace and run its tests
     #[command(display_order = 3)]
     Test {
-        /// Run a specific test by name (substring match)
+        /// Run the test of this name, or every test inside this namespace
+        ///
+        /// The name is the one `rk test` prints, which the language server
+        /// lists too, in any case. A test FUNCTION's name without its
+        /// overload's signature (`check` for `check$:INT`) runs every overload.
         #[arg()]
         test_name: Option<String>,
 
