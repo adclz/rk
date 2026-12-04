@@ -149,8 +149,8 @@ impl<'db> ScopeCompletionCtx<'db> {
         // If Body, Functions and DataTypes are allowed
         // DataTypes can be used as constants (TYPE_NAME.field)
         // Other POUs (FBs, Classes) must be declared in var sections
-        // Visibility (a PRIVATE function, an INTERNAL namespace, a test
-        // from production code) is the search's own rule, given the scope.
+        // Visibility (a PRIVATE function, an INTERNAL namespace, a test)
+        // is the search's own rule, given the scope.
         let mode = self.mode;
         let filter = move |pou: &Pou<'db>, _db: &'db dyn WorkspaceDataBase| match mode {
             QueryMode::Head => !matches!(pou, Pou::Function(_)),

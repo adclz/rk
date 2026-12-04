@@ -297,7 +297,7 @@ fn search_file_indexes<'db>(
 
                 // Not visible from here: a PRIVATE function outside its
                 // namespace, an INTERNAL namespace's content from outside
-                // it, a test from production code, what a library's code
+                // it, a test, which nothing names, what a library's code
                 // does not see. Offering it would only lead to the
                 // diagnostic that refuses it.
                 if let Some(calling) = scope
