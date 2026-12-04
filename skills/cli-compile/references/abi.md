@@ -5,7 +5,7 @@ The component wraps one core WebAssembly module, which this page describes: it e
 
 It defines its own linear memory, and imports nothing unless the program reads a clock of `Std.Timers`, writes through `Std.Console` or declares an `{extern}` FUNCTION.
 `Std.Console` writes to WASI 0.3's `wasi:cli/stdout` and `wasi:cli/stderr`, each a stream of bytes the module keeps open, with the component model's stream built-ins.
-That holds for a debug build as for a release one: a build keeps only what its exports reach, and imports only the functions that code calls.
+A build keeps only what its exports reach, and imports only the functions that code calls.
 It exports what a host calls:
 
 - `__init`, which sets the cold-start values.
@@ -13,7 +13,7 @@ It exports what a host calls:
 - `Inst$__scan__` for a program instance with connections: it copies the inputs in, runs the body and copies the outputs out.
 - The body of a FUNCTION_BLOCK a task runs on its own (`fb1 WITH Fast`), `FB$__body__`.
 - Every FUNCTION marked `{export}`, as a function of the component typed in WIT (below).
-- In a debug build, the workspace's `{test}` functions, for `rk test`.
+- The workspace's `{test}` functions, for `rk test`.
 
 Nothing else is exported: not a plain FUNCTION, not another FUNCTION_BLOCK body or a METHOD, not an `{extern}` import, and nothing of the stdlib.
 A library's `{test}` functions are not compiled at all.

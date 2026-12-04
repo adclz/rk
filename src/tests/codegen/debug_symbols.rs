@@ -1068,7 +1068,7 @@ END_CONFIGURATION
         );
         let (_mir, wasm) = compile_to_mir_and_wasm(db, &src);
         super::custom_section(&wasm, DEBUG_SYMBOLS_SECTION)
-            .expect("the debug build carries symbols")
+            .expect("the build carries symbols")
             .len()
     };
 

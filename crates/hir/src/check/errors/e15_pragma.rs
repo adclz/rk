@@ -252,8 +252,8 @@ impl ExportForbiddenSection {
 pub enum ExportForbiddenKind {
     /// An `{extern}` FUNCTION is an import: there is no body to export.
     Extern,
-    /// A `{test}` FUNCTION is exported for the runner, and only in a debug
-    /// build. A second export under the same name is an invalid module.
+    /// A `{test}` FUNCTION is exported for the runner. A second export under
+    /// the same name is an invalid module.
     Test,
     /// One copy per implementation it is called with (`drive$@Worker`).
     InterfaceParam,
@@ -287,9 +287,7 @@ impl ExportForbiddenKind {
     fn note(self) -> &'static str {
         match self {
             Self::Extern => "an {extern} FUNCTION is an import, it has no body to export",
-            Self::Test => {
-                "a {test} FUNCTION is already exported for `rk test` and left out of a release build"
-            }
+            Self::Test => "a {test} FUNCTION is already exported, for `rk test`",
             Self::InterfaceParam => {
                 "it is compiled once per implementation it is called with, so there is no single function to export"
             }

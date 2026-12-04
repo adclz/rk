@@ -95,8 +95,7 @@ Format and compile:
 
 ```sh
 rk fmt             # rewrites the .st files in place; --check only reports
-rk compile         # the component, debug/<project>.wasm in the build folder
-rk compile --release   # optimized, no stepping tables, under release/
+rk compile         # the component, <project>.wasm in the build folder
 rk env build       # the build folder: the workspace's, in rk's cache
 ```
 
@@ -116,8 +115,8 @@ Any WebAssembly host can instantiate it; the ABI is documented in the repository
 | Variable | Used by | Effect |
 | --- | --- | --- |
 | `RK_STDLIB_PATH` | CLI, language server | A folder to read as the standard library, in place of the one built in. Empty, none is read. |
-| `RK_NO_DOWNLOAD` | CLI | When set, Binaryen is never downloaded, and a missing library is only downloaded by `rk fetch`. |
-| `RK_CACHE_DIR` | CLI, language server | Where the standard library, the downloaded libraries, Binaryen and the builds are kept. |
+| `RK_NO_DOWNLOAD` | CLI | When set, a missing library is only downloaded by `rk fetch`. |
+| `RK_CACHE_DIR` | CLI, language server | Where the standard library, the downloaded libraries and the builds are kept. |
 | `NO_COLOR` | CLI | When set, the output is not colored. |
 
 `RK_STDLIB_PATH` can also be written in a `.env` file at the workspace root.
@@ -125,7 +124,7 @@ The process environment wins when both are set, and it is the only variable read
 
 ## Where next
 
-- `cli-compile` for the profiles, the optimizer and the module's ABI.
+- `cli-compile` for what a build carries and the module's ABI.
 
 - `programming-st` for the language as `rk` compiles it.
 - `programming-tests` before writing more than one test.

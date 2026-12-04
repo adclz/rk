@@ -138,8 +138,9 @@ fn compile(
 /// The module with every function exported, imports included, which is what
 /// the compiler did before `{export}`. The tests here call a FUNCTION, an FB
 /// body or an import by name to look at what it computes, and a host may not:
-/// a real module exports only what says so. An export is a root for an
-/// optimizer and nothing else, so the code under test is the same.
+/// a real module exports only what says so. An export changes which
+/// functions a build keeps and nothing in them, so the code under test is
+/// the same.
 ///
 /// The MIR a test gets back is the untouched one.
 pub fn export_everything(module: &mir::MirModule) -> mir::MirModule {
@@ -891,9 +892,9 @@ pub fn expect_section<'a>(wasm: &'a [u8], name: &str) -> &'a [u8] {
 /// The `{test}` functions a module carries, as `rk test` finds them.
 pub use rk::test_host::discover as discover_tests;
 
-/// A source built as `rk test` builds it: the debug module, which tells its
-/// host where each raise is ([`mir::raise_hook`]), and the component `rk
-/// test` runs, which wraps it.
+/// A source built as `rk test` builds it: the module, which tells its host
+/// where each raise is ([`mir::raise_hook`]), and the component `rk test`
+/// runs, which wraps it.
 pub struct TestBuild {
     pub mir: mir::MirModule,
     pub core: Vec<u8>,
@@ -905,8 +906,7 @@ pub struct TestBuild {
 }
 
 impl TestBuild {
-    /// `core`, a module made from this one, wrapped as this one is: what
-    /// `rk test -O` runs.
+    /// `core`, a module made from this one, wrapped as this one is.
     pub fn wrap(&self, core: &[u8]) -> Vec<u8> {
         rk::component::wrap(core, "plant", &self.interfaces)
             .expect("the module wraps")

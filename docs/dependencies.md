@@ -211,7 +211,7 @@ The component runs beside your program, not inside it.
 The component's LICENSE, and whatever else its author put there, travel with it:
 
 ```schema
-debug/                              in the workspace's build folder
+builds/<key>/                       the workspace's build folder, rk env build
 ├─ press-line.wasm                  your program
 └─ components/
    └─ drives/                       the component/ of the library drives

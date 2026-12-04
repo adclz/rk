@@ -80,7 +80,7 @@ fn a_build_is_one_component() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let built = builds.dir().join("debug");
+    let built = builds.dir();
     let component = std::fs::read(built.join("Plant_A.wasm")).expect("the component");
     assert!(
         wasmparser::Parser::is_component(&component),
@@ -115,7 +115,7 @@ fn a_build_writes_nothing_in_the_workspace() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(held(ws.path()), ["config.toml", "main.st"]);
-    assert!(builds.dir().join("debug").join("Plant_A.wasm").is_file());
+    assert!(builds.dir().join("Plant_A.wasm").is_file());
     assert_eq!(
         std::fs::read_to_string(builds.dir().join("workspace")).unwrap(),
         format!("{}\n", ws.path().canonicalize().unwrap().display())
@@ -319,11 +319,11 @@ fn a_host_s_package_comes_through_a_library() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let component = std::fs::read(builds.dir().join("debug").join("Plant_A.wasm")).unwrap();
+    let component = std::fs::read(builds.dir().join("Plant_A.wasm")).unwrap();
     let world = world_of(&component);
     assert!(world.contains("import acme:display/text@1.0.0;"), "{world}");
     assert!(
-        !builds.dir().join("debug").join("components").exists(),
+        !builds.dir().join("components").exists(),
         "nothing beside: the host gives the interface"
     );
 }
@@ -369,21 +369,17 @@ END_NAMESPACE
     )
     .unwrap();
     let builds = Builds::of(ws.path());
-    for args in [&["compile"][..], &["compile", "--release"][..]] {
-        let out = rk(args, ws.path());
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
-    for profile in ["debug", "release"] {
-        let component = std::fs::read(builds.dir().join(profile).join("Plant_A.wasm")).unwrap();
-        let world = world_of(&component);
-        assert!(
-            world.contains("export plant-a: interface {")
-                && world.contains("recipe-set-name: func(name: string) -> result<bool, string>;"),
-            "{profile}: {world}"
-        );
-    }
+    let out = rk(&["compile"], ws.path());
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let component = std::fs::read(builds.dir().join("Plant_A.wasm")).unwrap();
+    let world = world_of(&component);
+    assert!(
+        world.contains("export plant-a: interface {")
+            && world.contains("recipe-set-name: func(name: string) -> result<bool, string>;"),
+        "{world}"
+    );
 }

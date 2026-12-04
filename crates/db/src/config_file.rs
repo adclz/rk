@@ -87,9 +87,6 @@ pub enum ByteOrder {
 #[derive(Default, Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SettingsConfig {
-    /// WASM optimization level: 0-4, "s" (size), "z" (aggressive size).
-    /// Requires wasm-opt. Default: no optimization.
-    pub opt_level: Option<String>,
     /// The size of the stack recursive calls push their frames on, in bytes:
     /// `1048576`. Without it, the stack holds the largest frame and 64 KiB
     /// more.
@@ -269,7 +266,7 @@ name = "Lisa"
 version = "1"
 
 [settings]
-opt_level = "3"
+stack_size = 1048576
 "#
     }
 
@@ -278,7 +275,8 @@ opt_level = "3"
         let config: Config = parse_config(full_config()).unwrap();
         assert_eq!(config.project.name, "Lisa");
         assert_eq!(config.project.version, "1");
-        assert_eq!(config.settings.unwrap().opt_level.as_deref(), Some("3"));
+        let stack = config.settings.unwrap().stack_size.map(StackSize::bytes);
+        assert_eq!(stack, Some(1048576));
     }
 
     /// A build goes to the workspace's folder in the cache, or where
@@ -306,11 +304,16 @@ version = "1"
         assert!(config.settings.is_none());
     }
 
-    /// `config.toml` has no say in the standard library; both former keys
-    /// are rejected so a stale config fails loudly.
+    /// `config.toml` has no say in the standard library, and no build is
+    /// optimized: the former keys are rejected so a stale config fails
+    /// loudly.
     #[test]
-    fn removed_stdlib_keys_are_rejected() {
-        for key in ["disable_stdlib = true", "stdlib_path = \"/x\""] {
+    fn removed_keys_are_rejected() {
+        for key in [
+            "disable_stdlib = true",
+            "stdlib_path = \"/x\"",
+            "opt_level = \"2\"",
+        ] {
             let err = parse_config(&format!(
                 "[project]\nname = \"T\"\nversion = \"1\"\n\n[settings]\n{key}\n"
             ))
@@ -324,7 +327,7 @@ version = "1"
         let err = parse_config(
             r#"
 [settings]
-opt_level = "2"
+stack_size = 1048576
 "#,
         )
         .unwrap_err();

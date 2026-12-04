@@ -6,20 +6,18 @@
 //!
 //! The roots are the functions lowering marks for export: `__init`, the
 //! PROGRAM bodies and their scans, the bodies of the function blocks a task
-//! runs, the `{export}` FUNCTIONs and the tests, which are roots in both
-//! profiles though codegen exports them in a debug build only (a release
-//! build leaves them to Binaryen). A call names its callee, since lowering
-//! has resolved every dispatch: a method is copied for each POU that owns
-//! it, and an interface, only ever a parameter, is specialized at each call
-//! for the implementer bound to it. The checker keeps it so: an interface
-//! anywhere but a parameter is E1121, a VAR's or a block's input included,
-//! and a reference to a base takes no reference to a block derived from it
-//! (E0301), so no value changes implementer between calls. So what the
-//! roots reach is a walk over the calls, and a debug build imports what its
-//! code calls, as a release build does. A dispatch
-//! at run time, should one come, would reach every function its slot may
-//! hold, the overrides or the implementers, as HIR's call graph counts
-//! them: its call would list them for [`crate::stmt::callees`].
+//! runs, the `{export}` FUNCTIONs and the tests. A call names its callee,
+//! since lowering has resolved every dispatch: a method is copied for each
+//! POU that owns it, and an interface, only ever a parameter, is specialized
+//! at each call for the implementer bound to it. The checker keeps it so: an
+//! interface anywhere but a parameter is E1121, a VAR's or a block's input
+//! included, and a reference to a base takes no reference to a block
+//! derived from it (E0301), so no value changes implementer between calls.
+//! So what the roots reach is a walk over the calls, and a build imports
+//! what its code calls. A dispatch at run time, should one come, would
+//! reach every function its slot may hold, the overrides or the
+//! implementers, as HIR's call graph counts them: its call would list them
+//! for [`crate::stmt::callees`].
 
 use hir::hir_def::interned::identifier::Ident;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -33,7 +31,7 @@ impl MirModule {
     /// numbered again from zero, imports first, so that a function added
     /// after, numbered by the count of both, takes a number of its own. The
     /// memory layout stays as lowering laid it out, a dropped FUNCTION's
-    /// variables included, so both profiles keep the same addresses.
+    /// variables included.
     pub fn keep_reached(&mut self) {
         let reached = self.reached();
         self.functions.retain(|func| reached.contains(&func.name));

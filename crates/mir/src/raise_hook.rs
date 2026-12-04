@@ -6,10 +6,8 @@
 //! then unwinds the calls in progress, so the host takes the call stack in
 //! that call, and a test that fails on a raise failed at the last one.
 //!
-//! No other build imports it: a debug and a release build of a program
-//! differ in their custom sections only, and in the body of the control
-//! interface's `run-test`, which a release leaves empty, so that what a
-//! monitor or a retain file holds of one holds of the other.
+//! No other build imports it: what `rk compile` writes is the same module
+//! without it.
 
 use compact_str::CompactString;
 use db::WorkspaceDataBase;

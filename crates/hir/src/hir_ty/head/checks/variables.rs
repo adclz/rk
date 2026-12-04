@@ -1514,7 +1514,7 @@ impl<'db> InitInference<'db> {
     /// it is an import, a test, or one declaration the lowering turns into
     /// several functions, or its name is one the module exports itself. The
     /// first reason that applies is the one reported. A `{test}` is exported
-    /// too, in a debug build, so it may not take such a name either.
+    /// too, so it may not take such a name either.
     fn check_export(
         &mut self,
         db: &'db dyn WorkspaceDataBase,

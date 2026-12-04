@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use crate::cli::OutputFormat;
-use crate::compiler::{build_core_profile, component_path, make_build_dir, optimize_wasm_release};
+use crate::compiler::{build_core_with_format, component_path, make_build_dir};
 use crate::error::{CliError, CliResult};
 use crate::ui;
 use crate::workspace::init_db;
@@ -13,8 +13,6 @@ use crate::workspace::init_db;
 /// common to all commands).
 pub struct CompileOptions<'a> {
     pub output: Option<&'a PathBuf>,
-    pub opt_level: Option<&'a str>,
-    pub release: bool,
     pub format: OutputFormat,
 }
 
@@ -48,37 +46,14 @@ fn compile_once(
         ));
     }
 
-    let profile = if opts.release {
-        wasm_codegen::Profile::Release
-    } else {
-        wasm_codegen::Profile::Debug
-    };
-
     // `build_core` already echoed diagnostics to stderr; a build failure is a
     // silent non-zero exit.
-    let (core_bytes, mir_module) =
-        build_core_profile(&db, workspace, verbose, opts.format, profile)
-            .map_err(|_| CliError::Failed)?;
+    let (core_bytes, mir_module) = build_core_with_format(&db, workspace, verbose, opts.format)
+        .map_err(|_| CliError::Failed)?;
     let config = db::config_file::get_config(&db);
 
-    let (core_bytes, label) = if !opts.release {
-        // The default: the debug artifact, all sections intact, never optimized
-        // (that would orphan the line table).
-        (core_bytes, "compiled debug:")
-    } else {
-        // Release: wasm-opt is mandatory and its failure is the build's.
-        // Level: flag, else config.toml, else -O2.
-        let config_opt = config
-            .settings
-            .as_ref()
-            .and_then(|s| s.opt_level.as_deref());
-        let level = opts.opt_level.or(config_opt).unwrap_or("2");
-        let optimized = optimize_wasm_release(core_bytes, level, verbose).map_err(CliError::msg)?;
-        (optimized, "compiled release:")
-    };
-
-    // Last, since wasm-opt reads core modules only: the module wrapped into a
-    // component, which carries the types of what it imports and exports.
+    // The module wrapped into a component, which carries the types of what
+    // it imports and exports.
     let interfaces = crate::component::interfaces(&db, &mir_module).map_err(CliError::msg)?;
     let component = crate::component::wrap(&core_bytes, &config.project.name, &interfaces)
         .map_err(CliError::msg)?;
@@ -86,10 +61,10 @@ fn compile_once(
         Some(output) => output.clone(),
         None => {
             let build = make_build_dir(workspace).map_err(CliError::msg)?;
-            component_path(&build, profile, &config.project.name)
+            component_path(&build, &config.project.name)
         }
     };
-    write_output(&output, &component.bytes, label)?;
+    write_output(&output, &component.bytes, "compiled:")?;
     write_beside(&output, &component.beside)
 }
 

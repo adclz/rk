@@ -39,7 +39,8 @@ wasmparser = { workspace = true }
 server = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-# The CLI's own `-O` path: what `rk compile -O` runs, sections re-attached.
+# The test host's wall clock and time zone, wired into a module that reads
+# them.
 rk = { path = "../cli" }
 # The same wasmtime as `rk test` and the codegen tests: the fuzzer runs what
 # the compiler emits on the host a user runs it on.

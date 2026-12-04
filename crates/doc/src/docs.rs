@@ -17,7 +17,7 @@ use crate::markdown::{self, Fence};
 use crate::site::one_line;
 
 pub struct DocPage {
-    /// The file name without `.md`: `profiles`, served at `/docs/profiles/`.
+    /// The file name without `.md`: `tests`, served at `/docs/tests/`.
     pub stem: String,
     pub title: String,
     pub description: String,
@@ -344,8 +344,8 @@ mod tests {
         );
         // From the README, the same pages are one directory down.
         assert_eq!(
-            links_for_site("[p](docs/profiles.md) [l](LICENSE)", ""),
-            "[p](/docs/profiles/) [l](https://github.com/adclz/rk/blob/main/LICENSE)"
+            links_for_site("[p](docs/tests.md) [l](LICENSE)", ""),
+            "[p](/docs/tests/) [l](https://github.com/adclz/rk/blob/main/LICENSE)"
         );
     }
 

@@ -18,8 +18,7 @@
 //! ([`mir::raise_hook`]), and the host takes the stack there: a test that
 //! fails on a raise failed at the last one. Either way a frame's offset
 //! counts from the start of the component, and is brought back to the
-//! module's. An optimized build has no line tables: its failures are
-//! reported without the calls.
+//! module's.
 //!
 //! What a test writes to the standard output and error is kept, and
 //! reported with the test when it fails.
@@ -287,9 +286,10 @@ pub fn memory_of<T>(store: &mut Store<T>, instance: &Instance) -> Result<Memory>
 /// and the fuzz host do: the monotonic clock, which starts at zero here;
 /// the system clock's `now` ([`wire_wall`]), from the system's clock; and
 /// the zone's `utc-offset` at an instant ([`wire_zone`]), from the system's
-/// zone. A module reads them through `Std.Timers`, and a debug module
-/// imports every `{extern}` of the libraries it reads, so each is wired
-/// whether the program reads it or not.
+/// zone. A module reads them through `Std.Timers`, and one that keeps every
+/// function, as the codegen tests' do, imports every `{extern}` of the
+/// libraries it reads, so each is wired whether the program reads it or
+/// not.
 pub fn wire_clocks<T: 'static>(linker: &mut Linker<T>, module: &Module) -> Result<()> {
     let clock_start = Instant::now();
     for import in module.imports() {
@@ -1229,7 +1229,7 @@ async fn run_test(
                 let stack = store.data_mut().raised.take();
                 break Outcome::raised(message, stack, module);
             }
-            // The manifest's own place: only a release build answers this.
+            // A place past the manifest's tests.
             Ok((Err(TestError::NoSuchTest),)) => {
                 break Outcome::raised("no such test".to_string(), None, module);
             }

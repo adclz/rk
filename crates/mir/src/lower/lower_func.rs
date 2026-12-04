@@ -415,9 +415,8 @@ fn lower_function_inner<'db>(
     let body = body;
 
     // Exported when the declaration says so, with `{export}`. A `{test}` is
-    // too, for the runner to call; codegen leaves it out of a release build.
-    // Everything else is internal: an export is a root, and with every POU
-    // exported an optimizer could remove nothing.
+    // too, for the runner to call. Everything else is internal: an export is
+    // a root, and with every POU exported a build could drop nothing.
     let linkage = {
         use hir::HasPragmas;
         if func.extern_pragma(db).is_some() {

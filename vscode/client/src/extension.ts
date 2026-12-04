@@ -118,14 +118,14 @@ export async function activate(context: ExtensionContext) {
   context.subscriptions.push(commandsDisposable);
 }
 
-/// Contributes an "rk: build (debug)" task: compiles the workspace with the
-/// debug profile, the way `rk compile` does.
+/// Contributes an "rk: build" task: compiles the workspace, the way
+/// `rk compile` does.
 class RkBuildTaskProvider implements TaskProvider {
   static readonly TYPE = "rk";
-  static readonly NAME = "build (debug)";
+  static readonly NAME = "build";
 
   provideTasks(): Task[] {
-    return (workspace.workspaceFolders ?? []).map((f) => buildDebugTask(f));
+    return (workspace.workspaceFolders ?? []).map((f) => buildTask(f));
   }
 
   resolveTask(task: Task): Task | undefined {
@@ -136,11 +136,11 @@ class RkBuildTaskProvider implements TaskProvider {
     if (!folder) {
       return undefined;
     }
-    return buildDebugTask(folder, task.definition);
+    return buildTask(folder, task.definition);
   }
 }
 
-function buildDebugTask(
+function buildTask(
   folder: WorkspaceFolder,
   definition?: { type: string; workspace?: string },
 ): Task {
@@ -151,8 +151,7 @@ function buildDebugTask(
     RkBuildTaskProvider.NAME,
     RkBuildTaskProvider.TYPE,
     // ProcessExecution (like rust-analyzer) — spawn `rk` directly, no shell.
-    // `--workspace` is a FLAG, not a positional. `--debug` is now the default
-    // profile and only a hidden alias, so the artifact path is unchanged.
+    // `--workspace` is a FLAG, not a positional.
     new ProcessExecution(rkCommand(), ["compile", "--workspace", ws]),
     [],
   );

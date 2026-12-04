@@ -35,5 +35,4 @@
   - [WASM ABI](wasm-abi.md)
   - [Memory bands](memory-bands.md)
   - [Debug Symbols](debug-symbols.md)
-  - [Profiles](profiles.md)
   - [Environment variables](environment-variables.md)

@@ -60,25 +60,10 @@ pub enum Command {
     /// Compile the workspace to WebAssembly
     #[command(display_order = 2)]
     Compile {
-        /// Output file path (default: <profile>/<project>.wasm in the
-        /// workspace's build folder, in the cache: `rk env build`)
+        /// Output file path (default: <project>.wasm in the workspace's
+        /// build folder, in the cache: `rk env build`)
         #[arg(short, long)]
         output: Option<PathBuf>,
-
-        /// Release profile: optimized (wasm-opt, mandatory), stepping tables
-        /// and tests omitted. Monitoring and retained state still work;
-        /// source-level stepping and `rk test` use the debug build.
-        #[arg(long)]
-        release: bool,
-
-        /// Release optimization level: 0-4, s (size), z (aggressive size)
-        #[arg(long, short = 'O', requires = "release")]
-        opt_level: Option<String>,
-
-        /// Deprecated alias for the default: the debug profile is what
-        /// `rk compile` builds unless --release is given.
-        #[arg(long, hide = true, conflicts_with = "release")]
-        debug: bool,
 
         /// Watch for file changes and re-compile
         #[arg(short, long)]
@@ -155,10 +140,6 @@ pub enum Command {
         /// Run a specific test by name (substring match)
         #[arg()]
         test_name: Option<String>,
-
-        /// Optimization level: 0-4, s (size), z (aggressive size)
-        #[arg(long, short = 'O')]
-        opt_level: Option<String>,
 
         /// How long one test may run before it is stopped, e.g. `30s`, `500ms`
         ///

@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 /// The cache the tests share, the in-process ones too, as builds share a
-/// user's: the standard library and the optimizer are written there once.
+/// user's: the standard library is written there once.
 pub fn tests_cache() -> PathBuf {
     std::env::temp_dir().join("rk-tests-cache")
 }

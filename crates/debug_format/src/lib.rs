@@ -682,8 +682,7 @@ impl DebugLocals {
 // Schedule — what the runtime executes, and when
 // ---------------------------------------------------------------------------
 
-/// Custom wasm section carrying the [`ScheduleManifest`]. Load-bearing:
-/// release optimization must keep it.
+/// Custom wasm section carrying the [`ScheduleManifest`]. Load-bearing.
 pub const SCHEDULE_SECTION: &str = "rk.schedule";
 
 /// On-wire format version for [`ScheduleManifest`]. Version 2 added
@@ -790,7 +789,7 @@ impl ScheduleManifest {
 // ---------------------------------------------------------------------------
 
 /// Custom wasm section carrying the [`RetainMap`]. Load-bearing for IEC
-/// semantics: it must survive release optimization.
+/// semantics.
 pub const RETAIN_MAP_SECTION: &str = "retain-map";
 
 /// On-wire format version for [`RetainMap`]. 3: the ranges are sorted and

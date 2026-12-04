@@ -14,7 +14,7 @@ description: Compile a workspace and run its {test} FUNCTIONs and FUNCTION_BLOCK
 Runs every FUNCTION marked `{test}`, once, and every FUNCTION_BLOCK marked `{test}`, cycle by cycle until a cycle leaves its `DONE` TRUE.
 Writing them is the `programming-tests` skill.
 
-The tests run on the component of the workspace, unoptimized, the way a host runs it: it is left in the workspace's build folder, in rk's cache, as `test/<project>.wasm`, or in `test-O<level>/` with `-O`.
+The tests run on the component of the workspace, the way a host runs it: it is left in the workspace's build folder, in rk's cache, as `test/<project>.wasm`.
 `rk env build` prints the folder; nothing is written in the workspace.
 That build tells `rk test` where each raise is, so a failure is reported with the calls in progress, and no other command writes it.
 The clocks are WASI's, as wasmtime gives them, and the time zone is the machine's.
@@ -44,10 +44,6 @@ They need the standard library: if `rk env stdlib` prints nothing, the run stops
 
 `[TEST_NAME]` Run tests whose name contains this.
 A namespaced test is matched by its path, `Ns1.Ns2.TestName`.
-
-`-O, --opt-level <OPT_LEVEL>` 0-4, `s`, `z`.
-Tests default to the unoptimized build; this checks an optimized build computes the same thing.
-An optimized build has no line tables, so its failures are reported without the calls.
 
 `--timeout <TIMEOUT>` How long one test may run, e.g. `30s`, `500ms`; 5 s by default.
 Each call of a test has that time to return, and a test FUNCTION_BLOCK that time to set its `DONE`: one still running then fails with the number of cycles it ran.

@@ -118,9 +118,6 @@ fn compiled(ws: &Path) -> rk::error::CliResult<()> {
         rk::cli::OutputFormat::Concise,
         rk::cli::Command::Compile {
             output: Some(ws.join("out").join("plant.wasm")),
-            release: false,
-            opt_level: None,
-            debug: false,
             watch: false,
         },
     )
@@ -2666,7 +2663,6 @@ fn tested(ws: &Path, only: Option<&str>) -> rk::error::CliResult<()> {
         rk::cli::OutputFormat::Concise,
         rk::cli::Command::Test {
             test_name: only.map(str::to_string),
-            opt_level: None,
             timeout: None,
         },
     )

@@ -735,24 +735,6 @@ fn a_list_past_the_scratch_area_traps(mut with_db: db::RootDatabase) {
     );
 }
 
-/// A release build reads and writes its memory too: a production host
-/// watches its variables. Its addresses are the debug build's.
-#[rstest]
-fn a_release_build_reads_and_writes_its_memory(mut with_db: db::RootDatabase) {
-    let (mir, debug) = compile_to_mir_and_wasm_as_built(&mut with_db, COUNTER);
-    let release =
-        wasm_codegen::generate_wasm_profile(&with_db, &mir, wasm_codegen::Profile::Release)
-            .finish();
-    let info = debug_format::DebugInfo::from_wasm(&debug);
-    let limit = range_of(&info, "Main.limit");
-    let mut plc = Plc::load(&wrap(&release).bytes);
-    plc.init().unwrap();
-    plc.write_memory(limit.address, &0i32.to_le_bytes())
-        .unwrap();
-    assert_eq!(plc.run_task(0, &[0; 16]).unwrap(), 1i32.to_le_bytes());
-    assert_eq!(plc.read_memory(&[limit]), Ok(0i32.to_le_bytes().to_vec()));
-}
-
 /// A division by zero in a scan is an error the host reads, and the next
 /// scan runs: the exception stopped at the interface, nothing trapped, and
 /// the component's store is not locked.
@@ -841,7 +823,7 @@ fn a_message_that_is_not_utf8_reaches_the_host_cut(mut with_db: db::RootDatabase
     assert_eq!(plc.call("refuse", (2i32,)), Ok(2i32));
 }
 
-/// A test runs through the component in a debug build.
+/// A test runs through the component.
 #[rstest]
 fn a_component_runs_its_tests(mut with_db: db::RootDatabase) {
     let source = r#"
@@ -865,26 +847,14 @@ fn a_component_runs_its_tests(mut with_db: db::RootDatabase) {
 #[test]
 fn the_component_is_named_after_the_project() {
     let built = std::path::Path::new("build");
-    let debug =
-        |project| rk::compiler::component_path(built, wasm_codegen::Profile::Debug, project);
-    assert_eq!(debug("Plant_A"), built.join("debug").join("Plant_A.wasm"));
+    let compiled = |project| rk::compiler::component_path(built, project);
+    assert_eq!(compiled("Plant_A"), built.join("Plant_A.wasm"));
+    assert_eq!(compiled("line 2/east"), built.join("line_2_east.wasm"));
+    assert_eq!(compiled(".."), built.join("plc.wasm"));
+    // `rk test` builds a module of its own, in a folder of its own.
     assert_eq!(
-        debug("line 2/east"),
-        built.join("debug").join("line_2_east.wasm")
-    );
-    assert_eq!(debug(".."), built.join("debug").join("plc.wasm"));
-    assert_eq!(
-        rk::compiler::component_path(built, wasm_codegen::Profile::Release, "Plant_A"),
-        built.join("release").join("Plant_A.wasm")
-    );
-    // `rk test` builds a module of its own, which lands beside them.
-    assert_eq!(
-        rk::compiler::test_component_path(built, None, "Plant_A"),
+        rk::compiler::test_component_path(built, "Plant_A"),
         built.join("test").join("Plant_A.wasm")
-    );
-    assert_eq!(
-        rk::compiler::test_component_path(built, Some("z"), "Plant_A"),
-        built.join("test-Oz").join("Plant_A.wasm")
     );
 }
 
@@ -1290,9 +1260,6 @@ fn compiled(root: &std::path::Path, output: std::path::PathBuf) -> rk::error::Cl
         rk::cli::OutputFormat::Concise,
         rk::cli::Command::Compile {
             output: Some(output),
-            release: false,
-            opt_level: None,
-            debug: false,
             watch: false,
         },
     )
@@ -1356,8 +1323,7 @@ const WRITES_STDOUT: &str = r#"
     END_CONFIGURATION
 "#;
 
-/// A debug build imports what its code calls, as a release build does: a
-/// program that calls nothing of the standard library's imports nothing,
+/// A build imports what its code calls: a program that calls nothing of the standard library's imports nothing,
 /// though Std declares WASI's console and clocks, and one that writes to
 /// the console imports the console's output alone.
 #[test]
@@ -2547,10 +2513,9 @@ fn a_wasi_record_comes_back_in_outputs(mut with_db: db::RootDatabase) {
 }
 
 /// A component whose host defines async functions, or whose module lowers
-/// an import async, as Std's generated `{extern async}` blocks are in a
-/// debug build: wasmtime runs either through its async API only, each call
-/// driven to its end here, the host's functions finishing when their test
-/// opens a [`Gate`].
+/// an import async, as Std's generated `{extern async}` blocks do: wasmtime
+/// runs either through its async API only, each call driven to its end
+/// here, the host's functions finishing when their test opens a [`Gate`].
 struct AsyncPlc {
     store: wasmtime::Store<()>,
     instance: Instance,

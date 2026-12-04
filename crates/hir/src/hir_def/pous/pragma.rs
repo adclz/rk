@@ -14,8 +14,8 @@ pub enum Pragma<'db> {
     /// called, at every scan.
     MustCall(SpanIdent<'db>),
     /// `{export}` above a FUNCTION: a host calls it, under its WIT name.
-    /// Nothing else a workspace declares is exported, so an optimizer may
-    /// drop what nothing calls.
+    /// Nothing else a workspace declares is exported, so a build drops what
+    /// nothing calls.
     Export(SpanIdent<'db>, ExportPragma),
     Warn(SpanIdent<'db>, WarnPragma),
     Extern(SpanIdent<'db>, ExternPragma),

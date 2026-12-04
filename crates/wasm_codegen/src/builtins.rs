@@ -110,8 +110,8 @@ mod tests {
 
     /// What calling a maths function costs a module, in bytes of grafted libm.
     ///
-    /// A release build of a small program is a few kilobytes, so one `SIN` is
-    /// most of it. The budgets leave about a quarter of headroom over what the
+    /// The component of a one-line program is 7 KB, and one `SIN` takes it to
+    /// 14 KB. The budgets leave about a quarter of headroom over what the
     /// closures weigh today (the largest is 4,956 bytes, all ten together are
     /// 9,516): a libm upgrade fits, a closure that doubles does not, and the
     /// failure prints every size.
