@@ -9,7 +9,6 @@ use crate::workspace::init_db;
 pub fn run_test(
     workspace: &std::path::Path,
     filter: Option<&str>,
-    opt_level: Option<&str>,
     timeout: Option<&str>,
     verbose: bool,
     format: OutputFormat,
@@ -17,13 +16,8 @@ pub fn run_test(
     let timeout = timeout.map(crate::duration::parse).transpose()?;
     let db = init_db(workspace, verbose, true).ok_or(CliError::Failed)?;
 
-    // Tests default to the unoptimized build but honour `-O`, so an optimized
-    // build can be checked to compute the same answers. An optimized build
-    // loses the line tables a failure is placed with: its failures are
-    // reported without the calls in progress.
     let (core_bytes, mir_module) =
         build_test_core(&db, workspace, verbose, format).map_err(|_| CliError::Failed)?;
-    let core_bytes = crate::compiler::optimize_wasm(core_bytes, opt_level, verbose);
 
     // The tests run on the component a host runs, wrapped as `rk compile`
     // wraps it.
@@ -37,7 +31,7 @@ pub fn run_test(
     // components it calls go beside it, as `rk compile` writes them, and run
     // beside it.
     let build = crate::compiler::make_build_dir(workspace).map_err(CliError::msg)?;
-    let wasm_path = crate::compiler::test_component_path(&build, opt_level, &project);
+    let wasm_path = crate::compiler::test_component_path(&build, &project);
     if let Some(dir) = wasm_path.parent() {
         std::fs::create_dir_all(dir).ok();
     }

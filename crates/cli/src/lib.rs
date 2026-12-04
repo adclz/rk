@@ -17,7 +17,6 @@ pub mod stream_pump;
 pub mod test_host;
 pub mod test_runner;
 pub mod ui;
-pub mod wasm_opt;
 pub mod watcher;
 pub mod workspace;
 
@@ -128,32 +127,19 @@ pub fn run(
         Command::Env { keys } => env::run_env(workspace, &keys, format),
         Command::Explain { code } => explain::run_explain(&code, format),
         Command::Fetch { url } => fetch::run_fetch(workspace, url.as_deref(), format),
-        Command::Compile {
-            output,
-            release,
-            opt_level,
-            debug: _, // deprecated alias for the default profile
-            watch,
-        } => compile::run_compile(
+        Command::Compile { output, watch } => compile::run_compile(
             workspace,
             compile::CompileOptions {
                 output: output.as_ref(),
-                opt_level: opt_level.as_deref(),
-                release,
                 format,
             },
             watch,
             verbose,
         ),
         Command::Fmt { check } => fmt::run_fmt(workspace, check, verbose, format),
-        Command::Test {
-            test_name,
-            opt_level,
-            timeout,
-        } => test::run_test(
+        Command::Test { test_name, timeout } => test::run_test(
             workspace,
             test_name.as_deref(),
-            opt_level.as_deref(),
             timeout.as_deref(),
             verbose,
             format,

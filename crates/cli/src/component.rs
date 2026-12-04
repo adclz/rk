@@ -14,8 +14,6 @@
 //! The component carries the types of what it imports and exports, so rk
 //! writes no WIT beside it: a host's tools read them from the binary
 //! (`wasm-tools component wit`).
-//! Binaryen reads core modules only, so the wrapping is the build's last
-//! step, after `wasm-opt`.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
