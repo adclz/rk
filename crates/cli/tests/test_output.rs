@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Clauzel Adrien
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! What `rk test` writes: the component it ran, unoptimized, named after the
-//! project, and what a failed test wrote.
+//! What `rk test` writes: the component it ran, named after the project,
+//! and what a failed test wrote.
 
 use std::process::Command;
 
@@ -91,7 +91,7 @@ END_FUNCTION
         "{imports:?}"
     );
     assert!(
-        !builds.dir().join("debug").exists(),
+        !builds.dir().join("Plant_A.wasm").exists(),
         "what `rk compile` writes is left alone"
     );
 }

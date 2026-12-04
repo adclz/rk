@@ -67,9 +67,6 @@ fn a_deep_chain_of_blocks_is_checked_and_compiled() {
                     OutputFormat::Concise,
                     Command::Compile {
                         output: Some(output),
-                        release: false,
-                        opt_level: None,
-                        debug: false,
                         watch: false,
                     },
                 );

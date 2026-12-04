@@ -189,7 +189,6 @@ fn rk_s_commands_run_a_workspace_of_the_two_kinds() {
     assert!(
         run(Command::Test {
             test_name: None,
-            opt_level: None,
             timeout: None,
         })
         .is_ok()
@@ -199,9 +198,6 @@ fn rk_s_commands_run_a_workspace_of_the_two_kinds() {
     assert!(
         run(Command::Compile {
             output: Some(module.clone()),
-            release: false,
-            opt_level: None,
-            debug: false,
             watch: false,
         })
         .is_ok()
@@ -224,7 +220,6 @@ fn a_test_fails_on_what_the_second_kind_s_file_computes() {
         OutputFormat::Concise,
         Command::Test {
             test_name: None,
-            opt_level: None,
             timeout: None,
         },
     );

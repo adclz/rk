@@ -255,14 +255,8 @@ END_FUNCTION
         "the check surface stays workspace-only"
     );
 
-    let err = rk::compiler::build_core_profile(
-        &db,
-        &root,
-        false,
-        rk::cli::OutputFormat::Full,
-        wasm_codegen::Profile::Debug,
-    )
-    .expect_err("a broken library must refuse to compile");
+    let err = rk::compiler::build_core_with_format(&db, &root, false, rk::cli::OutputFormat::Full)
+        .expect_err("a broken library must refuse to compile");
     assert!(
         err.contains("library files"),
         "the refusal names the library as the cause:

@@ -55,8 +55,7 @@ fn only(records: Vec<TestRecord>) -> TestRecord {
     records.into_iter().next().unwrap()
 }
 
-/// `wasm` as an optimizer leaves it: without the tables a failure is placed
-/// with.
+/// `wasm` without the tables a failure is placed with.
 fn without_line_tables(wasm: &[u8]) -> Vec<u8> {
     let mut module = wasm_encoder::Module::new();
     for payload in wasmparser::Parser::new(0).parse_all(wasm) {
@@ -333,19 +332,16 @@ fn a_trap_is_placed_from_its_backtrace(mut with_db: db::RootDatabase) {
     assert_traps_are_placed(&run_build(&build, Some(Duration::from_millis(200))));
 }
 
-/// An optimized module has lost its line tables: a failure, a trap like a
-/// raise, is reported with its message and the line its test is declared
-/// on, and without the calls, which nothing names.
+/// A module without its line tables: a failure, a trap like a raise, is
+/// reported with its message and the line its test is declared on, and
+/// without the calls, which nothing names.
 #[rstest]
 #[case::trap(TRAPPED)]
 #[case::raise(RAISED)]
-fn a_failure_of_an_optimized_module_has_no_calls(
-    mut with_db: db::RootDatabase,
-    #[case] source: &str,
-) {
+fn a_failure_without_line_tables_has_no_calls(mut with_db: db::RootDatabase, #[case] source: &str) {
     let build = compile_tests(&mut with_db, source);
-    let optimized = build.wrap(&without_line_tables(&build.core));
-    let records = run(&optimized, Some(Duration::from_millis(200)));
+    let stripped = build.wrap(&without_line_tables(&build.core));
+    let records = run(&stripped, Some(Duration::from_millis(200)));
     assert!(!records.is_empty());
     for record in &records {
         assert!(record.reason.is_some(), "{record:?}");
@@ -355,36 +351,6 @@ fn a_failure_of_an_optimized_module_has_no_calls(
             Some(line_of(source, &format!("FUNCTION {}", record.name))),
             "{record:?}"
         );
-    }
-}
-
-/// The same through wasm-opt, as `rk test -O` builds it. wasm-opt keeps a
-/// custom section as it came, so the tables a failure is placed with
-/// described bodies it had rewritten, and a failure was placed in a
-/// function it never reached. The optimized module drops them, at every
-/// level.
-#[rstest]
-#[case::trap(TRAPPED)]
-#[case::raise(RAISED)]
-fn a_failure_wasm_opt_optimized_has_no_calls(mut with_db: db::RootDatabase, #[case] source: &str) {
-    if !crate::tests::utils::wasm_opt_installed() {
-        crate::tests::utils::skip_without_wasm_opt("an optimized test build's failures");
-        return;
-    }
-    let build = compile_tests(&mut with_db, source);
-    for level in ["0", "1", "2", "3", "4", "s", "z"] {
-        let optimized = rk::compiler::optimize_wasm(build.core.clone(), Some(level), false);
-        let records = run(&build.wrap(&optimized), Some(Duration::from_millis(200)));
-        assert!(!records.is_empty());
-        for record in &records {
-            assert!(record.reason.is_some(), "-O{level}: {record:?}");
-            assert!(record.backtrace.is_empty(), "-O{level}: {record:?}");
-            assert_eq!(
-                record.line,
-                Some(line_of(source, &format!("FUNCTION {}", record.name))),
-                "-O{level}: {record:?}"
-            );
-        }
     }
 }
 
@@ -631,8 +597,7 @@ fn imports(wasm: &[u8]) -> Vec<(String, String)> {
 
 /// The module `rk test` builds says where it raises: it imports
 /// `rk:test/raise`'s `raised`, which its world names. A module `rk compile`
-/// builds does not, debug or release: the two profiles differ in their
-/// custom sections only.
+/// builds does not.
 #[rstest]
 fn only_the_module_rk_test_builds_says_where_it_raises(mut with_db: db::RootDatabase) {
     let source = r#"
@@ -661,10 +626,6 @@ fn only_the_module_rk_test_builds_says_where_it_raises(mut with_db: db::RootData
     );
 
     let mut plain = db::RootDatabase::default();
-    let (mir, debug) = compile_to_mir_and_wasm_as_built(&mut plain, source);
-    let release =
-        wasm_codegen::generate_wasm_profile(&plain, &mir, wasm_codegen::Profile::Release).finish();
-    for (profile, wasm) in [("debug", debug), ("release", release)] {
-        assert!(!imports(&wasm).contains(&hook), "{profile}");
-    }
+    let (_, compiled) = compile_to_mir_and_wasm_as_built(&mut plain, source);
+    assert!(!imports(&compiled).contains(&hook));
 }
