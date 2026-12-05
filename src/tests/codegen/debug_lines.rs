@@ -230,18 +230,19 @@ fn breakpoints_resolve_per_file(mut with_db: db::RootDatabase) {
     let wasm = wasm_codegen::generate_wasm(&with_db, &module).finish();
     let dbg = DebugInfo::from_wasm(&wasm);
 
-    // Both sources appear in the files table; find each file's index by URL.
-    let url_a = file_a.url(&with_db).as_str().to_string();
-    let url_b = file_b.url(&with_db).as_str().to_string();
+    // Both sources appear in the files table; find each file's index by its
+    // name.
+    let name_a = mir::lower::lower_module::source_name(&with_db, file_a);
+    let name_b = mir::lower::lower_module::source_name(&with_db, file_b);
     let files = dbg.source_files();
     assert_eq!(files.len(), 2, "two source files, got {files:?}");
     let fi_a = files
         .iter()
-        .position(|f| f == &url_a)
+        .position(|f| f == &name_a)
         .expect("file A in table") as u32;
     let fi_b = files
         .iter()
-        .position(|f| f == &url_b)
+        .position(|f| f == &name_b)
         .expect("file B in table") as u32;
     assert_ne!(fi_a, fi_b);
 
