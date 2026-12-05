@@ -647,7 +647,7 @@ impl<'a> WasmGen<'a> {
             func_memory_locals: FxHashMap::default(),
             func_frame_locals: FxHashMap::default(),
             func_local_pointers: FxHashMap::default(),
-            local_type_table: mir::debug_symbols::TypeTable::naming(&module.instance_externals),
+            local_type_table: mir::debug_symbols::TypeTable::naming(&module.workspace_instances),
             stack_bounds: stack_bounds(module),
             stack: None,
             arena: 0,
