@@ -1,10 +1,10 @@
 # Nightly fuzzing of the compiler, the formatter, the editor's incremental
-# path, the language server's requests and the values generated programs
-# compute (crates/fuzz). Each target
-# gets its own runner for an hour, starting from the corpus the previous
-# nights grew, and every crash is replayed by `repro`, which groups them by
-# cause in the run summary. A crash fails the run; GitHub's notification is
-# the alert.
+# path, the language server's requests, the values generated programs
+# compute and the bytes a build gives from other folders (crates/fuzz).
+# Each target gets its own runner for an hour, starting from the corpus the
+# previous nights grew, and every crash is replayed by `repro`, which groups
+# them by cause in the run summary. A crash fails the run; GitHub's
+# notification is the alert.
 #
 # The targets are built by `cargo fuzz`, which is what instruments them for
 # coverage: a plain `cargo build` links libFuzzer but gives it no feedback,
@@ -34,7 +34,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [fuzz_compiler, fuzz_formatter, fuzz_incremental, fuzz_semantics, fuzz_ide, fuzz_debug_format]
+        target: [fuzz_compiler, fuzz_formatter, fuzz_incremental, fuzz_semantics, fuzz_ide, fuzz_debug_format, fuzz_reproducible]
     env:
       CORPUS: crates/fuzz/corpus/${{ matrix.target }}
     steps:
@@ -260,6 +260,7 @@ jobs:
                 fuzz_ide) flag="--only ide" ;;
                 fuzz_semantics) flag="--generated" ;;
                 fuzz_debug_format) flag="--only debug" ;;
+                fuzz_reproducible) flag="--only reproducible" ;;
                 *) flag="" ;;
               esac
               echo
