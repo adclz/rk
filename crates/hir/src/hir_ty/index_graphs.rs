@@ -95,7 +95,6 @@ use crate::{
         namespace::NamespaceDecl,
         pous::{
             function::Function,
-            function_block::FunctionBlock,
             pou::Pou,
             variable::{LocatedAddress, VariableDecl},
         },
@@ -1034,111 +1033,4 @@ pub fn effective_location<'db>(
         return None;
     }
     external_var_lookup(db, var.get_name_ident(db))?.location(db)
-}
-
-// ---------------------------------------------------------------------------
-// Test discovery
-// ---------------------------------------------------------------------------
-
-/// A discovered test item with its qualified name.
-#[derive(Debug, Clone)]
-pub enum TestItem<'db> {
-    /// A test FUNCTION, which the runner calls once.
-    Function(Function<'db>, String),
-    /// A test FUNCTION_BLOCK, which the runner calls cycle by cycle on an
-    /// instance of its own until its DONE is TRUE.
-    Block(FunctionBlock<'db>, String),
-}
-
-impl<'db> TestItem<'db> {
-    pub fn qualified_name(&self) -> &str {
-        match self {
-            TestItem::Function(_, name) | TestItem::Block(_, name) => name,
-        }
-    }
-
-    /// `pou` as a test named `name`, when it is one.
-    fn of(
-        db: &'db dyn WorkspaceDataBase,
-        pou: Pou<'db>,
-        name: impl FnOnce() -> String,
-    ) -> Option<Self> {
-        use crate::hir_def::pous::pragma::is_test;
-        match pou {
-            Pou::Function(f) if is_test(db, f.pragmas(db)) => Some(TestItem::Function(f, name())),
-            Pou::FunctionBlock(fb) if is_test(db, fb.pragmas(db)) => {
-                Some(TestItem::Block(fb, name()))
-            }
-            _ => None,
-        }
-    }
-}
-
-/// Discover all {test}-annotated POUs and programs across the workspace.
-///
-/// Returns a list of test items with their fully-qualified names
-/// (e.g. `"test_abs"` for global, `"Std.Math.test_sqrt"` for namespaced).
-pub fn discover_all_tests<'db>(db: &'db dyn WorkspaceDataBase) -> Vec<TestItem<'db>> {
-    let mut tests = vec![];
-
-    for file in all_files(db) {
-        // Top-level test functions: under the library's root, when the
-        // file is a library's.
-        let root = crate::hir_ty::library::library_root(db, file)
-            .map(|root| format!("{}.", root.spelling.text(db)))
-            .unwrap_or_default();
-        for pou in file_global_pous(db, file).iter() {
-            tests.extend(TestItem::of(db, *pou, || {
-                format!("{root}{}", pou.get_name_with_case(db).text(db))
-            }));
-        }
-
-        // Namespaced test functions. The namespace list is FLAT (nested
-        // included), so each namespace contributes its own tests exactly
-        // once; recursing into children here discovered every nested test
-        // twice.
-        for ns in file_namespaces(db, file).iter() {
-            // A test is named as it is written: its export and its report say so.
-            let ns_prefix = ns.absolute_path_with_case(db).to_string(db);
-            for pou in ns.pous(db).iter() {
-                tests.extend(TestItem::of(db, *pou, || {
-                    format!("{}.{}", ns_prefix, pou.get_name_with_case(db).text(db))
-                }));
-            }
-        }
-    }
-
-    tests
-}
-
-/// Find a specific test by its qualified name (e.g. `"Std.Math.test_sqrt"` or `"test_abs"`).
-///
-/// Returns `Some` if the name resolves to a {test}-annotated POU or program, `None` otherwise.
-pub fn find_test<'db>(
-    db: &'db dyn WorkspaceDataBase,
-    qualified_name: &str,
-) -> Option<TestItem<'db>> {
-    let parts: Vec<&str> = qualified_name.split('.').collect();
-
-    if parts.len() == 1 {
-        // Global scope: a test is a FUNCTION or a FUNCTION_BLOCK (E1503
-        // refuses the pragma anywhere else).
-        let name = Ident::from_slice(db, parts[0]).folded(db);
-        TestItem::of(db, pou_index(db, name)?, || qualified_name.to_string())
-    } else {
-        // Namespaced: split into namespace path + item name
-        let ns_parts = &parts[..parts.len() - 1];
-        let item_name = parts[parts.len() - 1];
-
-        let ns_idents: Vec<Ident> = ns_parts
-            .iter()
-            .map(|s| Ident::from_slice(db, s).folded(db))
-            .collect();
-        let ns_path = NamespacePath::new(db, ns_idents);
-        let name = Ident::from_slice(db, item_name).folded(db);
-
-        TestItem::of(db, namespace_pou_index(db, ns_path, name)?, || {
-            qualified_name.to_string()
-        })
-    }
 }
