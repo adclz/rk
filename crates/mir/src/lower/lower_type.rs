@@ -647,6 +647,37 @@ fn lower_instance_struct<'db>(
     })
 }
 
+/// The configuration's globals whose name the code of `scope`, a
+/// FUNCTION_BLOCK's, a CLASS's or a PROGRAM's, reads as something other
+/// than a member of `instance`, its struct, by their names as declared: a
+/// VAR_TEMP, a METHOD, or a POU or a namespace's constant it sees, as HIR
+/// resolves a name written alone
+/// ([`hir::hir_ty::resolver::NamesBeforeGlobals`]). Normally none. The
+/// instance reads any other name it has no member of as the global's.
+/// `names` is `None` when there are no globals.
+pub(crate) fn shadowed_globals<'db>(
+    db: &'db dyn WorkspaceDataBase,
+    scope: hir::hir_def::scope::ScopeId<'db>,
+    instance: &crate::types::MirStructType,
+    globals: &[hir::hir_def::pous::variable::VariableDecl<'db>],
+    names: Option<&hir::hir_ty::resolver::NamesBeforeGlobals>,
+) -> Vec<Ident> {
+    let Some(names) = names else {
+        return Vec::new();
+    };
+    globals
+        .iter()
+        .filter(|global| {
+            !instance
+                .fields
+                .iter()
+                .any(|field| field.name(db) == global.name(db))
+                && !names.read_by_name(db, scope, **global)
+        })
+        .map(|global| global.name_with_case(db))
+        .collect()
+}
+
 /// The struct of an instance HIR laid out: each part named and typed as the
 /// code reads it.
 fn instance_struct<'db>(

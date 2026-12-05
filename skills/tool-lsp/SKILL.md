@@ -84,6 +84,11 @@ A symbol declared in the library is refused rather than renamed: the edit could 
 
 `textDocument/inlayHint` End-marker labels (`FUNCTION_BLOCK Motor` on `END_FUNCTION_BLOCK`), parameter names on positional call arguments, and element types in struct initializers.
 
+`textDocument/inlineValue` Where a debugger or a view of the running program shows values, for the innermost POU or METHOD holding `stoppedLocation`, from its first line to the stop's; a FUNCTION_BLOCK's METHODs are left out of its body's answer, each asked for on its own.
+A name alone is an `InlineValueVariableLookup`; a chain, and an address the code writes, are `InlineValueEvaluatableExpression`s, since a client never splits a lookup's name on dots.
+Either covers the whole chain, spelled as declared: `HEATER.OUT` is `heater.Out`, `buf[LIMIT + 1]` is `buf[4]`, `m[2][3]` is `m[2, 3]`, `w.%X3` is `w`, `%ix0.1` is `%IX0.1`.
+An instance, a STRUCT, an array, an index that does not fold and a namespace's constant show nothing.
+
 `textDocument/semanticTokens/full` and `/range` The legend has 13 token types (`namespace`, `function`, `method`, `interface`, `class`, `struct`, `enum`, `enumMember`, `event`, `variable`, `parameter`, `property`, `type`) and no modifiers.
 Every name a body writes carries one, and it is the token for what the name IS rather than what it is OF: a variable of enum type is a `variable`, not an `enum`.
 That covers declarations and uses, call sites (the callee, so an invoked FB instance is a `variable` and the block it runs is not named), named and output arguments (`p := v`, `o => v`), enum variants and struct fields where they are DECLARED, and each segment of a path separately, so `a.b.c` is three tokens and not one.
@@ -103,8 +108,12 @@ A `PROGRAM` answers outgoing calls and never appears as an incoming one: a `TASK
 On an interface METHOD it returns the same-named method of every POU implementing that interface, which is the question a reader actually has there.
 Returns `null` on anything else.
 
-`textDocument/codeLens` Two lenses only: an implementation count on a `CLASS`/`INTERFACE`, and a run action on a `{test}` POU.
+`textDocument/codeLens` Two lenses only: an implementation count on a `CLASS`/`INTERFACE`, and a run action on the `{test}` of each test `rk test` runs.
 Both are `Command`s addressed to VSCode extension commands (`rk.showImplementations`, `rk.runTest`), useless to another client.
+
+`rk/tests` rk's own request: the tests `rk test` runs, of one document (`{"textDocument": {"uri": …}}`) or, with no params, of the whole workspace.
+Each has the name `rk test` prints (`Plant.test_valve`), its `kind` (`function` or `functionBlock`), its `uri`, a `range` from its `{test}` to its end and a `selectionRange` on its name.
+A `{test}` that `E1503` or `E1519` refuses is not listed, which a search for `{test}` cannot tell.
 
 `textDocument/signatureHelp` The callee's label with input/output/inout parameters and the active one.
 It resolves in every body: `FUNCTION`, `FUNCTION_BLOCK`, `METHOD` and `PROGRAM`.
@@ -127,7 +136,7 @@ Types `1` created, `2` changed and `3` deleted are all honoured, whether or not 
 
 `textDocument/didOpen` then `textDocument/didChange` For a buffer that is not on disk.
 A single `contentChanges` entry holding the full new text is accepted.
-`didOpen` also registers a `.st` file that lives outside the workspace folders; on a library file it is ignored.
+`didOpen` takes a file on disk only when the workspace holds it: one outside the workspace folder, in a folder there with a `config.toml` of its own, or a library's is left out, and so are its later changes.
 
 The server may send `client/registerCapability` and `workspace/diagnostic/refresh` in the other direction.
 It does not wait for the answers, a minimal driver can ignore them.
@@ -148,3 +157,4 @@ vim.lsp.start({
 
 The VSCode extension adds what the protocol does not carry: it copies the built binary to `vscode/server/bin/`, owns the two code lens commands, and consumes a custom `rk/serverStatus` notification for its status bar.
 Another client sees that notification and can drop it.
+The repository's `docs/language-server.md` describes both of rk's own messages.

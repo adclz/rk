@@ -9,7 +9,7 @@ use db::WorkspaceDataBase;
 use hir::{
     HirNodeInfo,
     hir_def::{
-        expressions::expression::{ParamAssign, ParamAssignKind},
+        expressions::expression::{ParamAssign, ParamAssignKind, PathExpr, PathExprKind},
         pous::function::Function,
     },
     hir_ty::{head::signature::overload_set, ty::Type},
@@ -100,6 +100,29 @@ pub fn function_comment<'db>(db: &'db dyn WorkspaceDataBase, function: Function<
 }
 
 impl<'db, T> HasComment<'db> for T where T: HirNodeInfo<'db> + ?Sized {}
+
+/// What the path step `step` names, which a hover shows and a definition, a
+/// reference or a token is of: the type inference recorded for the step,
+/// but for a field under a partial access. That re-types the last step of
+/// a path as the slice, `flags` of `bowl.flags.%X1` as a BOOL, where the
+/// name is still the STRUCT element's, and `w` of `fb.w.%X1` the member's.
+pub(crate) fn named_by_step<'db>(db: &'db dyn WorkspaceDataBase, step: PathExpr<'db>) -> Type<'db> {
+    let inference = step.scope_id(db).inference(db);
+    let ty = inference.type_of_path_expr(step);
+    // The walk types a field as the element, the member or the METHOD it
+    // names, never as an elementary type: that is the slice's.
+    if !matches!(step.expr(db), PathExprKind::Field(_)) || !matches!(ty, Type::Elementary(_)) {
+        return ty;
+    }
+    match (
+        inference.struct_element_for_path_expr(step),
+        inference.variable_for_path_expr(step),
+    ) {
+        (Some(element), _) => Type::StructElement(element),
+        (None, Some(var)) => Type::Variable((var, None)),
+        (None, None) => ty,
+    }
+}
 
 pub fn get_param_start_pos<'db>(
     db: &'db dyn WorkspaceDataBase,

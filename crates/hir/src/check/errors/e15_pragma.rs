@@ -469,13 +469,14 @@ pub enum PragmaError<'db> {
         var: VariableDecl<'db>,
         first: VariableDecl<'db>,
     },
-    /// `{test}` on something other than a FUNCTION or a FUNCTION_BLOCK the
-    /// runner can make an instance of. A test FUNCTION is a `()` entry the
-    /// runner calls once, a test FUNCTION_BLOCK one it calls cycle by cycle on
-    /// an instance of its own; a PROGRAM or a METHOD has no such entry, an
-    /// ABSTRACT or `{extern}` FUNCTION_BLOCK no instance the runner can make,
-    /// and a helper that only tests use is hidden with PRIVATE, not marked as
-    /// a test.
+    /// `{test}` on something other than a FUNCTION that is no import or a
+    /// FUNCTION_BLOCK the runner can make an instance of. A test FUNCTION is
+    /// a `()` entry the runner calls once, a test FUNCTION_BLOCK one it calls
+    /// cycle by cycle on an instance of its own; a PROGRAM or a METHOD has no
+    /// such entry, an `{extern}` FUNCTION is an import, whose body is the
+    /// host's, an ABSTRACT or `{extern}` FUNCTION_BLOCK has no instance the
+    /// runner can make, and a helper that only tests use is hidden with
+    /// PRIVATE, not marked as a test.
     TestOutsideFunction {
         anchor: SpanIdent<'db>,
         pou_kind: &'static str,
@@ -487,10 +488,21 @@ pub enum PragmaError<'db> {
     /// local, what goes by address wrote near address 0, a REAL made the module
     /// invalid, and a test taking a variadic or an interface had no copy, so it
     /// never ran. A test FUNCTION_BLOCK's VAR_OUTPUTs are its instance's, its
-    /// `DONE` among them.
+    /// `DONE` among them. A `{test}` E1503 refuses is no test, and is not
+    /// checked.
     TestWithParameter {
         var: VariableDecl<'db>,
         pou_kind: &'static str,
+    },
+    /// A `{test}` FUNCTION that shares its name with FUNCTIONs of other
+    /// types, its overloads: `rk test` and the language server run a test by
+    /// its name, which the whole set shares. A test takes no parameters
+    /// (E1511), so its overloads differ by what they return, which the runner
+    /// never reads. Two declared alike are a duplicate (E0117).
+    TestOverloaded {
+        anchor: SpanIdent<'db>,
+        func: Function<'db>,
+        overloads: Vec<Function<'db>>,
     },
     /// `{export}` on something other than a FUNCTION. A PROGRAM is already
     /// exported for the schedule; an FB, a CLASS or a METHOD needs an
@@ -634,6 +646,7 @@ impl<'db> ErrorCode for PragmaError<'db> {
             | Self::OutputNamedLikeResult { export: true, .. } => "E1513",
             Self::UnknownPragma { .. } => "E1510",
             Self::TestWithParameter { .. } => "E1511",
+            Self::TestOverloaded { .. } => "E1519",
         }
     }
 }
@@ -1175,6 +1188,36 @@ impl<'db> ToIdeDiagnostic<'db> for PragmaError<'db> {
                 diag.with_help(
                     "declare it in VAR, or call a FUNCTION taking it from the test".to_string(),
                 );
+                diag
+            }
+            Self::TestOverloaded {
+                anchor,
+                func,
+                overloads,
+            } => {
+                let mut diag = diag()
+                    .message(format!(
+                        "the {{test}} FUNCTION '{}' is overloaded",
+                        func.get_name_with_case(db).text(db)
+                    ))
+                    .severity(DiagnosticSeverity::ERROR)
+                    .desc(self)
+                    .range(crate::denormalize(db, file, &anchor.get_span(db)).unwrap_or_default())
+                    .call();
+                diag.with_note(
+                    "a test is run by its name, which every overload shares".to_string(),
+                );
+                diag.with_help("give the test a name of its own".to_string());
+                for other in overloads {
+                    diag.with_related(Related::new(
+                        format!(
+                            "'{}' is declared here",
+                            other.get_name_with_case(db).text(db)
+                        ),
+                        other.get_scope_id(db).file(db),
+                        other.get_name_span(db),
+                    ));
+                }
                 diag
             }
             Self::ExportOutsideFunction { anchor, pou_kind } => {

@@ -25,7 +25,7 @@ use hir::hir_ty::oop::MethodRef;
 use hir::hir_ty::ty::CallableType;
 
 use super::mono_iface::IfaceTarget;
-use super::naming::{mangle_generic_name, method_copy_symbol, mir_function_symbol};
+use super::naming::{function_symbol, mangle_generic_name, method_copy_symbol};
 
 /// Call site → the arity its callee was specialized at; the call site
 /// appends `$N` to the symbol it resolved, composing with overload
@@ -162,7 +162,7 @@ fn process_body<'db>(
         };
         for target in targets {
             let base = match target {
-                ArityTarget::Function(f) => mir_function_symbol(db, f),
+                ArityTarget::Function(f) => function_symbol(db, f),
                 ArityTarget::Method { owner, method } => method_copy_symbol(db, owner, method),
             };
             by_canonical.entry((base, arity)).or_insert_with(|| {

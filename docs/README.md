@@ -33,6 +33,7 @@
 - [StdLib](stdlib.md)
 - Developer
   - [WASM ABI](wasm-abi.md)
+  - [Language server](language-server.md)
   - [Memory bands](memory-bands.md)
   - [Debug Symbols](debug-symbols.md)
   - [Environment variables](environment-variables.md)

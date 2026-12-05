@@ -29,8 +29,10 @@ pub const DEBUG_SYMBOLS_SECTION: &str = "debug-symbols";
 /// variant is written by its name: its place in the enum is free, and a new
 /// one is what an older reader cannot step over. 11: a BOOL and an 8-bit
 /// integer take one byte, a 16-bit one two, where a reader before took 4
-/// bytes and would write past them.
-pub const DEBUG_SYMBOLS_VERSION: u16 = 11;
+/// bytes and would write past them. 12: an instance's type says it is one
+/// ([`InstanceDesc`]), which reads a global as its code does, and each
+/// [`ContainerSym`] its type.
+pub const DEBUG_SYMBOLS_VERSION: u16 = 12;
 
 /// The complete debug-symbol table for a module.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -112,6 +114,12 @@ pub struct ContainerSym {
     /// ambiguous when an aggregate's first field is itself an aggregate.
     #[serde(default)]
     pub type_name: String,
+    /// Its layout in the type table of its section (v12), which says
+    /// whether it is an instance: `P1.total` reads as the global `total`
+    /// when `P1`'s PROGRAM has no member of that name. `None` from a
+    /// producer before.
+    #[serde(default)]
+    pub ty: Option<TypeId>,
 }
 
 /// Index into a `types` table.
@@ -147,6 +155,13 @@ pub enum TypeDesc {
         size: u32,
         /// Fields in declaration order.
         fields: Vec<FieldDesc>,
+        /// Set when this is an instance of a POU of the workspace (v12): a
+        /// FUNCTION_BLOCK, a CLASS or a PROGRAM, whose code reads a name
+        /// that is none of its members as the configuration's global of
+        /// that name. Left out for a STRUCT, which has no code, and for a
+        /// library's block, whose code sees no global.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        instance: Option<InstanceDesc>,
     },
     /// A nested array (an array INSIDE a struct element reached through the
     /// type walk — top-level arrays get an [`ArraySym`] instead).
@@ -221,6 +236,21 @@ pub struct FieldDesc {
     pub name: String,
     pub offset: u32,
     pub ty: TypeId,
+}
+
+/// What an instance's type says of the names its POU's code reads. A name
+/// that is none of its fields reads as its code reads it: the
+/// configuration's global of that name, through a VAR_EXTERNAL or by the
+/// name alone, unless the code reads the name as something else. A path
+/// that goes through such a name reads as one from that global:
+/// `P1.total.x` is `total.x`, wherever `P1` is. An address, `%MW4`, is no
+/// name.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstanceDesc {
+    /// The globals whose name the POU's code reads as something that is no
+    /// field: a VAR_TEMP, a METHOD, or a POU or a namespace's constant it
+    /// sees. Normally none.
+    pub shadowed: Vec<String>,
 }
 
 /// The shape of one array-typed variable — enough to locate and decode any
@@ -559,8 +589,9 @@ pub const DEBUG_LOCALS_SECTION: &str = "debug-locals";
 
 /// On-wire format version for [`DebugLocals`]. v2 adds `memory`/`arrays`
 /// per function; v3 adds the module-level `types` table; v6 lets a pointer
-/// of that table say what an `ARRAY[*]` is bound to ([`Conformand`]).
-pub const DEBUG_LOCALS_VERSION: u16 = 6;
+/// of that table say what an `ARRAY[*]` is bound to ([`Conformand`]); v7
+/// gives each container its type, which names an instance's VAR_EXTERNALs.
+pub const DEBUG_LOCALS_VERSION: u16 = 7;
 
 /// Per-function scalar-local tables: wasm local slot → IEC name and type;
 /// memory-resident variables are reached via [`DebugSymbols`].
@@ -1614,7 +1645,9 @@ mod tests {
         }
     }
 
-    /// The v5 additions round-trip.
+    /// The type table round-trips, with a container's type and an
+    /// instance's mark, the globals its code reads as something else
+    /// among it.
     #[test]
     fn symbols_with_types_round_trip() {
         let table = DebugSymbols {
@@ -1647,6 +1680,19 @@ mod tests {
                             ty: 0,
                         },
                     ],
+                    instance: None,
+                },
+                TypeDesc::Struct {
+                    name: "Prog".into(),
+                    size: 80,
+                    fields: vec![FieldDesc {
+                        name: "pts".into(),
+                        offset: 0,
+                        ty: 1,
+                    }],
+                    instance: Some(InstanceDesc {
+                        shadowed: vec!["Total".into()],
+                    }),
                 },
             ],
             containers: vec![ContainerSym {
@@ -1654,6 +1700,7 @@ mod tests {
                 address: 64,
                 global: false,
                 type_name: "Prog".into(),
+                ty: Some(2),
             }],
             pointers: vec![],
             stack: Some((4096, 8192)),
@@ -1751,6 +1798,16 @@ mod tests {
                 by_ref: true,
                 conformand: Some(of_ints),
             },
+            TypeDesc::Struct {
+                name: "Main".into(),
+                size: 4,
+                fields: vec![FieldDesc {
+                    name: "n".into(),
+                    offset: 0,
+                    ty: 0,
+                }],
+                instance: Some(InstanceDesc::default()),
+            },
         ];
         table.pointers = vec![
             PointerSym {
@@ -1779,6 +1836,11 @@ mod tests {
         assert!(
             matches!(read.types[1], V8Type::Opaque { size: 4 }),
             "the pointer's entry, its target skipped: {:?}",
+            read.types
+        );
+        assert!(
+            matches!(&read.types[3], V8Type::Struct { fields, .. } if fields.len() == 1),
+            "the instance's entry, its mark skipped: {:?}",
             read.types
         );
 

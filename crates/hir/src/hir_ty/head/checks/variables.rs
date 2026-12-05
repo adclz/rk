@@ -382,6 +382,7 @@ impl<'db> InitInference<'db> {
                         .to_diagnostic(db, self.scope.file(db)),
                     );
                 }
+                self.check_test_function(db, f);
                 f.extern_pragma(db)
                     .map(|(_, pragma)| (f, pragma.names_a_package()))
             }
@@ -567,6 +568,12 @@ impl<'db> InitInference<'db> {
         let mut seen = FxHashMap::default();
         let mut first_variadic: Option<VariableDecl<'db>> = None;
         let since = self.errors.len();
+        // A `{test}` E1503 refuses is no test, whose parameters are not
+        // checked: that one report says what is wrong.
+        let in_test = matches!(
+            scope_kind,
+            ScopeKind::Pou(pou) if crate::hir_ty::test_pous::is_test(db, pou)
+        );
 
         for var in variables {
             if !self.check_unreachable_partly(db, var) {
@@ -598,12 +605,13 @@ impl<'db> InitInference<'db> {
             );
             // A test block's VAR_OUTPUTs are its instance's, DONE among them.
             let test_parameter = match scope_kind {
-                ScopeKind::Pou(Pou::Function(f)) => (f.is_test(db)
-                    && (var.is_input(db) || var.is_output(db) || var.is_in_out(db)))
-                .then_some("FUNCTION"),
-                ScopeKind::Pou(Pou::FunctionBlock(fb)) => (fb.is_test(db)
-                    && (var.is_input(db) || var.is_in_out(db)))
-                .then_some("FUNCTION_BLOCK"),
+                ScopeKind::Pou(Pou::Function(_)) if in_test => {
+                    (var.is_input(db) || var.is_output(db) || var.is_in_out(db))
+                        .then_some("FUNCTION")
+                }
+                ScopeKind::Pou(Pou::FunctionBlock(_)) if in_test => {
+                    (var.is_input(db) || var.is_in_out(db)).then_some("FUNCTION_BLOCK")
+                }
                 _ => None,
             };
             if let Some(pou_kind) = test_parameter {
@@ -1436,8 +1444,8 @@ pub(crate) fn string_alias<'db>(db: &'db dyn WorkspaceDataBase, spec: Spec<'db>)
 
 impl<'db> InitInference<'db> {
     /// Push E1503 when `pragma` is present: `{test}` on a POU the runner
-    /// cannot call, neither a FUNCTION, a `()` entry, nor a FUNCTION_BLOCK it
-    /// can make an instance of.
+    /// cannot call, neither a FUNCTION that is no import, a `()` entry, nor a
+    /// FUNCTION_BLOCK it can make an instance of.
     fn refuse_test_on(
         &mut self,
         db: &'db dyn WorkspaceDataBase,
@@ -1449,6 +1457,35 @@ impl<'db> InitInference<'db> {
                 PragmaError::TestOutsideFunction {
                     anchor: *anchor,
                     pou_kind,
+                }
+                .to_diagnostic(db, self.scope.file(db)),
+            );
+        }
+    }
+
+    /// A `{test}` FUNCTION is one the runner calls: an `{extern}` one is an
+    /// import, whose body is the host's (E1503). It is run by its name, so it
+    /// is the only FUNCTION of its name: one with overloads is refused
+    /// (E1519), listing them.
+    fn check_test_function(
+        &mut self,
+        db: &'db dyn WorkspaceDataBase,
+        func: crate::hir_def::pous::function::Function<'db>,
+    ) {
+        let Some(anchor) = func.test_pragma(db) else {
+            return;
+        };
+        if let Some(pou_kind) = crate::hir_ty::test_pous::refused_function(db, func) {
+            self.refuse_test_on(db, Some(anchor), pou_kind);
+            return;
+        }
+        let overloads = crate::hir_ty::test_pous::test_overloads(db, func);
+        if !overloads.is_empty() {
+            self.errors.push(
+                PragmaError::TestOverloaded {
+                    anchor: *anchor,
+                    func,
+                    overloads,
                 }
                 .to_diagnostic(db, self.scope.file(db)),
             );
@@ -1467,14 +1504,7 @@ impl<'db> InitInference<'db> {
         let Some(anchor) = fb.test_pragma(db) else {
             return;
         };
-        let refused = if fb.modifier(db).contains(crate::Modifier::ABSTRACT) {
-            Some("FUNCTION_BLOCK declared ABSTRACT")
-        } else if fb.extern_pragma(db).is_some() {
-            Some("FUNCTION_BLOCK declared {extern}")
-        } else {
-            None
-        };
-        if let Some(pou_kind) = refused {
+        if let Some(pou_kind) = crate::hir_ty::test_pous::refused_block(db, fb) {
             self.refuse_test_on(db, Some(anchor), pou_kind);
             return;
         }
@@ -1513,8 +1543,9 @@ impl<'db> InitInference<'db> {
     /// Push E1509 when an `{export}` FUNCTION has no single export to give:
     /// it is an import, a test, or one declaration the lowering turns into
     /// several functions, or its name is one the module exports itself. The
-    /// first reason that applies is the one reported. A `{test}` is exported
-    /// too, so it may not take such a name either.
+    /// first reason that applies is the one reported. A test is exported too,
+    /// so it may not take such a name either; a `{test}` E1503 refuses is no
+    /// test.
     fn check_export(
         &mut self,
         db: &'db dyn WorkspaceDataBase,
@@ -1527,7 +1558,10 @@ impl<'db> InitInference<'db> {
                 .is_none()
             && crate::hir_ty::resolver::name::overload_discriminant(db, func).is_none();
         let Some(anchor) = func.export_pragma(db) else {
-            if reserved && let Some(anchor) = func.test_pragma(db) {
+            if reserved
+                && crate::hir_ty::test_pous::is_test(db, Pou::Function(func))
+                && let Some(anchor) = func.test_pragma(db)
+            {
                 self.errors.push(
                     PragmaError::ExportForbidden {
                         anchor: *anchor,

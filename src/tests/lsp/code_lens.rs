@@ -1,28 +1,18 @@
 // SPDX-FileCopyrightText: 2026 Clauzel Adrien
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use std::ops::ControlFlow;
-
 use db::RootDatabase;
 use db::WorkspaceDataBase;
-use hir::hir_def::semantic_index::semantic_index;
-use ide_proto::{handlers::CodeLensHandler, walk::WalkHir};
+use ide_proto::handlers::code_lens::code_lenses;
 use rstest::rstest;
 
 use crate::tests::utils::{add_sources, with_db};
 
 fn collect_code_lenses(db: &RootDatabase) -> Vec<auto_lsp::lsp_types::CodeLens> {
-    let mut results = vec![];
-    for file in db.get_files().iter() {
-        let sema = semantic_index(db, *file);
-        let _ = sema.walk_hir(db, &mut |node| {
-            if let Some(lens) = node.code_lens(db) {
-                results.push(lens);
-            }
-            ControlFlow::Continue(())
-        });
-    }
-    results
+    db.get_files()
+        .iter()
+        .flat_map(|file| code_lenses(db, *file))
+        .collect()
 }
 
 #[rstest]
@@ -150,4 +140,55 @@ END_NAMESPACE
             ),
         ]
     );
+}
+
+/// The lens runs what `rk test` runs: a `{test}` E1503 refuses, on a
+/// PROGRAM, on an `{extern}` FUNCTION, on an ABSTRACT or `{extern}`
+/// FUNCTION_BLOCK or on a METHOD, has none. A PROGRAM's drew one, which ran
+/// nothing.
+#[rstest]
+fn no_lens_on_a_test_e1503_refuses(mut with_db: RootDatabase) {
+    let source = r#"{test}
+PROGRAM test_program
+END_PROGRAM
+
+{test}
+FUNCTION_BLOCK ABSTRACT test_abstract
+VAR_OUTPUT DONE : BOOL; END_VAR
+END_FUNCTION_BLOCK
+
+{test}
+{extern 'host' 'probe'}
+FUNCTION test_probe : INT
+END_FUNCTION
+
+{test}
+{extern async 'acme:drive/axis' 'home'}
+FUNCTION_BLOCK test_import
+VAR_OUTPUT DONE : BOOL; END_VAR
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK owner
+{test}
+METHOD test_method
+END_METHOD
+END_FUNCTION_BLOCK
+
+{test}
+FUNCTION test_run
+END_FUNCTION
+"#;
+    add_sources(&mut with_db, &[source]);
+    let lenses: Vec<_> = collect_code_lenses(&with_db)
+        .into_iter()
+        .map(|lens| {
+            let arguments = lens
+                .command
+                .expect("a command")
+                .arguments
+                .expect("arguments");
+            arguments[1].as_str().map(str::to_string)
+        })
+        .collect();
+    assert_eq!(lenses, [Some("test_run".to_string())]);
 }

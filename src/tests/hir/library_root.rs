@@ -120,22 +120,3 @@ fn reopening_a_librarys_namespace_names_its_root(mut with_db: RootDatabase) {
         @""
     );
 }
-
-/// A library's symbols carry its root, in a test's name among them.
-#[rstest]
-fn a_librarys_test_is_named_under_its_root(mut with_db: RootDatabase) {
-    use crate::tests::utils::add_library_sources;
-    add_library_sources(
-        &mut with_db,
-        &[
-            "{test}\nFUNCTION t_root : BOOL\n    t_root := TRUE;\nEND_FUNCTION\n\
-           NAMESPACE Inner\n{test}\nFUNCTION t_inner : BOOL\n    t_inner := TRUE;\nEND_FUNCTION\nEND_NAMESPACE\n",
-        ],
-    );
-    let mut names: Vec<String> = hir::hir_ty::index_graphs::discover_all_tests(&with_db)
-        .into_iter()
-        .map(|test| test.qualified_name().to_string())
-        .collect();
-    names.sort();
-    assert_eq!(names, ["Std.Inner.t_inner", "Std.t_root"]);
-}

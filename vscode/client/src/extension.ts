@@ -114,7 +114,7 @@ export async function activate(context: ExtensionContext) {
   });
 
   // Register commands
-  const commandsDisposable = registerCommands(restartServer, stopServer, showStatusMenu);
+  const commandsDisposable = registerCommands(restartServer, stopServer, showStatusMenu, () => client);
   context.subscriptions.push(commandsDisposable);
 }
 

@@ -618,3 +618,32 @@ END_FUNCTION
     ---'
     ");
 }
+
+/// A STRUCT's element is referenced where a partial access ends a path on
+/// it, `bowl.flags.%X1`, from its declaration and from that use: the access
+/// types the end of the path as its slice, and the use was left out.
+#[rstest]
+fn an_element_under_a_partial_access_is_a_reference(mut with_db: RootDatabase) {
+    use crate::tests::lsp::SLICED;
+    let file = add_source(&mut with_db, SLICED);
+    let [declared, used] = ["flags : Bits", "flags.%X1"].map(|at| {
+        let offset = SLICED.find(at).expect(at);
+        let node = descendant_at(&with_db, file, offset).expect("a node");
+        let refs = node.locations(&with_db).expect("references");
+        render_references(&with_db, &refs, "flags")
+    });
+    assert_eq!(declared, used);
+    assert_snapshot!(used, @r"
+    Info: 2 reference(s) to 'flags'
+        ,-[ file:///test0.st:3:20 ]
+        |
+      3 | TYPE Bowl : STRUCT flags : Bits; level : INT; END_STRUCT; END_TYPE
+        |                    ^^|^^
+        |                      `---- 2 reference(s) to 'flags'
+        |
+     16 |     bowl.flags.%X1 := TRUE;
+        |          ^^|^^
+        |            `---- reference
+    ----'
+    ");
+}

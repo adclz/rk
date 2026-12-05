@@ -106,13 +106,37 @@ pub struct Beside {
     pub bytes: Vec<u8>,
 }
 
-/// Run the tests of `component`, with the components `beside` it, optionally
-/// filtered by a substring of their path, calling `on_result` as each
-/// finishes. `budget` bounds each test (`None` = [`DEFAULT_BUDGET`]).
+/// The places in `tests` of those `rk test NAME` runs: the test of that
+/// whole name, which an editor runs a test of the language server's list by
+/// (`Plant.test_pump`); with no test of that name, every test inside the
+/// namespace of that name (`Plant` for `Plant.Line.test_conveyor`). A test
+/// comes first, so a test's name runs that test alone, beside a namespace of
+/// the same name too. A name is an identifier, matched in any case: `T_ADD`
+/// finds `t_add` (IEC 61131-3 §6.1.2), with the same Unicode fold the
+/// compiler matches names in.
+pub fn selected(name: &str, tests: &[&str]) -> Vec<usize> {
+    let name = name.to_lowercase();
+    let tests: Vec<String> = tests.iter().map(|test| test.to_lowercase()).collect();
+    let named: Vec<usize> = (0..tests.len()).filter(|&i| tests[i] == name).collect();
+    if !named.is_empty() {
+        return named;
+    }
+    (0..tests.len())
+        .filter(|&i| {
+            tests[i]
+                .strip_prefix(name.as_str())
+                .is_some_and(|rest| rest.starts_with('.'))
+        })
+        .collect()
+}
+
+/// Run the tests of `component`, with the components `beside` it, those
+/// `name` selects when it is given ([`selected`]), calling `on_result` as
+/// each finishes. `budget` bounds each test (`None` = [`DEFAULT_BUDGET`]).
 pub fn run_each(
     component: &[u8],
     beside: &[Beside],
-    filter: Option<&str>,
+    name: Option<&str>,
     budget: Option<Duration>,
     mut on_result: impl FnMut(&TestRecord),
 ) -> Result<Vec<TestRecord>> {
@@ -122,18 +146,19 @@ pub fn run_each(
     let runner = Runner::new(&engine, component, beside)?;
     let core = runner.core();
     let info = DebugInfo::from_wasm(core);
-    // A test's name is an identifier: `T_ADD` finds `t_add` (IEC 61131-3
-    // §6.1.2), with the same Unicode fold the compiler matches names in. A
-    // test keeps its place in the manifest, which `run-test` takes.
-    let filter = filter.map(str::to_lowercase);
-    let tests: Vec<(u32, TestEntry)> = discover(core)
+    // A test keeps its place in the manifest, which `run-test` takes.
+    let discovered = discover(core);
+    let taken: Vec<usize> = match name {
+        Some(name) => {
+            let paths: Vec<&str> = discovered.iter().map(|t| t.path.as_str()).collect();
+            selected(name, &paths)
+        }
+        None => (0..discovered.len()).collect(),
+    };
+    let tests: Vec<(u32, TestEntry)> = discovered
         .into_iter()
         .enumerate()
-        .filter(|(_, t)| {
-            filter
-                .as_deref()
-                .is_none_or(|f| t.path.to_lowercase().contains(f))
-        })
+        .filter(|(place, _)| taken.binary_search(place).is_ok())
         .map(|(place, entry)| (place as u32, entry))
         .collect();
 

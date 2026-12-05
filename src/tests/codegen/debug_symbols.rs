@@ -6,7 +6,9 @@
 //! down to elementary leaves) to its absolute linear-memory address. Programs
 //! are instance-based, so a CONFIGURATION is needed to allocate an instance.
 
-use crate::tests::codegen::{compile_to_mir_and_wasm, with_db};
+use crate::tests::codegen::{
+    compile_to_mir_and_wasm, compile_to_mir_and_wasm_with_libraries, with_db,
+};
 use debug_format::{DebugInfo, VarValue};
 use mir::debug_symbols::{DEBUG_SYMBOLS_SECTION, DEBUG_SYMBOLS_VERSION, DebugSymbols, SymType};
 use rstest::*;
@@ -809,7 +811,10 @@ fn aggregate_elements_resolve_through_the_type_table(mut with_db: db::RootDataba
     let elem_id = arr
         .elem_type
         .expect("v5: aggregate element carries a TypeId") as usize;
-    let debug_format::TypeDesc::Struct { name, size, fields } = &table.types[elem_id] else {
+    let debug_format::TypeDesc::Struct {
+        name, size, fields, ..
+    } = &table.types[elem_id]
+    else {
         panic!(
             "Pt should be described as a struct, got {:?}",
             table.types[elem_id]
@@ -1041,6 +1046,208 @@ fn a_frame_s_locals_read_through_debug_info(mut with_db: db::RootDatabase) {
     assert_eq!(info.resolve("recs[12].n"), None, "not a module path");
 }
 
+/// An instance reads a name it has no member of as its code reads it: the
+/// configuration's global of that name, through a VAR_EXTERNAL, its own or
+/// a base's, or by the name alone. A watch typed by hand reads so too:
+/// Main's code never names `total` or `step`. A member comes first, as in
+/// the code: Main's `n`, which its type does not list, and its located
+/// `lamp`, which it does, since the cell is no part of the instance. Any
+/// other name its code reads as something else is no global's, and its
+/// type lists it: a VAR_TEMP, a METHOD, a namespace's constant, a
+/// FUNCTION. A STRUCT has no code and a
+/// library's block sees no global: their types carry no mark. A block in a
+/// FUNCTION's frame reads the same way, its type in the frames' table.
+#[rstest]
+fn an_instance_reads_a_global_as_its_code_does(mut with_db: db::RootDatabase) {
+    let source = r#"
+TYPE Pt : STRUCT x : INT; END_STRUCT END_TYPE
+
+VAR_CONSTANT
+    width : INT := 8;
+END_VAR
+
+FUNCTION height : INT
+    height := 1;
+END_FUNCTION
+
+FUNCTION_BLOCK Base
+VAR_EXTERNAL total : INT; END_VAR
+METHOD Bump
+VAR_EXTERNAL limit : INT; END_VAR
+    total := limit + Step;
+END_METHOD
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK Derived EXTENDS Base
+VAR_EXTERNAL Count : INT; END_VAR
+VAR_TEMP spare : INT; END_VAR
+METHOD Peak : INT
+    Peak := 1;
+END_METHOD
+    spare := width + height();
+END_FUNCTION_BLOCK
+
+FUNCTION tally : INT
+VAR c : Derived; END_VAR
+    c.Bump();
+    tally := 0;
+END_FUNCTION
+
+PROGRAM Main
+VAR d : Derived; n : INT; pt : Pt; edge : Std.Edge.R_TRIG; lamp AT %QX0.0 : BOOL; END_VAR
+    d.Bump();
+    d();
+    n := tally() + limit + spare;
+    lamp := TRUE;
+END_PROGRAM
+
+CONFIGURATION Cfg
+VAR_GLOBAL total : INT := 3; count : INT := 4; limit : INT := 9; step : INT := 2;
+    spare : INT := 5; peak : INT := 6; width : INT := 10; height : INT := 11;
+    n : INT := 1; lamp : BOOL; END_VAR
+    RESOURCE Res ON CPU
+        TASK T(INTERVAL := T#10ms, PRIORITY := 1);
+        PROGRAM Run WITH T : Main;
+    END_RESOURCE
+END_CONFIGURATION
+"#;
+    let (_mir, wasm) = compile_to_mir_and_wasm_with_libraries(
+        &mut with_db,
+        &[include_str!("../../../stdlib/Edge.st")],
+        source,
+    );
+    let table = read_debug_symbols(&wasm);
+    let shadowed = |path: &str| {
+        let ty = table
+            .containers
+            .iter()
+            .find(|c| c.path == path)
+            .and_then(|c| c.ty)
+            .expect("its container gives its type");
+        let debug_format::TypeDesc::Struct { instance, .. } = &table.types[ty as usize] else {
+            panic!("an instance's type: {:?}", table.types[ty as usize]);
+        };
+        instance.as_ref().map(|instance| instance.shadowed.clone())
+    };
+    assert_eq!(
+        shadowed("Run.d"),
+        Some(vec![
+            "spare".to_string(),
+            "peak".to_string(),
+            "width".to_string(),
+            "height".to_string()
+        ])
+    );
+    assert_eq!(
+        shadowed("Run"),
+        Some(vec![
+            "width".to_string(),
+            "height".to_string(),
+            "lamp".to_string()
+        ])
+    );
+    assert_eq!(shadowed("Run.pt"), None, "a STRUCT");
+    assert_eq!(shadowed("Run.edge"), None, "a library's block");
+
+    let mut plc = TestPlc::load(&wasm).expect("load");
+    plc.run(1).expect("scan");
+    let info = DebugInfo::from_wasm(&wasm);
+    let read = |path: &str| plc.read_var(&info, path);
+    assert_eq!(read("Run.d.total"), Some(VarValue::I16(11)));
+    assert_eq!(read("run.D.COUNT"), Some(VarValue::I16(4)));
+    assert_eq!(read("Run.d.step"), Some(VarValue::I16(2)));
+    assert_eq!(read("Run.d.limit"), Some(VarValue::I16(9)));
+    for taken in ["spare", "peak", "width", "height"] {
+        assert_eq!(read(&format!("Run.d.{taken}")), None, "{taken}");
+    }
+    assert_eq!(read("Run.spare"), Some(VarValue::I16(5)));
+    assert_eq!(
+        read("Run.total"),
+        Some(VarValue::I16(11)),
+        "named by no code of Main"
+    );
+    assert_eq!(
+        read("Run.step"),
+        Some(VarValue::I16(2)),
+        "named by no code of Main"
+    );
+    assert_eq!(read("Run.n"), Some(VarValue::I16(14)), "the member");
+    assert_eq!(read("Run.d.n"), Some(VarValue::I16(1)), "the global");
+    assert_eq!(
+        read("Run.lamp"),
+        Some(VarValue::Bool(true)),
+        "the located VAR"
+    );
+    assert_eq!(read("lamp"), Some(VarValue::Bool(false)));
+    assert_eq!(read("Run.width"), None);
+    assert_eq!(read("Run.pt.total"), None);
+    assert_eq!(read("Run.edge.total"), None);
+
+    let funcs =
+        debug_format::DebugFunctions::from_msgpack(super::expect_section(&wasm, "debug-functions"))
+            .unwrap();
+    let tally = funcs
+        .functions
+        .iter()
+        .find(|f| f.name == "tally")
+        .expect("tally is named")
+        .defined_index;
+    let global = |path: &str| info.resolve(path).expect("the global");
+    assert_eq!(info.resolve_local(tally, "c.total"), Some(global("total")));
+    assert_eq!(info.resolve_local(tally, "c.limit"), Some(global("limit")));
+    assert_eq!(info.resolve_local(tally, "c.spare"), None);
+}
+
+/// A table names a bounded number of containers, one per element of an
+/// array of blocks, but each root it is given is named past them: a
+/// global's container is how a reader knows a name is a global's. Main's
+/// 1,100 blocks come first; the globals `cfg`, a STRUCT, and `g`, a block,
+/// are still read through `Run`, and `g` reads `total` as its code does.
+#[rstest]
+fn a_root_is_named_past_the_budget_of_containers(mut with_db: db::RootDatabase) {
+    let source = r#"
+TYPE Settings : STRUCT speed : INT; END_STRUCT END_TYPE
+
+FUNCTION_BLOCK Blk
+VAR x : INT; END_VAR
+END_FUNCTION_BLOCK
+
+FUNCTION_BLOCK Loop
+VAR_EXTERNAL total : INT; END_VAR
+    total := total + 1;
+END_FUNCTION_BLOCK
+
+PROGRAM Main
+VAR blocks : ARRAY[1..1100] OF Blk; END_VAR
+VAR_EXTERNAL g : Loop; END_VAR
+    g();
+END_PROGRAM
+
+CONFIGURATION Cfg
+VAR_GLOBAL total : INT := 3; g : Loop; cfg : Settings := (speed := 7); END_VAR
+    RESOURCE Res ON CPU
+        TASK T(INTERVAL := T#10ms, PRIORITY := 1);
+        PROGRAM Run WITH T : Main;
+    END_RESOURCE
+END_CONFIGURATION
+"#;
+    let (_mir, wasm) = compile_to_mir_and_wasm(&mut with_db, source);
+    let table = read_debug_symbols(&wasm);
+    let named = |path: &str| table.containers.iter().any(|c| c.path == path);
+    let last = debug_format::element_path("Run.blocks", 1099, &[(1, 1100)]);
+    assert!(!named(&last), "{last} is past the budget");
+    assert!(named("g") && named("cfg"), "each root is named");
+
+    let mut plc = TestPlc::load(&wasm).expect("load");
+    plc.run(1).expect("scan");
+    let info = DebugInfo::from_wasm(&wasm);
+    let read = |path: &str| plc.read_var(&info, path);
+    assert_eq!(read("g.total"), Some(VarValue::I16(4)));
+    assert_eq!(read("Run.g.total"), Some(VarValue::I16(4)));
+    assert_eq!(read("Run.cfg.speed"), Some(VarValue::I16(7)));
+    assert_eq!(read(&format!("{last}.total")), Some(VarValue::I16(4)));
+}
+
 /// The artifact cost of an array is its DESCRIPTOR, not its length.
 ///
 /// An `ARRAY[0..4999] OF DINT` used to spend ~22 KB — 98% of the module — on
@@ -1075,9 +1282,11 @@ END_CONFIGURATION
     let ten = section_size("a : ARRAY[0..9] OF DINT;");
     let five_thousand = section_size("a : ARRAY[0..4999] OF DINT;");
     // Not byte-identical (msgpack spends a couple more bytes writing `4999`
-    // than `9`), but within a fixed slack — never per-element.
+    // than `9`, in the descriptor and in the program's type, which gives the
+    // bounds, the size and the offset of `n` again), but within a fixed
+    // slack — never per-element.
     assert!(
-        five_thousand <= ten + 8,
+        five_thousand <= ten + 16,
         "5000 elements must not cost more than 10 plus integer-width slack: \
          {ten} vs {five_thousand}"
     );
@@ -1371,12 +1580,14 @@ fn a_container_table_without_types_degrades_and_says_so() {
                 address: 64,
                 global: false,
                 type_name: String::new(),
+                ty: None,
             },
             ContainerSym {
                 path: "P1.belt".into(),
                 address: 64,
                 global: false,
                 type_name: String::new(),
+                ty: None,
             },
         ],
         pointers: vec![],

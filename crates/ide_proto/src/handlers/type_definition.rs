@@ -26,7 +26,7 @@ pub fn type_definition<'db>(
         HirNode::VariableDecl(var) => var.spec(db).infer(db),
         HirNode::StructElement(st) => st.spec(db).infer(db),
         HirNode::Spec(spec) => spec.infer(db),
-        HirNode::PathExpr(p) => p.infer(db),
+        HirNode::PathExpr(p) => crate::hir_node::named_by_step(db, *p),
         HirNode::VariableAccess(v) => v.infer(db),
         HirNode::Expr(e) => e.infer(db),
         HirNode::Param(p) => p.infer(db),

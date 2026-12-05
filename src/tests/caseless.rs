@@ -102,18 +102,6 @@ const FOLDED_OUTSIDE_AN_ACCESSOR: &[Allowed] = &[
         why: "the same link's last fragment",
     },
     Allowed {
-        line: "let name = Ident::from_slice(db, parts[0]).folded(db);",
-        why: "a test's qualified name, as `rk test` is given it",
-    },
-    Allowed {
-        line: ".map(|s| Ident::from_slice(db, s).folded(db))",
-        why: "the same name's namespace fragments",
-    },
-    Allowed {
-        line: "let name = Ident::from_slice(db, item_name).folded(db);",
-        why: "the same name's last fragment",
-    },
-    Allowed {
         line: ".map(|step| Ident::new(db, compact_str::CompactString::from(*step)).folded(db))",
         why: "a VAR_CONFIG path's steps, split out of the path as text",
     },

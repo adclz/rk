@@ -1,10 +1,12 @@
-import { commands, window, workspace, Disposable, Position, Selection, Uri, Task, TaskScope, TaskRevealKind, TaskPanelKind, ShellExecution, tasks } from "vscode";
+import { commands, window, workspace, Disposable, Position, Selection, Uri, Task, TaskScope, TaskRevealKind, TaskPanelKind, ProcessExecution, tasks } from "vscode";
+import type { LanguageClient } from "vscode-languageclient/node";
 import { rkCommand } from "./rk";
 
 export function registerCommands(
     restartServer: () => Promise<void>,
     stopServer: () => Promise<void>,
     showStatusMenu: () => Promise<void>,
+    languageClient: () => LanguageClient,
 ) {
     const disposables: Disposable[] = [];
 
@@ -48,10 +50,32 @@ export function registerCommands(
                 "rk",
                 // The same `rk` everything else in the extension uses; a
                 // hardcoded one here would run a different build's tests.
-                new ShellExecution(`"${rkCommand()}" test "${testName}"`, { cwd: workspaceFolder }),
+                // The name is matched whole, so this runs the lens's test
+                // alone. No shell: the name reaches `rk` as it is.
+                new ProcessExecution(rkCommand(), ["test", testName], { cwd: workspaceFolder }),
             );
             task.presentationOptions = { reveal: TaskRevealKind.Always, panel: TaskPanelKind.Dedicated };
             await tasks.executeTask(task);
+        })
+    );
+
+    // `rk/tests`, for an editor built on the extension API: the tests `rk
+    // test` runs, of the document at `uri` (a string or a Uri) or, with none,
+    // of the whole workspace, as the language server answers them
+    // (docs/language-server.md). A client that is not running rejects.
+    disposables.push(
+        commands.registerCommand("rk.tests", async (uri?: string | Uri) => {
+            const client = languageClient();
+            const params = uri
+                ? {
+                    textDocument: {
+                        uri: client.code2ProtocolConverter.asUri(
+                            typeof uri === "string" ? Uri.parse(uri) : uri,
+                        ),
+                    },
+                }
+                : {};
+            return client.sendRequest("rk/tests", params);
         })
     );
 

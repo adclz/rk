@@ -825,3 +825,60 @@ END_PROGRAM"#;
     ]
     "#);
 }
+
+/// A METHOD's own variables are its children, each with its type: what a
+/// client reads to tell a name the METHOD declares, which lives in its
+/// frame, from a member of its block.
+#[rstest]
+pub fn a_method_lists_its_own_variables(mut with_db: RootDatabase) {
+    let source = r#"
+FUNCTION_BLOCK Counter
+VAR
+    count : INT;
+END_VAR
+METHOD Bump : INT
+VAR_INPUT amount : INT; END_VAR
+VAR step : INT; END_VAR
+VAR_TEMP t : BOOL; END_VAR
+    step := amount;
+    count := count + step;
+END_METHOD
+END_FUNCTION_BLOCK"#;
+    let file = add_source(&mut with_db, source);
+    let mut builder = DocumentSymbolsBuilder::default();
+    semantic_index(&with_db, file)
+        .global_pous
+        .iter()
+        .for_each(|pou| pou.document_symbols(&with_db, &mut builder));
+
+    fn outline(
+        symbols: &[auto_lsp::lsp_types::DocumentSymbol],
+        depth: usize,
+        out: &mut Vec<String>,
+    ) {
+        for symbol in symbols {
+            out.push(format!(
+                "{}{} {:?} {}",
+                "  ".repeat(depth),
+                symbol.name,
+                symbol.kind,
+                symbol.detail.as_deref().unwrap_or_default()
+            ));
+            outline(
+                symbol.children.as_deref().unwrap_or_default(),
+                depth + 1,
+                out,
+            );
+        }
+    }
+    let mut out = Vec::new();
+    outline(&builder.finalize(), 0, &mut out);
+    insta::assert_snapshot!(out.join("\n"), @r"
+    Counter Function FUNCTION_BLOCK
+      count Variable INT
+      Bump Method METHOD : INT
+        amount Variable INT
+        step Variable INT
+        t Variable BOOL
+    ");
+}

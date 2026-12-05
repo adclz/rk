@@ -521,7 +521,7 @@ impl<'db> HoverHandler<'db> for BeginPathExpr<'db> {
 
 impl<'db> HoverHandler<'db> for PathExpr<'db> {
     fn hover(&'db self, db: &'db dyn WorkspaceDataBase, offset: usize) -> Option<Hover> {
-        let ty = self.infer(db);
+        let ty = crate::hir_node::named_by_step(db, *self);
         // The resource or the instance a VAR_CONFIG path starts with.
         if ty.is_never() {
             use hir::hir_ty::config::ConfigPathStep;

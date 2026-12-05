@@ -540,6 +540,25 @@ pub struct OverloadDiscriminant<'db> {
     pub ret: Option<Type<'db>>,
 }
 
+/// The FUNCTIONs named as `f` where it is declared, `f` among them: the
+/// set a call of that name picks an overload from.
+///
+/// A plain function, not a salsa query, as [`overload_discriminant`] is.
+pub fn overload_set<'db>(db: &'db dyn WorkspaceDataBase, f: Function<'db>) -> Vec<Function<'db>> {
+    let name = f.name(db);
+    let candidates = match function_namespace_path(db, f) {
+        Some(path) => namespace_pou_candidates(db, path, name),
+        None => pou_candidates(db, name),
+    };
+    candidates
+        .into_iter()
+        .filter_map(|p| match p {
+            Pou::Function(other) => Some(other),
+            _ => None,
+        })
+        .collect()
+}
+
 /// The types that DISCRIMINATE this function's symbol among its overloads:
 /// its parameter signature, plus its outputs when a same-name sibling ties
 /// on parameters and not on outputs, plus its return type when one ties on
@@ -557,18 +576,7 @@ pub fn overload_discriminant<'db>(
     db: &'db dyn WorkspaceDataBase,
     f: Function<'db>,
 ) -> Option<OverloadDiscriminant<'db>> {
-    let name = f.name(db);
-    let candidates = match function_namespace_path(db, f) {
-        Some(path) => namespace_pou_candidates(db, path, name),
-        None => pou_candidates(db, name),
-    };
-    let siblings: Vec<Function<'db>> = candidates
-        .into_iter()
-        .filter_map(|p| match p {
-            Pou::Function(other) => Some(other),
-            _ => None,
-        })
-        .collect();
+    let siblings = overload_set(db, f);
     if siblings.len() <= 1 {
         return None;
     }

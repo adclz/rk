@@ -21,5 +21,6 @@ pub mod references;
 pub mod rename;
 pub mod semantic_tokens;
 pub mod signature_help;
+pub mod tests;
 pub mod type_definition;
 pub mod workspace_symbols;

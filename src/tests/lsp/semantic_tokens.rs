@@ -902,3 +902,21 @@ END_FUNCTION
     HIGH: variable
     ");
 }
+
+/// A field a partial access ends a path on is coloured as what it is: the
+/// access types the end of the path as its slice, and `flags` of
+/// `bowl.flags.%X1` lost its token.
+#[rstest]
+fn a_field_under_a_partial_access_keeps_its_token(mut with_db: RootDatabase) {
+    let tokens = rendered(&mut with_db, crate::tests::lsp::SLICED);
+    let fields: Vec<&str> = tokens
+        .lines()
+        .filter(|token| token.starts_with("flags ") || token.starts_with("out "))
+        .collect();
+    assert_snapshot!(fields.join("\n"), @r"
+    flags property
+    out parameter
+    flags property
+    out parameter
+    ");
+}

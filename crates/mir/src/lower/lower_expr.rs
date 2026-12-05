@@ -2139,12 +2139,12 @@ impl<'db> ExprLowerCtx<'db> {
             self.resolved_call_of(func_call).map(|r| r.callable)
         {
             // The overload resolution picked.
-            crate::lower::naming::mir_function_symbol(self.db, f)
+            crate::lower::naming::function_symbol(self.db, f)
         } else {
             match path.infer(self.db) {
-                Type::Function(f) => crate::lower::naming::mir_function_symbol(self.db, f),
+                Type::Function(f) => crate::lower::naming::function_symbol(self.db, f),
                 Type::CallableType(hir::hir_ty::ty::CallableType::Function(f)) => {
-                    crate::lower::naming::mir_function_symbol(self.db, f)
+                    crate::lower::naming::function_symbol(self.db, f)
                 }
                 _ => path
                     .expr(self.db)

@@ -17,5 +17,7 @@ pub mod layout;
 pub mod library;
 pub mod oop;
 pub mod resolver;
+pub mod symbol;
+pub mod test_pous;
 pub mod transient;
 pub mod ty;

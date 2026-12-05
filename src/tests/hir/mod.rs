@@ -55,7 +55,6 @@ pub mod subrange;
 pub mod syntax;
 mod transient;
 pub mod try_catch;
-pub mod unit_tests;
 pub mod var_decls;
 pub mod var_external;
 pub mod variadics;

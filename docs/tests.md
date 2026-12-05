@@ -18,6 +18,7 @@ That build tells `rk test` where each raise is (below), so no other command writ
 The clocks are WASI's, as wasmtime gives them, and the time zone is the machine's.
 The components of the libraries the workspace calls run beside it, with the same WASI, see [Dependencies](dependencies.md#a-component).
 It calls a test with no arguments, so a test FUNCTION has no `VAR_INPUT`, `VAR_OUTPUT` or `VAR_IN_OUT` (`E1511`).
+It runs a test by its name, so a test FUNCTION is the only FUNCTION of its name: an overload is refused (`E1519`).
 
 ```sh
     // ...
@@ -163,7 +164,7 @@ All three use [overloading](overloading.md) so they can be used with all element
 __Every test gets fresh instances, so tests never leak state into each other.__
 
 >[!TIP]
-> A test can be selected by its qualified path in the workspace, or by any part of it.
+> A test can be selected by its qualified path in the workspace, and the tests of a namespace by the namespace's.
 > ```st
 >   NAMESPACE Ns1
 >       NAMESPACE Tests
@@ -181,4 +182,4 @@ __Every test gets fresh instances, so tests never leak state into each other.__
 > 
 >  `rk test Ns1.Tests.MyTest`
 >
-> The name is matched as a substring, so `rk test Tests` runs every test of that namespace.
+> The name is matched whole, in any case, so it runs that test alone, and `rk test Ns1.Tests` runs every test of that namespace.

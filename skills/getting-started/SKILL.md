@@ -88,7 +88,7 @@ END_FUNCTION
 
 ```sh
 rk test            # every test
-rk test add        # the ones whose name contains "add"
+rk test test_add   # the test named test_add; a namespace's name runs the tests inside it
 ```
 
 Format and compile:

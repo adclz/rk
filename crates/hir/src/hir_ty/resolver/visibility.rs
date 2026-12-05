@@ -200,16 +200,17 @@ pub fn function_visible_from<'db>(
 }
 
 /// Whether nothing on `target_scope`'s namespace chain is an INTERNAL
-/// namespace closed to `calling_scope`, and the `{test}` rule holds: the
-/// question a completion or a suggestion asks before offering a POU, which
-/// the checks here answer with a diagnostic once it is written.
+/// namespace closed to `calling_scope`, and `pou` is no test, which nothing
+/// names, a test included (E1007): the question a completion or a
+/// suggestion asks before offering a POU, which the checks here answer with
+/// a diagnostic once it is written.
 pub fn pou_visible_from<'db>(
     db: &'db dyn WorkspaceDataBase,
     calling_scope: ScopeId<'db>,
     pou: crate::hir_def::pous::pou::Pou<'db>,
 ) -> bool {
     let target_scope = pou.get_scope_id(db);
-    if get_scope(db, target_scope).is_test(db) && !get_scope(db, calling_scope).is_test(db) {
+    if get_scope(db, target_scope).is_test(db) {
         return false;
     }
     if let crate::hir_def::pous::pou::Pou::Function(f) = pou

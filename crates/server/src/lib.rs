@@ -117,6 +117,7 @@ use crate::capabilties::references::references;
 use crate::capabilties::rename::rename;
 use crate::capabilties::semantic_tokens;
 use crate::capabilties::signature_help::signature_help;
+use crate::capabilties::tests::tests;
 use crate::capabilties::type_definition::go_to_type_definition;
 use crate::capabilties::workspace_symbols::workspace_symbols;
 
@@ -132,6 +133,18 @@ impl auto_lsp::lsp_types::request::Request for InlineValues {
     type Params = auto_lsp::lsp_types::InlineValueParams;
     type Result = Option<Vec<auto_lsp::lsp_types::InlineValue>>;
     const METHOD: &'static str = "textDocument/inlineValue";
+}
+
+/// `rk/tests`: the tests `rk test` runs, of one document or of the whole
+/// workspace, so that an editor lists them without reading the files itself
+/// (docs/language-server.md). A request with no params asks for the
+/// workspace's, which `null` is to serde.
+enum Tests {}
+
+impl auto_lsp::lsp_types::request::Request for Tests {
+    type Params = Option<ide_proto::handlers::test_list::TestsParams>;
+    type Result = Vec<ide_proto::handlers::test_list::TestItem>;
+    const METHOD: &'static str = "rk/tests";
 }
 
 pub fn boot() -> Result<(), Box<dyn Error + Send + Sync>> {
@@ -310,6 +323,7 @@ fn on_requests<Db: WorkspaceDataBase + Clone + RefUnwindSafe>(
         .on::<SignatureHelpRequest, _>(ThreadIntent::LatencySensitive, signature_help)
         .on::<DocumentLinkRequest, _>(ThreadIntent::Worker, document_links)
         .on::<WorkspaceSymbolRequest, _>(ThreadIntent::Worker, workspace_symbols)
+        .on::<Tests, _>(ThreadIntent::Worker, tests)
 }
 
 /// Whether the editor's document is one of rk's own: the language server
@@ -1058,6 +1072,82 @@ mod tests {
             &[("ws/config.toml", FileChangeType::CHANGED)],
         );
         assert_eq!(client.report(), [(main, 1)]);
+        assert_eq!(client.errors, [] as [String; 0]);
+        client.stop(server);
+    }
+
+    /// `rk/tests` answers in the shape docs/language-server.md gives: each
+    /// test's name, its kind, its document and two ranges, for the whole
+    /// workspace, asked with no params or with no document, for one of its
+    /// documents, and for a document outside it. After an edit, the document
+    /// asked again lists what it holds now.
+    #[test]
+    fn rk_tests_answers_in_the_documented_shape() {
+        use ide_proto::handlers::test_list::TestsParams;
+        let text = "{test}\nFUNCTION test_run\nEND_FUNCTION\n\nNAMESPACE Plant\n{test}\nFUNCTION_BLOCK test_valve\nVAR_OUTPUT DONE : BOOL; END_VAR\n    DONE := TRUE;\nEND_FUNCTION_BLOCK\nEND_NAMESPACE\n";
+        let (_dir, root, mut client, server) =
+            workspace(&[("ws/config.toml", &config("app", "")), ("ws/main.st", text)]);
+        let main = Url::from_file_path(root.join("ws/main.st")).unwrap();
+        assert_eq!(client.report(), [(main.to_string(), 0)]);
+
+        let range = |l0: u32, c0: u32, l1: u32, c1: u32| {
+            serde_json::json!({
+                "start": { "line": l0, "character": c0 },
+                "end": { "line": l1, "character": c1 },
+            })
+        };
+        let expected = serde_json::json!([
+            {
+                "name": "test_run",
+                "kind": "function",
+                "uri": main.as_str(),
+                "range": range(0, 0, 2, 12),
+                "selectionRange": range(1, 9, 1, 17),
+            },
+            {
+                "name": "Plant.test_valve",
+                "kind": "functionBlock",
+                "uri": main.as_str(),
+                "range": range(5, 0, 9, 18),
+                "selectionRange": range(6, 15, 6, 25),
+            },
+        ]);
+        assert_eq!(client.request::<Tests>(None), expected);
+        assert_eq!(
+            client.request::<Tests>(Some(TestsParams::default())),
+            expected
+        );
+        let document = |uri: &Url| {
+            Some(TestsParams {
+                text_document: Some(TextDocumentIdentifier::new(uri.clone())),
+            })
+        };
+        assert_eq!(client.request::<Tests>(document(&main)), expected);
+        let outside = Url::from_file_path(root.join("elsewhere/main.st")).unwrap();
+        assert_eq!(
+            client.request::<Tests>(document(&outside)),
+            serde_json::json!([])
+        );
+
+        client.notify::<DidOpenTextDocument>(DidOpenTextDocumentParams {
+            text_document: TextDocumentItem::new(main.clone(), "st".into(), 1, text.into()),
+        });
+        client.notify::<DidChangeTextDocument>(DidChangeTextDocumentParams {
+            text_document: VersionedTextDocumentIdentifier::new(main.clone(), 2),
+            content_changes: vec![TextDocumentContentChangeEvent {
+                range: None,
+                range_length: None,
+                text: format!("{text}\n{{test}}\nFUNCTION test_added\nEND_FUNCTION\n"),
+            }],
+        });
+        let listed = client.request::<Tests>(document(&main));
+        let names: Vec<&str> = listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|test| test["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["test_run", "Plant.test_valve", "test_added"]);
         assert_eq!(client.errors, [] as [String; 0]);
         client.stop(server);
     }

@@ -2082,6 +2082,38 @@ END_FUNCTION"#;
     ");
 }
 
+/// A misspelled name is never answered with a test, which nothing names,
+/// from a test either: the suggestion is the plain function.
+#[rstest]
+fn invalid_misspelled_call_suggests_no_test(mut with_db: RootDatabase) {
+    let source = r#"
+{test}
+FUNCTION test_helper : INT
+END_FUNCTION
+
+FUNCTION test_helpers : INT
+END_FUNCTION
+
+{test}
+FUNCTION my_test : INT
+VAR x : INT; END_VAR
+    x := test_helpr();
+END_FUNCTION"#;
+
+    assert_snapshot!(test_diagnostics(&mut with_db, &[source]), @r"
+    [E0201] Error: unknown name
+        ,-[ file:///test0.st:12:10 ]
+        |
+     12 |     x := test_helpr();
+        |          ^^^^^|^^^^
+        |               `------ no item 'test_helpr' found in scope
+        |
+        | Note: an item with a similar name is in scope:
+        |       - test_helpers
+    ----'
+    ");
+}
+
 #[rstest]
 fn invalid_non_test_referencing_test_function(mut with_db: RootDatabase) {
     let source = r#"
@@ -2539,22 +2571,33 @@ END_FUNCTION"#;
 
 /// `{test}` is on a FUNCTION, which the runner calls once, or on a
 /// FUNCTION_BLOCK, which it calls cycle by cycle on an instance of its own: a
-/// PROGRAM and a METHOD have no such entry, and an ABSTRACT or `{extern}`
-/// block no instance the runner can make. A helper that only tests use is
-/// hidden with `FUNCTION PRIVATE`, not marked as a test.
+/// PROGRAM and a METHOD have no such entry, an `{extern}` FUNCTION is an
+/// import, whose body is the host's, and an ABSTRACT or `{extern}` block has
+/// no instance the runner can make. A `{test}` it refuses is no test, so its
+/// parameters are not reported (E1511): one report says what is wrong. A
+/// helper that only tests use is hidden with `FUNCTION PRIVATE`, not marked
+/// as a test.
 #[rstest]
 fn invalid_test_pragma_outside_a_function(mut with_db: RootDatabase) {
     let source = r#"
 {test}
 FUNCTION_BLOCK ABSTRACT test_abstract
+VAR_INPUT go : BOOL; END_VAR
 VAR_OUTPUT DONE : BOOL; END_VAR
 END_FUNCTION_BLOCK
 
 {test}
 {extern async 'host' 'poll'}
 FUNCTION_BLOCK test_import
+VAR_INPUT go : BOOL; END_VAR
 VAR_OUTPUT DONE : BOOL; END_VAR
 END_FUNCTION_BLOCK
+
+{test}
+{extern 'host' 'probe'}
+FUNCTION test_probe : INT
+VAR_INPUT level : INT; END_VAR
+END_FUNCTION
 
 {test}
 PROGRAM prog
@@ -2583,29 +2626,126 @@ END_FUNCTION
        | Note: a test is a FUNCTION, which the runner calls once, or a FUNCTION_BLOCK, which it calls cycle by cycle on an instance of its own
     ---'
     [E1503] Error: test pragma outside a FUNCTION or FUNCTION_BLOCK
-       ,-[ file:///test0.st:7:1 ]
+       ,-[ file:///test0.st:8:1 ]
        |
-     7 | {test}
+     8 | {test}
        | ^^^|^^
        |    `---- a {test} pragma cannot be placed on a FUNCTION_BLOCK declared {extern}
        |
        | Note: a test is a FUNCTION, which the runner calls once, or a FUNCTION_BLOCK, which it calls cycle by cycle on an instance of its own
     ---'
     [E1503] Error: test pragma outside a FUNCTION or FUNCTION_BLOCK
-        ,-[ file:///test0.st:13:1 ]
+        ,-[ file:///test0.st:15:1 ]
         |
-     13 | {test}
+     15 | {test}
+        | ^^^|^^
+        |    `---- a {test} pragma cannot be placed on a FUNCTION declared {extern}
+        |
+        | Note: a test is a FUNCTION, which the runner calls once, or a FUNCTION_BLOCK, which it calls cycle by cycle on an instance of its own
+    ----'
+    [E1503] Error: test pragma outside a FUNCTION or FUNCTION_BLOCK
+        ,-[ file:///test0.st:21:1 ]
+        |
+     21 | {test}
         | ^^^|^^
         |    `---- a {test} pragma cannot be placed on a PROGRAM
         |
         | Note: a test is a FUNCTION, which the runner calls once, or a FUNCTION_BLOCK, which it calls cycle by cycle on an instance of its own
     ----'
     [E1503] Error: test pragma outside a FUNCTION or FUNCTION_BLOCK
-        ,-[ file:///test0.st:18:5 ]
+        ,-[ file:///test0.st:26:5 ]
         |
-     18 |     {test}
+     26 |     {test}
         |     ^^^|^^
         |        `---- a {test} pragma cannot be placed on a METHOD
+        |
+        | Note: a test is a FUNCTION, which the runner calls once, or a FUNCTION_BLOCK, which it calls cycle by cycle on an instance of its own
+    ----'
+    ");
+}
+
+/// A `{test}` E1503 refuses is no test, so E1503 is its one report: code may
+/// name it (E1007), VAR_CONFIG locates what it declares `AT %I*` as any
+/// instance's (E1425), and it may take a name the module exports, which a
+/// test, exported for `rk test`, may not (E1509).
+#[rstest]
+fn a_refused_test_is_reported_once(mut with_db: RootDatabase) {
+    let source = r#"
+{test}
+FUNCTION_BLOCK ABSTRACT Base
+VAR speed AT %I* : INT; END_VAR
+VAR_OUTPUT DONE : BOOL; END_VAR
+END_FUNCTION_BLOCK
+
+{test}
+{extern async 'host' 'poll'}
+FUNCTION_BLOCK Poll
+VAR_OUTPUT DONE : BOOL; END_VAR
+END_FUNCTION_BLOCK
+
+{test}
+{extern 'host' 'probe'}
+FUNCTION memory : INT
+END_FUNCTION
+
+FUNCTION_BLOCK Motor EXTENDS Base
+VAR poll : Poll; END_VAR
+    poll();
+    DONE := speed > memory();
+END_FUNCTION_BLOCK
+
+{test}
+PROGRAM Line
+VAR level AT %I* : INT; END_VAR
+VAR a : Motor; END_VAR
+    a();
+END_PROGRAM
+
+CONFIGURATION Plant
+    VAR_CONFIG
+        Main.L1.level AT %IW0 : INT;
+        Main.L1.a.speed AT %IW1 : INT;
+    END_VAR
+    RESOURCE Main ON CPU
+        TASK Fast(INTERVAL := T#10ms, PRIORITY := 1);
+        PROGRAM L1 WITH Fast : Line;
+    END_RESOURCE
+END_CONFIGURATION
+"#;
+    assert_snapshot!(test_diagnostics(&mut with_db, &[source]), @r"
+    [E1503] Error: test pragma outside a FUNCTION or FUNCTION_BLOCK
+       ,-[ file:///test0.st:2:1 ]
+       |
+     2 | {test}
+       | ^^^|^^
+       |    `---- a {test} pragma cannot be placed on a FUNCTION_BLOCK declared ABSTRACT
+       |
+       | Note: a test is a FUNCTION, which the runner calls once, or a FUNCTION_BLOCK, which it calls cycle by cycle on an instance of its own
+    ---'
+    [E1503] Error: test pragma outside a FUNCTION or FUNCTION_BLOCK
+       ,-[ file:///test0.st:8:1 ]
+       |
+     8 | {test}
+       | ^^^|^^
+       |    `---- a {test} pragma cannot be placed on a FUNCTION_BLOCK declared {extern}
+       |
+       | Note: a test is a FUNCTION, which the runner calls once, or a FUNCTION_BLOCK, which it calls cycle by cycle on an instance of its own
+    ---'
+    [E1503] Error: test pragma outside a FUNCTION or FUNCTION_BLOCK
+        ,-[ file:///test0.st:14:1 ]
+        |
+     14 | {test}
+        | ^^^|^^
+        |    `---- a {test} pragma cannot be placed on a FUNCTION declared {extern}
+        |
+        | Note: a test is a FUNCTION, which the runner calls once, or a FUNCTION_BLOCK, which it calls cycle by cycle on an instance of its own
+    ----'
+    [E1503] Error: test pragma outside a FUNCTION or FUNCTION_BLOCK
+        ,-[ file:///test0.st:25:1 ]
+        |
+     25 | {test}
+        | ^^^|^^
+        |    `---- a {test} pragma cannot be placed on a PROGRAM
         |
         | Note: a test is a FUNCTION, which the runner calls once, or a FUNCTION_BLOCK, which it calls cycle by cycle on an instance of its own
     ----'
@@ -2745,6 +2885,123 @@ END_FUNCTION_BLOCK
        | Help: declare it in VAR, or call a FUNCTION taking it from the test
        |
        | Note: the runner calls a test with no arguments
+    ---'
+    ");
+}
+
+/// A test is run by its name, which every overload of a FUNCTION shares: a
+/// `{test}` FUNCTION with an overload is refused, each overload named. Two
+/// tests that differ by what they return are both refused; a test
+/// overloaded by a FUNCTION that takes a parameter is refused alone.
+#[rstest]
+fn invalid_overloaded_test(mut with_db: RootDatabase) {
+    let source = r#"
+{test}
+FUNCTION test_level : INT
+    test_level := 1;
+END_FUNCTION
+
+{test}
+FUNCTION test_level : REAL
+    test_level := 1.0;
+END_FUNCTION
+
+{test}
+FUNCTION test_scale
+    ;
+END_FUNCTION
+
+FUNCTION test_scale : INT
+VAR_INPUT x : INT; END_VAR
+    test_scale := x;
+END_FUNCTION
+"#;
+    assert_snapshot!(test_diagnostics(&mut with_db, &[source]), @r"
+    [E1519] Error: overloaded test FUNCTION
+       ,-[ file:///test0.st:2:1 ]
+       |
+     2 | {test}
+       | ^^^|^^
+       |    `---- the {test} FUNCTION 'test_level' is overloaded
+       |
+     8 | FUNCTION test_level : REAL
+       |          ^^^^^|^^^^
+       |               `------ 'test_level' is declared here
+       |
+       | Help: give the test a name of its own
+       |
+       | Note: a test is run by its name, which every overload shares
+    ---'
+    [E1519] Error: overloaded test FUNCTION
+       ,-[ file:///test0.st:7:1 ]
+       |
+     3 | FUNCTION test_level : INT
+       |          ^^^^^|^^^^
+       |               `------ 'test_level' is declared here
+       |
+     7 | {test}
+       | ^^^|^^
+       |    `---- the {test} FUNCTION 'test_level' is overloaded
+       |
+       | Help: give the test a name of its own
+       |
+       | Note: a test is run by its name, which every overload shares
+    ---'
+    [E1519] Error: overloaded test FUNCTION
+        ,-[ file:///test0.st:12:1 ]
+        |
+     12 | {test}
+        | ^^^|^^
+        |    `---- the {test} FUNCTION 'test_scale' is overloaded
+        |
+     17 | FUNCTION test_scale : INT
+        |          ^^^^^|^^^^
+        |               `------ 'test_scale' is declared here
+        |
+        | Help: give the test a name of its own
+        |
+        | Note: a test is run by its name, which every overload shares
+    ----'
+    ");
+}
+
+/// Two tests declared alike are one overload twice, E0117, and no E1519;
+/// two tests of one name in two namespaces are two names.
+#[rstest]
+fn invalid_test_declared_twice(mut with_db: RootDatabase) {
+    let source = r#"
+{test}
+FUNCTION test_level
+    ;
+END_FUNCTION
+
+{test}
+FUNCTION test_level
+    ;
+END_FUNCTION
+
+NAMESPACE Tank
+{test}
+FUNCTION test_level
+    ;
+END_FUNCTION
+END_NAMESPACE
+"#;
+    assert_snapshot!(test_diagnostics(&mut with_db, &[source]), @r"
+    [E0117] Error: duplicate overload
+       ,-[ file:///test0.st:8:10 ]
+       |
+     3 | FUNCTION test_level
+       |          ^^^^^|^^^^
+       |               `------ 'test_level()' is declared here
+       |
+     8 | FUNCTION test_level
+       |          ^^^^^|^^^^
+       |               `------ 'test_level()' repeats an overload
+       |
+       | Help: change what one of them takes or gives, or rename it
+       |
+       | Note: overloads are told apart by the types they take and give
     ---'
     ");
 }

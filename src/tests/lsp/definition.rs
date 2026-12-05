@@ -995,3 +995,33 @@ END_FUNCTION
     "HIGH;"+0 -> /test0.st:2:8-2:12
     "#);
 }
+
+/// A field a partial access ends a path on goes where it is declared, by
+/// `definition` and by `declaration`: `flags` of `bowl.flags.%X1` to the
+/// STRUCT's element, `out` of `g.out.%X2` to the block's output. The access
+/// types the end of the path as its slice, a BOOL, which is declared
+/// nowhere, and both went nowhere.
+#[rstest]
+pub fn a_field_under_a_partial_access_goes_to_its_declaration(mut with_db: RootDatabase) {
+    use crate::tests::lsp::SLICED;
+    let file = add_source(&mut with_db, SLICED);
+    for (at, declared) in [("flags.%X1", "flags : Bits"), ("out.%X2", "out : Bits")] {
+        let offset = SLICED.find(at).expect(at);
+        let node = descendant_at(&with_db, file, offset).expect("a node");
+        let decl = SLICED.find(declared).expect(declared);
+        let line = SLICED[..decl].matches('\n').count();
+        let col = decl - SLICED[..decl].rfind('\n').map_or(0, |n| n + 1);
+        let start = format!("/test0.st:{line}:{col}-");
+
+        let def = node.definition(&with_db, offset).expect("a definition");
+        let def = format_definition_response(&def);
+        assert!(def.starts_with(&start), "{at}: {def}, not {start}");
+        let declaration = ide_proto::handlers::DeclarationHandler::declaration(&node, &with_db)
+            .expect("a declaration");
+        let declaration = format_definition_response(&declaration);
+        assert!(
+            declaration.starts_with(&start),
+            "{at}: {declaration}, not {start}"
+        );
+    }
+}

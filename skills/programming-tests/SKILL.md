@@ -22,11 +22,11 @@ FUNCTION test_addition_wraps_at_16_bits
 END_FUNCTION
 ```
 
-`{test}` is valid ONLY on a `FUNCTION` and on a `FUNCTION_BLOCK` the runner can make an instance of: on a `PROGRAM`, a `METHOD`, or an `ABSTRACT` or `{extern}` FUNCTION_BLOCK it is `E1503`.
+`{test}` is valid ONLY on a `FUNCTION` that is no `{extern}` import and on a `FUNCTION_BLOCK` the runner can make an instance of: on a `PROGRAM`, a `METHOD`, an `{extern}` FUNCTION, or an `ABSTRACT` or `{extern}` FUNCTION_BLOCK it is `E1503`.
 A POU that exists only for tests is not a test — hide it with `FUNCTION PRIVATE` instead.
 
 A test FUNCTION may declare a return type, which nothing reads; it takes no `VAR_INPUT`, `VAR_OUTPUT` or `VAR_IN_OUT` (E1511), since nothing supplies them.
-Two `{test}` functions may not share a name (E0117, a duplicate overload) — but a name is qualified by its namespaces, so `Deep.Nest.test_x` and a top-level `test_x` coexist, and that path is what `rk test <name>` matches.
+Two `{test}` functions may not share a name (E0117 when declared alike, E1519 when they differ, an overload; a `{test}` FUNCTION is the only FUNCTION of its name) — but a name is qualified by its namespaces, so `Deep.Nest.test_x` and a top-level `test_x` coexist, and that path is what `rk test <name>` matches.
 
 ## Assertions
 

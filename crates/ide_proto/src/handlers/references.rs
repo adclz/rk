@@ -147,7 +147,7 @@ fn path_reference_target<'db>(db: &'db dyn WorkspaceDataBase, p: PathExpr<'db>) 
     if let Some(var) = p.scope_id(db).inference(db).variable_for_path_expr(p) {
         return Type::Variable((var, None));
     }
-    p.infer(db)
+    crate::hir_node::named_by_step(db, p)
 }
 
 /// Extract a normalized reference target type from a HirNode at cursor position.

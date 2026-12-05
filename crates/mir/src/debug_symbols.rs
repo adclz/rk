@@ -30,6 +30,10 @@ pub struct TypeTable {
     /// Every named struct interned so far, by name: what a `REF_TO` back to
     /// one refers to when neither the interning nor the walk is inside it.
     named: FxHashMap<Ident, u32>,
+    /// The workspace's instance types, by their struct's name, with the
+    /// globals each one's code reads as something else, which its entry
+    /// says ([`crate::MirModule::workspace_instances`]).
+    instances: FxHashMap<Ident, Vec<Ident>>,
 }
 
 /// The structs a walk is inside of, outermost first: what a `REF_TO` back to
@@ -40,6 +44,16 @@ pub type Outer<'t> = [(Ident, &'t MirType)];
 impl TypeTable {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A table whose entries mark the instances of the workspace's POUs, as
+    /// `instances` gives them by the name of their struct, each with the
+    /// globals its code reads as something else.
+    pub fn naming(instances: &FxHashMap<Ident, Vec<Ident>>) -> Self {
+        Self {
+            instances: instances.clone(),
+            ..Self::default()
+        }
     }
 
     /// The finished table, ready for `DebugSymbols::types` / `DebugLocals::types`.
@@ -152,6 +166,15 @@ impl TypeTable {
             name: s.name.text(db).to_string(),
             size: s.size,
             fields,
+            instance: self
+                .instances
+                .get(&s.name)
+                .map(|shadowed| debug_format::InstanceDesc {
+                    shadowed: shadowed
+                        .iter()
+                        .map(|name| name.text(db).to_string())
+                        .collect(),
+                }),
         };
         id
     }
@@ -250,8 +273,9 @@ pub fn sym_type_of(e: MirElementary) -> SymType {
     }
 }
 
-/// The most aggregates [`collect_containers`] names under one root: an
-/// array of structs is entered per element.
+/// How many containers a table holds before [`collect_containers`] names
+/// the roots it is given and nothing under them: an array of structs is
+/// entered per element.
 const MAX_CONTAINERS: u32 = 1024;
 
 /// Where a walk writes: the leaves, the array descriptors, the pointers, and
@@ -411,16 +435,35 @@ pub fn collect_root(
 }
 
 /// Name every aggregate under `root` by its base address: what a frame's
-/// `this` may point at (structs and struct array elements).
+/// `this` may point at (structs and struct array elements). Each is given
+/// its type in `types`, which marks an instance of the workspace's POUs.
+/// The root itself is named past [`MAX_CONTAINERS`]: a global's container is
+/// how a reader knows a name is a global's.
 pub fn collect_containers(
     db: &dyn WorkspaceDataBase,
     path: &str,
     addr: u32,
     ty: &MirType,
     global: bool,
+    types: &mut TypeTable,
     out: &mut Vec<debug_format::ContainerSym>,
 ) {
-    if out.len() as u32 >= MAX_CONTAINERS {
+    collect_containers_from(db, path, addr, ty, global, types, out, true);
+}
+
+/// [`collect_containers`], `root` saying whether `path` is the root.
+#[allow(clippy::too_many_arguments)]
+fn collect_containers_from(
+    db: &dyn WorkspaceDataBase,
+    path: &str,
+    addr: u32,
+    ty: &MirType,
+    global: bool,
+    types: &mut TypeTable,
+    out: &mut Vec<debug_format::ContainerSym>,
+    root: bool,
+) {
+    if !root && out.len() as u32 >= MAX_CONTAINERS {
         return;
     }
     match ty {
@@ -430,28 +473,33 @@ pub fn collect_containers(
                 address: addr,
                 global,
                 type_name: s.name.text(db).to_string(),
+                ty: Some(types.intern(db, ty)),
             });
             for f in s.fields.iter().filter(|f| !f.is_hidden(db)) {
-                collect_containers(
+                collect_containers_from(
                     db,
                     &format!("{path}.{}", f.name_with_case.text(db)),
                     addr + f.offset,
                     &f.ty,
                     global,
+                    types,
                     out,
+                    false,
                 );
             }
         }
         // Only an array whose element can be a `this` is descended.
         MirType::Array(a) if matches!(&*a.element_type, MirType::Struct(_)) => {
             for k in 0..a.total_elements {
-                collect_containers(
+                collect_containers_from(
                     db,
                     &debug_format::element_path(path, k, &a.dimensions),
                     addr + k * a.element_size,
                     &a.element_type,
                     global,
+                    types,
                     out,
+                    false,
                 );
             }
         }

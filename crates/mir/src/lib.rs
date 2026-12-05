@@ -39,6 +39,14 @@ pub struct MirModule {
     /// Instance type layouts (FB and Class types used in the module).
     pub instance_types: Vec<MirInstanceType>,
 
+    /// The instance types of the workspace's FUNCTION_BLOCKs, CLASSes and
+    /// PROGRAMs, by the name of their struct, each with the configuration's
+    /// globals whose name its code reads as something else (normally none),
+    /// for the debug symbols: an instance reads a name it has no member of
+    /// as its code does. A library's block has no entry: its code sees no
+    /// global.
+    pub workspace_instances: FxHashMap<Ident, Vec<Ident>>,
+
     /// Function name → function index (imports first, then locals).
     pub function_indices: FxHashMap<Ident, u32>,
 

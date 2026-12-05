@@ -215,9 +215,9 @@ END_FUNCTION
         "the program's own message survives: {reason}"
     );
 
-    // A filter selects a subset by path.
-    let only =
-        crate::tests::codegen::run_tests(&build.component, Some("passes")).expect("filtered run");
+    // A name selects the test of that name.
+    let only = crate::tests::codegen::run_tests(&build.component, Some("test_that_passes"))
+        .expect("filtered run");
     assert_eq!(only.len(), 1);
 }
 

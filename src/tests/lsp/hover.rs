@@ -1764,3 +1764,28 @@ END_FUNCTION
     "value := level" +0 -> ```iecst (INPUT) value: DINT ```  --- size = 4
     "#);
 }
+
+/// A field a partial access ends a path on shows its own declaration: the
+/// access types the end of the path as its slice, and the hover showed
+/// `BOOL` alone.
+#[rstest]
+fn hover_on_a_field_under_a_partial_access(mut with_db: RootDatabase) {
+    use crate::tests::lsp::SLICED;
+    let file = add_source(&mut with_db, SLICED);
+    let hovered: Vec<String> = ["flags.%X1", "out.%X2"]
+        .iter()
+        .map(|at| {
+            let offset = SLICED.find(at).expect(at);
+            let node = ide_proto::walk::descendant_at(&with_db, file, offset).expect("a node");
+            let text = node
+                .hover(&with_db, offset)
+                .and_then(|h| hover_markup(h.contents))
+                .expect("hover text");
+            format!("{at:?} -> {}", text.replace('\n', " ").trim())
+        })
+        .collect();
+    assert_snapshot!(hovered.join("\n"), @r#"
+    "flags.%X1" -> ```iecst flags: Bits ```  --- size = 2, offset = 0
+    "out.%X2" -> ```iecst (OUTPUT) out: Bits ```  --- size = 2, offset = 0
+    "#);
+}

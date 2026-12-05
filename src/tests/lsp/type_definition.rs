@@ -108,3 +108,14 @@ END_FUNCTION
         "landed on {landed}"
     );
 }
+
+/// A field a partial access ends a path on goes to the field's type, as
+/// without the access, which types the end of the path as its slice: a
+/// BOOL, which is written nowhere.
+#[rstest]
+fn a_field_under_a_partial_access_goes_to_its_type(mut with_db: RootDatabase) {
+    use crate::tests::lsp::SLICED;
+    assert_snapshot!(target(&mut with_db, SLICED, "flags.%X1"), @"line 1: Bits");
+    let mut db = RootDatabase::default();
+    assert_snapshot!(target(&mut db, SLICED, "out.%X2"), @"line 1: Bits");
+}
