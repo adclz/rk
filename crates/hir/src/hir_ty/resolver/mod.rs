@@ -778,7 +778,8 @@ impl<'db> Resolver<'db> {
 /// its name; then a POU, a namespace's constant or a PROGRAM of the name
 /// comes before a global. A FUNCTION's or a METHOD's own name is never the
 /// global: it resolves to the callable, whose result it is. `None` in a
-/// library's code, which sees no global (E1008).
+/// library's code, which sees no global (E1008). `name` is folded, as its
+/// accessor gives it.
 pub fn global_of_bare_name<'db>(
     db: &'db dyn WorkspaceDataBase,
     scope: ScopeId<'db>,
@@ -786,7 +787,7 @@ pub fn global_of_bare_name<'db>(
 ) -> Option<crate::hir_def::pous::variable::VariableDecl<'db>> {
     match bare_name(db, scope, name, true) {
         BareName::Taken => None,
-        BareName::Global => crate::hir_ty::index_graphs::external_var_lookup(db, name.folded(db)),
+        BareName::Global => crate::hir_ty::index_graphs::external_var_lookup(db, name),
     }
 }
 
@@ -813,7 +814,7 @@ fn bare_name<'db>(
         return BareName::Taken;
     }
     if let PathResolutionRoot::Value { base } = Resolver::for_scope(db, scope).root {
-        match base.resolve_field(db, &name.folded(db)) {
+        match base.resolve_field(db, &name) {
             FieldLookup::NotFound => {}
             FieldLookup::Variable(var) if var.is_external(db) => return BareName::Global,
             _ => return BareName::Taken,
@@ -907,10 +908,7 @@ impl NamesBeforeGlobals {
         if !named && !self.declared.contains(&folded) {
             return !crate::hir_ty::library::is_library_code(db, scope.file(db));
         }
-        matches!(
-            bare_name(db, scope, global.name_with_case(db), named),
-            BareName::Global
-        )
+        matches!(bare_name(db, scope, folded, named), BareName::Global)
     }
 }
 
