@@ -568,6 +568,12 @@ impl<'db> InitInference<'db> {
         let mut seen = FxHashMap::default();
         let mut first_variadic: Option<VariableDecl<'db>> = None;
         let since = self.errors.len();
+        // A `{test}` E1503 refuses is no test, whose parameters are not
+        // checked: that one report says what is wrong.
+        let in_test = matches!(
+            scope_kind,
+            ScopeKind::Pou(pou) if crate::hir_ty::test_pous::is_test(db, pou)
+        );
 
         for var in variables {
             if !self.check_unreachable_partly(db, var) {
@@ -598,17 +604,14 @@ impl<'db> InitInference<'db> {
                 matches!(scope_kind, ScopeKind::Pou(Pou::FunctionBlock(_))),
             );
             // A test block's VAR_OUTPUTs are its instance's, DONE among them.
-            // A `{test}` E1503 refuses is no test, whose parameters are not
-            // checked: that one report says what is wrong.
             let test_parameter = match scope_kind {
-                ScopeKind::Pou(Pou::Function(f)) => (f.is_test(db)
-                    && crate::hir_ty::test_pous::refused_function(db, f).is_none()
-                    && (var.is_input(db) || var.is_output(db) || var.is_in_out(db)))
-                .then_some("FUNCTION"),
-                ScopeKind::Pou(Pou::FunctionBlock(fb)) => (fb.is_test(db)
-                    && crate::hir_ty::test_pous::refused_block(db, fb).is_none()
-                    && (var.is_input(db) || var.is_in_out(db)))
-                .then_some("FUNCTION_BLOCK"),
+                ScopeKind::Pou(Pou::Function(_)) if in_test => {
+                    (var.is_input(db) || var.is_output(db) || var.is_in_out(db))
+                        .then_some("FUNCTION")
+                }
+                ScopeKind::Pou(Pou::FunctionBlock(_)) if in_test => {
+                    (var.is_input(db) || var.is_in_out(db)).then_some("FUNCTION_BLOCK")
+                }
                 _ => None,
             };
             if let Some(pou_kind) = test_parameter {
@@ -1540,8 +1543,9 @@ impl<'db> InitInference<'db> {
     /// Push E1509 when an `{export}` FUNCTION has no single export to give:
     /// it is an import, a test, or one declaration the lowering turns into
     /// several functions, or its name is one the module exports itself. The
-    /// first reason that applies is the one reported. A `{test}` is exported
-    /// too, so it may not take such a name either.
+    /// first reason that applies is the one reported. A test is exported too,
+    /// so it may not take such a name either; a `{test}` E1503 refuses is no
+    /// test.
     fn check_export(
         &mut self,
         db: &'db dyn WorkspaceDataBase,
@@ -1554,7 +1558,10 @@ impl<'db> InitInference<'db> {
                 .is_none()
             && crate::hir_ty::resolver::name::overload_discriminant(db, func).is_none();
         let Some(anchor) = func.export_pragma(db) else {
-            if reserved && let Some(anchor) = func.test_pragma(db) {
+            if reserved
+                && crate::hir_ty::test_pous::is_test(db, Pou::Function(func))
+                && let Some(anchor) = func.test_pragma(db)
+            {
                 self.errors.push(
                     PragmaError::ExportForbidden {
                         anchor: *anchor,

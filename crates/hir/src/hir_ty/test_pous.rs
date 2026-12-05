@@ -64,19 +64,26 @@ pub(crate) fn test_overloads<'db>(
         .collect()
 }
 
-/// Whether `rk test` runs `pou`: a FUNCTION marked `{test}` that is no
-/// import and no overload, or a FUNCTION_BLOCK marked `{test}` it can make
-/// an instance of.
-pub fn runs_as_test<'db>(db: &'db dyn WorkspaceDataBase, pou: Pou<'db>) -> bool {
+/// Whether `pou` is a test, which the checks hold to a test's rules: a
+/// FUNCTION or FUNCTION_BLOCK marked `{test}` that E1503 lets stand. A
+/// `{test}` E1503 refuses is no test, so E1503 is its one report; one E1519
+/// refuses is still a test.
+pub(crate) fn is_test<'db>(db: &'db dyn WorkspaceDataBase, pou: Pou<'db>) -> bool {
     match pou {
-        Pou::Function(f) => {
-            f.test_pragma(db).is_some()
-                && refused_function(db, f).is_none()
-                && test_overloads(db, f).is_empty()
-        }
+        Pou::Function(f) => f.test_pragma(db).is_some() && refused_function(db, f).is_none(),
         Pou::FunctionBlock(fb) => fb.test_pragma(db).is_some() && refused_block(db, fb).is_none(),
         _ => false,
     }
+}
+
+/// Whether `rk test` runs `pou`: a test that is no FUNCTION sharing its
+/// name with an overload.
+pub fn runs_as_test<'db>(db: &'db dyn WorkspaceDataBase, pou: Pou<'db>) -> bool {
+    is_test(db, pou)
+        && match pou {
+            Pou::Function(f) => test_overloads(db, f).is_empty(),
+            _ => true,
+        }
 }
 
 /// The name `rk test` prints a test under and finds it by: its qualified

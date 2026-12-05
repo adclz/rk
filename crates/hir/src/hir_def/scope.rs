@@ -170,12 +170,11 @@ impl<'db> Scope<'db> {
         matches!(self.kind, ScopeKind::MethodProt(_))
     }
 
+    /// Whether this is a test's scope (`test_pous::is_test`): a `{test}`
+    /// E1503 refuses, on a PROGRAM among others, makes none.
     pub fn is_test(&self, db: &'db dyn WorkspaceDataBase) -> bool {
-        use crate::hir_def::pous::pragma;
         match self.kind {
-            ScopeKind::Program(p) => pragma::is_test(db, p.pragmas(db)),
-            ScopeKind::Pou(Pou::Function(f)) => pragma::is_test(db, f.pragmas(db)),
-            ScopeKind::Pou(Pou::FunctionBlock(fb)) => pragma::is_test(db, fb.pragmas(db)),
+            ScopeKind::Pou(pou) => crate::hir_ty::test_pous::is_test(db, pou),
             _ => false,
         }
     }
