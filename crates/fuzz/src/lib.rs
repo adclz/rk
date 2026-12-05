@@ -21,6 +21,8 @@
 //!   [`generate`] works out for the programs it writes.
 //! - [`ide`]: every language server request answers with ranges that fit
 //!   the document, the way the LSP spec and VS Code require.
+//! - [`reproducible`]: the same sources build the same module from other
+//!   folders and with CRLF line endings.
 //!
 //! The libFuzzer targets in `fuzz_targets/` panic on a [`Finding`]; the
 //! `repro` binary runs the same checks on files and names the one that
@@ -35,6 +37,7 @@ pub mod generate;
 pub mod ide;
 pub mod incremental;
 pub mod pipeline;
+pub mod reproducible;
 pub mod semantics;
 mod session;
 pub mod spacing;
@@ -77,13 +80,15 @@ impl std::error::Error for Finding {}
 pub fn check_all(source: &str) -> Result<pipeline::Verdict, Finding> {
     let verdict = check_generated(source)?;
     ide::check(source)?;
+    reproducible::check(source)?;
     Ok(verdict)
 }
 
 /// What `fuzz_semantics` runs on a generated program: every oracle but the
-/// language server's. Almost every generated program trips a known
-/// language server bug, which `fuzz_ide` already reports; checking it here
-/// would spend the target's night on those.
+/// language server's and [`reproducible`]. Almost every generated program
+/// trips a known language server bug, which `fuzz_ide` already reports;
+/// checking it here would spend the target's night on those.
+/// `fuzz_reproducible` builds its inputs a second time.
 pub fn check_generated(source: &str) -> Result<pipeline::Verdict, Finding> {
     let verdict = pipeline::check(source)?;
     semantics::check(source)?;

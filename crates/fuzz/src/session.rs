@@ -19,6 +19,38 @@ pub(crate) fn url() -> Url {
     Url::parse(URL).expect("a valid url")
 }
 
+/// Where a session's two files are: the input in the workspace folder as
+/// `fuzz.st`, and the library in its own as `Lib.st`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Place {
+    /// The workspace folder. `None`: the input is read alone, at [`URL`].
+    pub(crate) workspace: Option<&'static str>,
+    /// The library's folder.
+    pub(crate) library: &'static str,
+}
+
+impl Place {
+    /// Where every oracle reads an input, but [`crate::reproducible`],
+    /// which reads it from two places.
+    pub(crate) const ALONE: Place = Place {
+        workspace: None,
+        library: "/lib",
+    };
+
+    /// The input's URL, percent-encoded as a URL holds a path.
+    pub(crate) fn url(self) -> Url {
+        match self.workspace {
+            None => url(),
+            Some(folder) => Url::parse(&format!("file://{folder}/fuzz.st")).expect("a valid url"),
+        }
+    }
+
+    /// The library's file, in its folder.
+    pub(crate) fn library_url(self) -> Url {
+        Url::parse(&format!("file://{}/Lib.st", self.library)).expect("a valid url")
+    }
+}
+
 /// The library every input is read with, named `Lib`: a FUNCTION at its
 /// top level, two namespaces, and what a workspace cannot reach. A name
 /// resolves through a library's root on every input, and a generated
@@ -111,33 +143,42 @@ pub(crate) fn load(source: &str) -> Option<(RootDatabase, File)> {
 /// [`load`] with `addresses`: for an oracle that reads two sources of one
 /// input, both as the input says.
 pub(crate) fn load_with(source: &str, addresses: AddressesConfig) -> Option<(RootDatabase, File)> {
+    load_at(source, LIBRARY, addresses, Place::ALONE)
+}
+
+/// [`load_with`], the input and `library`, the library's text, at `place`.
+pub(crate) fn load_at(
+    source: &str,
+    library: &str,
+    addresses: AddressesConfig,
+    place: Place,
+) -> Option<(RootDatabase, File)> {
     let mut db = RootDatabase::default();
     // The library's name is the root its declarations are under; the
     // config file named is the standard library's, with no settings but
     // `[addresses]`, so that no report carries the "no config.toml" hint.
     db::workspace::Workspace::new(
         &db,
-        None,
+        place.workspace.map(std::path::PathBuf::from),
         vec![db::dependencies::Library {
             name: "Lib".to_string(),
-            dir: std::path::PathBuf::from("/lib"),
+            dir: std::path::PathBuf::from(place.library),
             standard: false,
         }],
         Some(config_file(addresses)),
         db::config_file::ProjectKind::Program,
         PositionEncodingKind::UTF8,
     );
-    let library_url = Url::parse(LIBRARY_URL).expect("a valid url");
     let library = File::from_string()
         .db(&db)
         .parsers(&ast::RK_PARSER)
-        .url(&library_url)
-        .source(LIBRARY.to_string())
+        .url(&place.library_url())
+        .source(library.to_string())
         .call()
         .ok()?;
     db.insert_library_file(library);
 
-    let url = url();
+    let url = place.url();
     let file = File::from_string()
         .db(&db)
         .parsers(&ast::RK_PARSER)
