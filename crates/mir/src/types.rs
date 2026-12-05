@@ -121,15 +121,6 @@ pub struct MirStructType {
     pub align: u32,
 }
 
-/// A VAR_EXTERNAL of an instance's POU ([`crate::MirModule::instance_externals`]):
-/// its name as declared, and the key of the global it stands for in the
-/// module's global table, which names that global's debug symbols.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct MirExternal {
-    pub name_with_case: Ident,
-    pub global: Ident,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct MirStructField {
     /// The member's name as the author wrote it, for the debug symbols.

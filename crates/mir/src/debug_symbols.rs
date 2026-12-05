@@ -30,9 +30,10 @@ pub struct TypeTable {
     /// Every named struct interned so far, by name: what a `REF_TO` back to
     /// one refers to when neither the interning nor the walk is inside it.
     named: FxHashMap<Ident, u32>,
-    /// The VAR_EXTERNALs of each instance's POU, by its struct's name, which
-    /// its entry lists ([`crate::MirModule::instance_externals`]).
-    externals: FxHashMap<Ident, Vec<crate::types::MirExternal>>,
+    /// The workspace's instance types, by their struct's name, with the
+    /// globals each one's code reads as something else, which its entry
+    /// says ([`crate::MirModule::workspace_instances`]).
+    instances: FxHashMap<Ident, Vec<Ident>>,
 }
 
 /// The structs a walk is inside of, outermost first: what a `REF_TO` back to
@@ -45,11 +46,12 @@ impl TypeTable {
         Self::default()
     }
 
-    /// A table whose instance types list their POU's VAR_EXTERNALs, as
-    /// `externals` gives them by the name of the instance's struct.
-    pub fn naming(externals: &FxHashMap<Ident, Vec<crate::types::MirExternal>>) -> Self {
+    /// A table whose entries mark the instances of the workspace's POUs, as
+    /// `instances` gives them by the name of their struct, each with the
+    /// globals its code reads as something else.
+    pub fn naming(instances: &FxHashMap<Ident, Vec<Ident>>) -> Self {
         Self {
-            externals: externals.clone(),
+            instances: instances.clone(),
             ..Self::default()
         }
     }
@@ -164,16 +166,15 @@ impl TypeTable {
             name: s.name.text(db).to_string(),
             size: s.size,
             fields,
-            externals: self
-                .externals
+            instance: self
+                .instances
                 .get(&s.name)
-                .into_iter()
-                .flatten()
-                .map(|e| debug_format::ExternalDesc {
-                    name: e.name_with_case.text(db).to_string(),
-                    global: e.global.text(db).to_string(),
-                })
-                .collect(),
+                .map(|shadowed| debug_format::InstanceDesc {
+                    shadowed: shadowed
+                        .iter()
+                        .map(|name| name.text(db).to_string())
+                        .collect(),
+                }),
         };
         id
     }
@@ -272,8 +273,9 @@ pub fn sym_type_of(e: MirElementary) -> SymType {
     }
 }
 
-/// The most aggregates [`collect_containers`] names under one root: an
-/// array of structs is entered per element.
+/// How many containers a table holds before [`collect_containers`] names
+/// the roots it is given and nothing under them: an array of structs is
+/// entered per element.
 const MAX_CONTAINERS: u32 = 1024;
 
 /// Where a walk writes: the leaves, the array descriptors, the pointers, and
@@ -434,7 +436,9 @@ pub fn collect_root(
 
 /// Name every aggregate under `root` by its base address: what a frame's
 /// `this` may point at (structs and struct array elements). Each is given
-/// its type in `types`, which names an instance's VAR_EXTERNALs.
+/// its type in `types`, which marks an instance of the workspace's POUs.
+/// The root itself is named past [`MAX_CONTAINERS`]: a global's container is
+/// how a reader knows a name is a global's.
 pub fn collect_containers(
     db: &dyn WorkspaceDataBase,
     path: &str,
@@ -444,7 +448,22 @@ pub fn collect_containers(
     types: &mut TypeTable,
     out: &mut Vec<debug_format::ContainerSym>,
 ) {
-    if out.len() as u32 >= MAX_CONTAINERS {
+    collect_containers_from(db, path, addr, ty, global, types, out, true);
+}
+
+/// [`collect_containers`], `root` saying whether `path` is the root.
+#[allow(clippy::too_many_arguments)]
+fn collect_containers_from(
+    db: &dyn WorkspaceDataBase,
+    path: &str,
+    addr: u32,
+    ty: &MirType,
+    global: bool,
+    types: &mut TypeTable,
+    out: &mut Vec<debug_format::ContainerSym>,
+    root: bool,
+) {
+    if !root && out.len() as u32 >= MAX_CONTAINERS {
         return;
     }
     match ty {
@@ -457,7 +476,7 @@ pub fn collect_containers(
                 ty: Some(types.intern(db, ty)),
             });
             for f in s.fields.iter().filter(|f| !f.is_hidden(db)) {
-                collect_containers(
+                collect_containers_from(
                     db,
                     &format!("{path}.{}", f.name_with_case.text(db)),
                     addr + f.offset,
@@ -465,13 +484,14 @@ pub fn collect_containers(
                     global,
                     types,
                     out,
+                    false,
                 );
             }
         }
         // Only an array whose element can be a `this` is descended.
         MirType::Array(a) if matches!(&*a.element_type, MirType::Struct(_)) => {
             for k in 0..a.total_elements {
-                collect_containers(
+                collect_containers_from(
                     db,
                     &debug_format::element_path(path, k, &a.dimensions),
                     addr + k * a.element_size,
@@ -479,6 +499,7 @@ pub fn collect_containers(
                     global,
                     types,
                     out,
+                    false,
                 );
             }
         }

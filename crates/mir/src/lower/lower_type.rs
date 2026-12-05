@@ -647,52 +647,35 @@ fn lower_instance_struct<'db>(
     })
 }
 
-/// The VAR_EXTERNALs of a FUNCTION_BLOCK's or a CLASS's instance, a base's
-/// first: a base's body and METHODs run on the instance too, so its
-/// VAR_EXTERNALs are names the instance reads, as its members are.
-pub(crate) fn instance_externals<'db>(
+/// The configuration's globals whose name the code of `scope`, a
+/// FUNCTION_BLOCK's, a CLASS's or a PROGRAM's, reads as something other
+/// than a member of `instance`, its struct, by their names as declared: a
+/// VAR_TEMP, a METHOD, or a POU or a namespace's constant it sees, as HIR
+/// resolves a name written alone
+/// ([`hir::hir_ty::resolver::NamesBeforeGlobals`]). Normally none. The
+/// instance reads any other name it has no member of as the global's.
+/// `names` is `None` when there are no globals.
+pub(crate) fn shadowed_globals<'db>(
     db: &'db dyn WorkspaceDataBase,
-    pou: hir::hir_def::pous::pou::Pou<'db>,
-) -> Vec<crate::types::MirExternal> {
-    let declared = hir::hir_ty::oop::ancestry(db, pou)
-        .chain
+    scope: hir::hir_def::scope::ScopeId<'db>,
+    instance: &crate::types::MirStructType,
+    globals: &[hir::hir_def::pous::variable::VariableDecl<'db>],
+    names: Option<&hir::hir_ty::resolver::NamesBeforeGlobals>,
+) -> Vec<Ident> {
+    let Some(names) = names else {
+        return Vec::new();
+    };
+    globals
         .iter()
-        .rev()
-        .flat_map(|owner| {
-            let vars: &[hir::hir_def::pous::variable::VariableDecl<'db>] = match owner {
-                hir::hir_def::pous::pou::Pou::FunctionBlock(fb) => fb.variables(db),
-                hir::hir_def::pous::pou::Pou::Class(class) => class.variables(db),
-                _ => &[],
-            };
-            vars.iter().copied()
+        .filter(|global| {
+            !instance
+                .fields
+                .iter()
+                .any(|field| field.name(db) == global.name(db))
+                && !names.read_by_name(db, scope, **global)
         })
-        .collect::<Vec<_>>();
-    externals(db, &declared)
-}
-
-/// The VAR_EXTERNALs among `variables`, each with the global it stands
-/// for, once each: a derived block may declare its base's again.
-pub(crate) fn externals<'db>(
-    db: &'db dyn WorkspaceDataBase,
-    variables: &[hir::hir_def::pous::variable::VariableDecl<'db>],
-) -> Vec<crate::types::MirExternal> {
-    let mut seen = Vec::new();
-    let mut externals = Vec::new();
-    for var in variables.iter().filter(|var| var.is_external(db)) {
-        if seen.contains(&var.name(db)) {
-            continue;
-        }
-        // A name no global answers is an error, which stops a build.
-        let Some(global) = hir::hir_ty::index_graphs::external_var_lookup(db, var.name(db)) else {
-            continue;
-        };
-        seen.push(var.name(db));
-        externals.push(crate::types::MirExternal {
-            name_with_case: var.name_with_case(db),
-            global: super::lower_module::global_key(db, global),
-        });
-    }
-    externals
+        .map(|global| global.name_with_case(db))
+        .collect()
 }
 
 /// The struct of an instance HIR laid out: each part named and typed as the
