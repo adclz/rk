@@ -2664,6 +2664,94 @@ END_FUNCTION
     ");
 }
 
+/// A `{test}` E1503 refuses is no test, so E1503 is its one report: code may
+/// name it (E1007), VAR_CONFIG locates what it declares `AT %I*` as any
+/// instance's (E1425), and it may take a name the module exports, which a
+/// test, exported in a debug build, may not (E1509).
+#[rstest]
+fn a_refused_test_is_reported_once(mut with_db: RootDatabase) {
+    let source = r#"
+{test}
+FUNCTION_BLOCK ABSTRACT Base
+VAR speed AT %I* : INT; END_VAR
+VAR_OUTPUT DONE : BOOL; END_VAR
+END_FUNCTION_BLOCK
+
+{test}
+{extern async 'host' 'poll'}
+FUNCTION_BLOCK Poll
+VAR_OUTPUT DONE : BOOL; END_VAR
+END_FUNCTION_BLOCK
+
+{test}
+{extern 'host' 'probe'}
+FUNCTION memory : INT
+END_FUNCTION
+
+FUNCTION_BLOCK Motor EXTENDS Base
+VAR poll : Poll; END_VAR
+    poll();
+    DONE := speed > memory();
+END_FUNCTION_BLOCK
+
+{test}
+PROGRAM Line
+VAR level AT %I* : INT; END_VAR
+VAR a : Motor; END_VAR
+    a();
+END_PROGRAM
+
+CONFIGURATION Plant
+    VAR_CONFIG
+        Main.L1.level AT %IW0 : INT;
+        Main.L1.a.speed AT %IW1 : INT;
+    END_VAR
+    RESOURCE Main ON CPU
+        TASK Fast(INTERVAL := T#10ms, PRIORITY := 1);
+        PROGRAM L1 WITH Fast : Line;
+    END_RESOURCE
+END_CONFIGURATION
+"#;
+    assert_snapshot!(test_diagnostics(&mut with_db, &[source]), @r"
+    [E1503] Error: test pragma outside a FUNCTION or FUNCTION_BLOCK
+       ,-[ file:///test0.st:2:1 ]
+       |
+     2 | {test}
+       | ^^^|^^
+       |    `---- a {test} pragma cannot be placed on a FUNCTION_BLOCK declared ABSTRACT
+       |
+       | Note: a test is a FUNCTION, which the runner calls once, or a FUNCTION_BLOCK, which it calls cycle by cycle on an instance of its own
+    ---'
+    [E1503] Error: test pragma outside a FUNCTION or FUNCTION_BLOCK
+       ,-[ file:///test0.st:8:1 ]
+       |
+     8 | {test}
+       | ^^^|^^
+       |    `---- a {test} pragma cannot be placed on a FUNCTION_BLOCK declared {extern}
+       |
+       | Note: a test is a FUNCTION, which the runner calls once, or a FUNCTION_BLOCK, which it calls cycle by cycle on an instance of its own
+    ---'
+    [E1503] Error: test pragma outside a FUNCTION or FUNCTION_BLOCK
+        ,-[ file:///test0.st:14:1 ]
+        |
+     14 | {test}
+        | ^^^|^^
+        |    `---- a {test} pragma cannot be placed on a FUNCTION declared {extern}
+        |
+        | Note: a test is a FUNCTION, which the runner calls once, or a FUNCTION_BLOCK, which it calls cycle by cycle on an instance of its own
+    ----'
+    [E1503] Error: test pragma outside a FUNCTION or FUNCTION_BLOCK
+        ,-[ file:///test0.st:25:1 ]
+        |
+     25 | {test}
+        | ^^^|^^
+        |    `---- a {test} pragma cannot be placed on a PROGRAM
+        |
+        | Note: a test is a FUNCTION, which the runner calls once, or a FUNCTION_BLOCK, which it calls cycle by cycle on an instance of its own
+    ----'
+    ");
+}
+
 /// A `{test}` FUNCTION_BLOCK runs cycle by cycle on an instance the runner
 /// makes, until a cycle leaves its DONE TRUE. It may declare other outputs,
 /// methods and a base, and hold an async import, which a test FUNCTION
