@@ -660,6 +660,73 @@ END_CONFIGURATION"#;
     }
 }
 
+/// A global the code uses by its bare name, with no `VAR_EXTERNAL` for it
+/// (L0118), is read through the instance as a `VAR_EXTERNAL` is: in Main,
+/// run as `Run`, `limit` is `Run.limit`, and in a block's body and its
+/// METHOD, `Run.gauge.limit`, each the global `limit`.
+#[rstest]
+fn a_global_used_by_its_bare_name_is_read_through_the_instance(mut with_db: RootDatabase) {
+    let source = r#"
+FUNCTION_BLOCK Gauge
+VAR level : INT; END_VAR
+METHOD Fill
+    level := limit;
+END_METHOD
+    level := level + limit;
+END_FUNCTION_BLOCK
+
+PROGRAM Main
+VAR gauge : Gauge; n : INT; END_VAR
+    gauge.Fill();
+    gauge();
+    n := limit;
+END_PROGRAM
+
+CONFIGURATION Cfg
+VAR_GLOBAL limit : INT := 7; END_VAR
+    RESOURCE Res ON CPU
+        TASK T(INTERVAL := T#10ms, PRIORITY := 1);
+        PROGRAM Run WITH T : Main;
+    END_RESOURCE
+END_CONFIGURATION"#;
+    let (_mir, wasm) = compile_to_mir_and_wasm(&mut with_db, source);
+    let mut plc = TestPlc::load(&wasm).expect("load");
+    plc.run(1).expect("scan");
+    let info = DebugInfo::from_wasm(&wasm);
+
+    let &[file] = with_db.get_files() else {
+        panic!("the program is the one file");
+    };
+    let read = |instance: &str, stop: u32| -> Vec<(String, Option<VarValue>)> {
+        offered(&with_db, file, stop)
+            .iter()
+            .map(|value| {
+                let path = format!("{instance}.{}", read_by(value));
+                let value = plc.read_var(&info, &path);
+                (path, value)
+            })
+            .collect()
+    };
+    let value = |path: &str, value: i16| (path.to_string(), Some(VarValue::I16(value)));
+    assert_eq!(
+        read("Run.gauge", 5),
+        [value("Run.gauge.level", 14), value("Run.gauge.limit", 7)]
+    );
+    assert_eq!(
+        read("Run.gauge", 7),
+        [
+            value("Run.gauge.level", 14),
+            value("Run.gauge.level", 14),
+            value("Run.gauge.level", 14),
+            value("Run.gauge.limit", 7),
+        ]
+    );
+    assert_eq!(
+        read("Run", 14),
+        [value("Run.n", 7), value("Run.n", 7), value("Run.limit", 7)]
+    );
+}
+
 /// An address the code writes is an expression, spelled as the located map
 /// and the debug information spell it, upper-cased and with a bit's size
 /// letter written in: `%i0.1` is `%IX0.1`. It is its own path, which no
