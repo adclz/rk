@@ -16,6 +16,7 @@ mod front_end;
 mod memory;
 mod nesting;
 mod report;
+mod reproducible;
 mod stack_size;
 mod stream_reads;
 mod test_blocks;
