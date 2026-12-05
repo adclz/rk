@@ -39,26 +39,7 @@ pub fn run_test(
         .map_err(|e| CliError::msg(format!("writing the tested component: {e}")))?;
     crate::commands::compile::write_beside(&wasm_path, &component.beside)?;
 
-    // The roots the manifest named each test's file against.
-    let layout = db::workspace::Workspace::try_get(&db);
-    let roots = crate::test_runner::SourceRoots {
-        workspace: layout
-            .and_then(|w| w.workspace_folder(&db))
-            .map(|root| root.to_path_buf())
-            .unwrap_or_else(|| workspace.to_path_buf()),
-        libraries: layout
-            .map(|w| w.libraries(&db))
-            .into_iter()
-            .flatten()
-            .map(|library| {
-                (
-                    mir::lower::lower_module::library_label(library),
-                    library.dir.clone(),
-                )
-            })
-            .collect(),
-    };
-    let failures = crate::test_runner::run_tests(&wasm_path, &roots, filter, timeout, format);
+    let failures = crate::test_runner::run_tests(&wasm_path, filter, timeout, format);
     if failures > 0 {
         Err(CliError::Failed)
     } else {

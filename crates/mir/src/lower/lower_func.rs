@@ -463,6 +463,7 @@ fn lower_function_inner<'db>(
             memory_layout,
         ),
         host_entry: hir::hir_def::pous::pragma::is_test(db, func.pragmas(db)),
+        library: !super::lower_module::is_workspace(db, func),
     })
 }
 
@@ -688,6 +689,7 @@ fn lower_function_block_inner<'db>(
                 memory_layout,
             ),
             host_entry: false,
+            library: !super::lower_module::is_workspace(db, method),
         });
         idx += 1;
     }
@@ -960,6 +962,7 @@ fn lower_fb_body<'db>(
         ),
         // A task may run it, and so may any code holding an instance.
         host_entry: false,
+        library: !super::lower_module::is_workspace(db, body_of),
     })
 }
 
@@ -1179,6 +1182,7 @@ fn lower_class_inner<'db>(
                 memory_layout,
             ),
             host_entry: false,
+            library: !super::lower_module::is_workspace(db, method),
         });
     }
 
@@ -1291,6 +1295,7 @@ fn lower_program_inner<'db>(
         // Nothing calls a PROGRAM but the host.
         frame: None,
         host_entry: true,
+        library: !super::lower_module::is_workspace(db, program),
     };
     Ok((func, prog_type))
 }

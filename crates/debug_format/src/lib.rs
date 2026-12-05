@@ -531,16 +531,24 @@ impl DebugFunctions {
 pub const DEBUG_LINES_SECTION: &str = "debug-lines";
 
 /// On-wire format version for [`DebugLines`]. v2 populates `files` (per-file
-/// `LineEntry::file` indices); v1 hardcoded file 0.
-pub const DEBUG_LINES_VERSION: u16 = 2;
+/// `LineEntry::file` indices); v1 hardcoded file 0. v3 names each file
+/// relative to the workspace folder, where v2 held its absolute URL, and
+/// gives a library's code no table.
+pub const DEBUG_LINES_VERSION: u16 = 3;
 
 /// Per-function line tables: within-body offset → IEC source position. A
 /// consumer converts an absolute `wasm_pc` to within-body via the body's
-/// start, then takes the largest `offset <= within_body`.
+/// start, then takes the largest `offset <= within_body`. Only the
+/// workspace's code has a table: a library's function is named in
+/// [`DebugFunctions`] and placed no further.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DebugLines {
     pub version: u16,
-    /// Source file paths, indexed by `LineEntry::file`.
+    /// The files the tables place code in, indexed by `LineEntry::file`:
+    /// each relative to the workspace folder, its folders joined by `/` on
+    /// every system (`src/motors/axis.st`), so that a module is the same
+    /// from any folder. A file outside that folder is named by its file
+    /// name. A reader joins a name with the workspace folder to open it.
     pub files: Vec<String>,
     /// Per defined function, sorted by `defined_index`.
     pub functions: Vec<FuncLines>,
@@ -594,7 +602,8 @@ pub const DEBUG_LOCALS_SECTION: &str = "debug-locals";
 pub const DEBUG_LOCALS_VERSION: u16 = 7;
 
 /// Per-function scalar-local tables: wasm local slot → IEC name and type;
-/// memory-resident variables are reached via [`DebugSymbols`].
+/// memory-resident variables are reached via [`DebugSymbols`]. A library's
+/// function has no table.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DebugLocals {
     pub version: u16,

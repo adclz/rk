@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Clauzel Adrien
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use compact_str::CompactString;
 use db::WorkspaceDataBase;
 use hir::hir_def::{
     pous::{function::Function, pou::Pou, variable::VariableKind},
@@ -21,52 +20,57 @@ use crate::{
     types::MirType,
 };
 
-/// Workspace-relative file and 1-based line of a test, a FUNCTION or a
-/// FUNCTION_BLOCK, for the manifest; relative so the artifact is
-/// reproducible across machines.
+/// The file and 1-based line of a test, a FUNCTION or a FUNCTION_BLOCK, for
+/// the manifest.
 fn test_location<'db>(db: &'db dyn WorkspaceDataBase, test: Pou<'db>) -> (String, u32) {
-    use db::workspace::Workspace;
     use hir::{HasName, HirNodeInfo};
 
     let file = test.get_scope_id(db).file(db);
     let line = test.get_name_span(db).start_point.row as u32 + 1;
-
-    let Ok(path) = file.url(db).to_file_path() else {
-        return (String::new(), line);
-    };
-    let workspace = Workspace::try_get(db);
-    if let Some(root) = workspace.and_then(|w| w.workspace_folder(db))
-        && let Ok(rel) = path.strip_prefix(root)
-    {
-        return (rel.to_string_lossy().into_owned(), line);
-    }
-    for library in workspace.map(|w| w.libraries(db)).into_iter().flatten() {
-        if let Ok(rel) = path.strip_prefix(&library.dir) {
-            return (
-                format!("{}/{}", library_label(library), rel.to_string_lossy()),
-                line,
-            );
-        }
-    }
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    (name, line)
+    (source_name(db, file), line)
 }
 
-/// How a file of `library` is named where a path would say the machine it
-/// was built on: `<lib>` for the standard library, `<name>` for another.
-pub fn library_label(library: &db::dependencies::Library) -> String {
-    match library.standard {
-        true => "<lib>".to_string(),
-        false => format!("<{}>", library.name),
+/// How a module names the workspace's file `file`, in its line table and
+/// in its test manifest: relative to the workspace folder, its folders
+/// joined by `/` on every system, so that a build gives the same bytes from
+/// any folder and on any machine. A file outside that folder is named by
+/// its file name, and so is a URL that is no path on this system, by its
+/// last segment: a test's `file:///a.st` on Windows, where a path starts
+/// with a drive. A library's files are never named: its code has no line
+/// table, and its tests are not built.
+pub fn source_name(db: &dyn WorkspaceDataBase, file: auto_lsp::default::db::file::File) -> String {
+    let url = file.url(db);
+    let Ok(path) = url.to_file_path() else {
+        return url
+            .path_segments()
+            .and_then(|mut segments| segments.next_back())
+            .map(|name| {
+                percent_encoding::percent_decode_str(name)
+                    .decode_utf8_lossy()
+                    .into_owned()
+            })
+            .unwrap_or_default();
+    };
+    let root = db::workspace::Workspace::try_get(db).and_then(|w| w.workspace_folder(db));
+    match root.and_then(|root| path.strip_prefix(root).ok()) {
+        Some(relative) => relative
+            .components()
+            .map(|part| part.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/"),
+        None => path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default(),
     }
 }
 
 /// Whether `node` was declared by the workspace rather than the library,
 /// by the rule the LSP uses to scope its requests.
-fn is_workspace<'db>(db: &'db dyn WorkspaceDataBase, node: impl hir::HirNodeInfo<'db>) -> bool {
+pub(crate) fn is_workspace<'db>(
+    db: &'db dyn WorkspaceDataBase,
+    node: impl hir::HirNodeInfo<'db>,
+) -> bool {
     let file = node.get_scope_id(db).file(db);
     db.get_file(file.url(db)).is_some()
 }
@@ -909,7 +913,6 @@ fn lower_module_from_pous<'db>(
         move_map: debug_format::MoveMap::default(),
         handle_cells: Vec::new(),
         located_map: debug_format::LocatedMap::new(Vec::new(), Vec::new()),
-        source_files: Vec::new(),
         stack_size: None,
         longest_lists: Vec::new(),
         largest_string: 0,
@@ -1385,6 +1388,7 @@ fn lower_module_from_pous<'db>(
             wit_export: None,
             frame: None,
             host_entry: true,
+            library: false,
         };
         // A REF() initializer names a global by name, like a body does.
         resolve_global_places(db, &mut init, &global_table)?;
@@ -1416,17 +1420,6 @@ fn lower_module_from_pous<'db>(
     module.string_data = std::mem::take(&mut string_pool.borrow_mut().entries)
         .into_iter()
         .collect();
-
-    // The distinct source files, in body order, as `DebugLines::files`;
-    // codegen resolves each statement's `file_url` against it.
-    {
-        let mut seen: FxHashSet<CompactString> = FxHashSet::default();
-        let mut source_files: Vec<String> = Vec::new();
-        for func in &module.functions {
-            collect_source_files(&func.body, &mut seen, &mut source_files);
-        }
-        module.source_files = source_files;
-    }
 
     // HIR's call graph decided which functions have a frame. One the calls
     // emitted here reach again without one would share its storage between
@@ -1621,67 +1614,6 @@ fn lower_extern_function<'db>(
                 |(builtin, _)| hir::hir_def::pous::pragma::builtin_makes_ends(builtin),
             ),
     })
-}
-
-/// Collect the distinct source-file URLs referenced by `DebugTrap`
-/// locations, in first-encounter order.
-fn collect_source_files(
-    stmts: &[crate::stmt::MirStmt],
-    seen: &mut FxHashSet<CompactString>,
-    source_files: &mut Vec<String>,
-) {
-    use crate::stmt::MirStmt;
-    for stmt in stmts {
-        match stmt {
-            MirStmt::DebugTrap { location, .. } => {
-                if seen.insert(location.file_url.clone()) {
-                    source_files.push(location.file_url.to_string());
-                }
-            }
-            MirStmt::If {
-                then_body,
-                else_ifs,
-                else_body,
-                ..
-            } => {
-                collect_source_files(then_body, seen, source_files);
-                for (_, body) in else_ifs {
-                    collect_source_files(body, seen, source_files);
-                }
-                if let Some(else_body) = else_body {
-                    collect_source_files(else_body, seen, source_files);
-                }
-            }
-            MirStmt::While { body, .. } | MirStmt::Repeat { body, .. } => {
-                collect_source_files(body, seen, source_files);
-            }
-            MirStmt::For { body, .. } => collect_source_files(body, seen, source_files),
-            MirStmt::Try {
-                body,
-                catch,
-                finally,
-            } => {
-                collect_source_files(body, seen, source_files);
-                if let Some(catch) = catch {
-                    collect_source_files(&catch.body, seen, source_files);
-                }
-                if let Some(finally) = finally {
-                    collect_source_files(finally, seen, source_files);
-                }
-            }
-            MirStmt::Case {
-                arms, else_body, ..
-            } => {
-                for arm in arms {
-                    collect_source_files(&arm.body, seen, source_files);
-                }
-                if let Some(else_body) = else_body {
-                    collect_source_files(else_body, seen, source_files);
-                }
-            }
-            _ => {}
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------

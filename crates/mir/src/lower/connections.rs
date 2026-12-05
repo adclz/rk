@@ -144,6 +144,8 @@ pub(crate) fn lower_connections<'db>(
         wit_export: None,
         frame: None,
         host_entry: true,
+        // A CONFIGURATION is the workspace's (E1433).
+        library: false,
     })
 }
 

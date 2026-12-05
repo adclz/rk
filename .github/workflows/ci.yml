@@ -1,7 +1,7 @@
 # The compiler's CI: the workspace suite on the three hosts a user installs
-# on, clippy with warnings denied, rustfmt, the standard library's own test
-# suite, the site's examples against the compiler, and the SPDX lines on every
-# Rust source under the AGPL.
+# on, the same bytes built on all three, clippy with warnings denied,
+# rustfmt, the standard library's own test suite, the site's examples against
+# the compiler, and the SPDX lines on every Rust source under the AGPL.
 #
 # Every job runs on every push and pull request. The caches make an unchanged
 # tree mostly download time, and a path filter that skips the wrong job costs
@@ -56,7 +56,65 @@ jobs:
       - name: Install nextest
         uses: taiki-e/install-action@2ab4414e29d1e7bb31565858e4b05de5d3713b61 # nextest
       - name: Test workspace
+        env:
+          # The tests of src/tests/cli/reproducible.rs write what they build
+          # there, for the reproducible job to compare.
+          RK_REPRODUCIBLE_OUT: ${{ runner.temp }}/reproducible/${{ matrix.os }}
         run: cargo nextest run --workspace --profile ci
+      # The folder above the host's, so that every file carries the host's
+      # name: `<os>/plant.wasm`.
+      - name: Upload what the reproducible tests built
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reproducible-${{ matrix.os }}
+          path: ${{ runner.temp }}/reproducible/
+          if-no-files-found: error
+          retention-days: 7
+
+  # The same sources build the same bytes on every host. Each test job
+  # uploads what two tests built: a workspace that calls Std, and Std's own
+  # test build, with every builtin. This job compares the hosts' files byte
+  # for byte, and names each file that differs and the first byte that does.
+  reproducible:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download what each host built
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: reproducible-*
+          path: built
+          # Each host's files in a folder of its name: `built/<os>/...`.
+          merge-multiple: true
+      - name: Every host built the same bytes
+        working-directory: built
+        run: |
+          hosts=(*/)
+          hosts=("${hosts[@]%/}")
+          if [ "${#hosts[@]}" -ne 3 ]; then
+            echo "::error::expected the files of three hosts, found: ${hosts[*]}"
+            exit 1
+          fi
+          reference=${hosts[0]}
+          files=$(cd "$reference" && find . -type f -printf '%P\n' | sort)
+          status=0
+          for host in "${hosts[@]:1}"; do
+            if [ "$(cd "$host" && find . -type f -printf '%P\n' | sort)" != "$files" ]; then
+              echo "::error::$host built other files than $reference"
+              status=1
+              continue
+            fi
+            while IFS= read -r file; do
+              if ! difference=$(cmp "$reference/$file" "$host/$file" 2>&1); then
+                echo "::error::$file differs between $reference ($(wc -c < "$reference/$file") bytes) and $host ($(wc -c < "$host/$file") bytes): $difference"
+                status=1
+              fi
+            done <<< "$files"
+          done
+          if [ "$status" -eq 0 ]; then
+            echo "$(echo "$files" | wc -l) file(s), the same bytes on ${hosts[*]}"
+          fi
+          exit "$status"
 
   clippy:
     runs-on: ubuntu-latest

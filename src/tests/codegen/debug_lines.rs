@@ -230,18 +230,19 @@ fn breakpoints_resolve_per_file(mut with_db: db::RootDatabase) {
     let wasm = wasm_codegen::generate_wasm(&with_db, &module).finish();
     let dbg = DebugInfo::from_wasm(&wasm);
 
-    // Both sources appear in the files table; find each file's index by URL.
-    let url_a = file_a.url(&with_db).as_str().to_string();
-    let url_b = file_b.url(&with_db).as_str().to_string();
+    // Both sources appear in the files table; find each file's index by its
+    // name.
+    let name_a = mir::lower::lower_module::source_name(&with_db, file_a);
+    let name_b = mir::lower::lower_module::source_name(&with_db, file_b);
     let files = dbg.source_files();
     assert_eq!(files.len(), 2, "two source files, got {files:?}");
     let fi_a = files
         .iter()
-        .position(|f| f == &url_a)
+        .position(|f| f == &name_a)
         .expect("file A in table") as u32;
     let fi_b = files
         .iter()
-        .position(|f| f == &url_b)
+        .position(|f| f == &name_b)
         .expect("file B in table") as u32;
     assert_ne!(fi_a, fi_b);
 
@@ -274,4 +275,27 @@ fn breakpoints_resolve_per_file(mut with_db: db::RootDatabase) {
     );
 
     assert_ne!(ia, ib, "the two files' functions are distinct");
+}
+
+/// A file whose URL is no path on the system is named by its last segment,
+/// decoded: the name its path gives where it is one. A test's
+/// `file:///test0.st` is no path on Windows, where a path starts with a
+/// drive; a URL with a host is none on Linux and macOS, and a UNC path on
+/// Windows.
+#[rstest]
+fn a_url_that_is_no_path_is_named_by_its_last_segment(mut with_db: db::RootDatabase) {
+    let url = auto_lsp::lsp_types::Url::parse("file://elsewhere/plant/a%20b.st").unwrap();
+    let file = auto_lsp::default::db::file::File::from_string()
+        .db(&with_db)
+        .parsers(&ast::RK_PARSER)
+        .url(&url)
+        .source("FUNCTION f : INT\n    f := 1;\nEND_FUNCTION\n".to_string())
+        .call()
+        .unwrap();
+    with_db.add_file(file).unwrap();
+    crate::tests::utils::assert_workspace_is_clean(&with_db);
+    let index = semantic_index(&with_db, file);
+    let module = mir::lower::lower_module::lower_modules(&with_db, &[index]).expect("it lowers");
+    let wasm = wasm_codegen::generate_wasm(&with_db, &module).finish();
+    assert_eq!(DebugInfo::from_wasm(&wasm).source_files(), ["a b.st"]);
 }

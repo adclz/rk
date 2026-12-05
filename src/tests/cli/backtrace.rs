@@ -34,7 +34,7 @@ fn calls(record: &TestRecord) -> Vec<(String, u32)> {
         .backtrace
         .iter()
         .map(|frame| {
-            assert_eq!(frame.file.as_deref(), Some("file:///test0.st"));
+            assert_eq!(frame.file.as_deref(), Some("test0.st"));
             (frame.function.clone(), frame.line.expect("a line"))
         })
         .collect()

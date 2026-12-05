@@ -3,7 +3,7 @@
 
 //! Run the fuzzing oracles on files and say which one fails.
 //!
-//! `cargo run -p rk-fuzz --bin repro -- [--only pipeline|semantics|format|spacing|formatter|incremental|ide|debug] <path>...`
+//! `cargo run -p rk-fuzz --bin repro -- [--only pipeline|semantics|format|spacing|formatter|incremental|ide|debug|reproducible] <path>...`
 //!
 //! With `--generated`, each input is a `fuzz_semantics` crash file: the
 //! bytes the program generator ran on. The program is written again and
@@ -51,7 +51,7 @@ fn main() -> ExitCode {
             "--print" => print = true,
             "-h" | "--help" => {
                 eprintln!(
-                    "usage: repro [--only pipeline|semantics|format|spacing|formatter|incremental|ide|debug] [--generated [--print]] [--isolate] <file-or-dir>..."
+                    "usage: repro [--only pipeline|semantics|format|spacing|formatter|incremental|ide|debug|reproducible] [--generated [--print]] [--isolate] <file-or-dir>..."
                 );
                 return ExitCode::SUCCESS;
             }
@@ -60,7 +60,7 @@ fn main() -> ExitCode {
     }
     if paths.is_empty() {
         eprintln!(
-            "usage: repro [--only pipeline|semantics|format|spacing|formatter|incremental|ide|debug] [--generated [--print]] [--isolate] <file-or-dir>..."
+            "usage: repro [--only pipeline|semantics|format|spacing|formatter|incremental|ide|debug|reproducible] [--generated [--print]] [--isolate] <file-or-dir>..."
         );
         return ExitCode::FAILURE;
     }
@@ -80,6 +80,7 @@ fn main() -> ExitCode {
         // The debug-format target's input is a module's bytes, run below.
         Some("debug") => |_| Ok(None),
         Some("semantics") => |s| rk_fuzz::semantics::check(s).map(|()| None),
+        Some("reproducible") => |s| rk_fuzz::reproducible::check(s).map(|()| None),
         Some(other) => {
             eprintln!("unknown oracle `{other}`");
             return ExitCode::FAILURE;

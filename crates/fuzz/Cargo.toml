@@ -95,3 +95,9 @@ name = "fuzz_debug_format"
 path = "fuzz_targets/fuzz_debug_format.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "fuzz_reproducible"
+path = "fuzz_targets/fuzz_reproducible.rs"
+test = false
+doc = false

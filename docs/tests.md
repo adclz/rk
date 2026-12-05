@@ -93,7 +93,7 @@ A test that fails is reported with the calls that were in progress, the innermos
 ```
 
 The line after the test's name is where it is declared, and each `at` line a statement that was running.
-A file of the standard library is shown as `<lib>/Unit.st`.
+A call inside a library shows its name only: a build has line tables for the workspace's code alone.
 
 It works the same for a failed assertion, a `__RAISE`, a check the compiler inserted, a trap of the VM and a test the watchdog stopped.
 A test is given 5 seconds, which `--timeout` changes: each of its calls has that time to return, and a test block that time to set its `DONE`.
@@ -130,7 +130,7 @@ END_FUNCTION_BLOCK
 ```sh
      Failures:
         FAIL test_pressure (main.st:5): assertion failed: pressure under 3 bar
-             at Std.Unit.ASSERT (<lib>/Unit.st:25:4)
+             at Std.Unit.ASSERT
              at test_pressure (main.st:16:2)
              output:
                reading the sensor
