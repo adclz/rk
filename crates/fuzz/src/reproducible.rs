@@ -270,8 +270,8 @@ END_FUNCTION
     }
 
     /// Both places name the input from the workspace folder, so that the
-    /// line table and the test manifest are compared, and not two empty
-    /// names: a URL that is no path on the system gives none.
+    /// move is seen in the line table and the test manifest. Where the URL
+    /// is no path, on Windows, both name it by its last segment.
     #[cfg(unix)]
     #[test]
     fn both_places_name_the_input_from_their_workspace_folder() {
