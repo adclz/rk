@@ -64,6 +64,17 @@ impl<'db> SpanIdent<'db> {
         })
     }
 
+    /// `with_case` as if written in `scope_id`, which no source holds: a name
+    /// asked of a scope, as a debugger asks it. Its id is no node's, so
+    /// nothing may be reported at it.
+    pub(crate) fn unwritten(scope_id: ScopeId<'db>, with_case: Ident) -> Self {
+        SpanIdent {
+            id: AstId(usize::MAX),
+            scope_id,
+            with_case,
+        }
+    }
+
     /// The name, as names are matched: case folded.
     pub fn ident(&self, db: &dyn WorkspaceDataBase) -> Ident {
         self.with_case.folded(db)

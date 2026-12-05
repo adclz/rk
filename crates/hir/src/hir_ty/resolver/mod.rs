@@ -770,6 +770,150 @@ impl<'db> Resolver<'db> {
     }
 }
 
+/// The configuration's global that `name`, written alone in the code of
+/// `scope`, reads: what the first step of a path is when the walk and the
+/// name's resolution find nothing before it, in the order of
+/// `Resolver::resolve_path_steps`. The walk takes the scope's variables,
+/// its members and its methods, a VAR_EXTERNAL standing for the global of
+/// its name; then a POU, a namespace's constant or a PROGRAM of the name
+/// comes before a global. A FUNCTION's or a METHOD's own name is never the
+/// global: it resolves to the callable, whose result it is. `None` in a
+/// library's code, which sees no global (E1008).
+pub fn global_of_bare_name<'db>(
+    db: &'db dyn WorkspaceDataBase,
+    scope: ScopeId<'db>,
+    name: crate::hir_def::interned::identifier::Ident,
+) -> Option<crate::hir_def::pous::variable::VariableDecl<'db>> {
+    match bare_name(db, scope, name, true) {
+        BareName::Taken => None,
+        BareName::Global => crate::hir_ty::index_graphs::external_var_lookup(db, name.folded(db)),
+    }
+}
+
+/// What a name written alone reads, as far as a global goes.
+enum BareName {
+    /// Something other than a global: a variable, a METHOD, a POU.
+    Taken,
+    /// The configuration's global of its name, through a VAR_EXTERNAL or
+    /// with nothing before it.
+    Global,
+}
+
+/// [`global_of_bare_name`] up to the global, `named` saying whether a POU,
+/// a PROGRAM or a METHOD may have the name: the name's resolution, which
+/// walks the files, answers with nothing else.
+fn bare_name<'db>(
+    db: &'db dyn WorkspaceDataBase,
+    scope: ScopeId<'db>,
+    name: crate::hir_def::interned::identifier::Ident,
+    named: bool,
+) -> BareName {
+    use walk::FieldLookup;
+    if crate::hir_ty::library::is_library_code(db, scope.file(db)) {
+        return BareName::Taken;
+    }
+    if let PathResolutionRoot::Value { base } = Resolver::for_scope(db, scope).root {
+        match base.resolve_field(db, &name.folded(db)) {
+            FieldLookup::NotFound => {}
+            FieldLookup::Variable(var) if var.is_external(db) => return BareName::Global,
+            _ => return BareName::Taken,
+        }
+    }
+    if !named {
+        return BareName::Global;
+    }
+    let access = NamespaceAccess::new(
+        db,
+        None,
+        crate::hir_def::interned::identifier::SpanIdent::unwritten(scope, name),
+    );
+    match name::resolve_name(db, &access, scope) {
+        name::NameResolution::MethodSelf(_)
+        | name::NameResolution::Pou(..)
+        | name::NameResolution::Program(_) => BareName::Taken,
+        // Unresolved, a name falls to the global, the error dropped.
+        name::NameResolution::Ambiguous(_)
+        | name::NameResolution::AmbiguousNamespace { .. }
+        | name::NameResolution::NotFound => BareName::Global,
+    }
+}
+
+/// [`global_of_bare_name`] for many scopes and globals, with the names
+/// something other than a global may take before it gathered once from the
+/// workspace and its libraries: `global_of_bare_name` walks the files for
+/// each name it is asked. A global whose name is none of them is what its
+/// name alone reads in any code that sees globals.
+pub struct NamesBeforeGlobals {
+    /// The names of the POUs, the PROGRAMs and the METHODs: what the
+    /// resolution of a name may answer with.
+    named: rustc_hash::FxHashSet<crate::hir_def::interned::identifier::Ident>,
+    /// The names of the variables they declare, but the VAR_EXTERNALs,
+    /// which stand for the global of their name: what the walk may take.
+    declared: rustc_hash::FxHashSet<crate::hir_def::interned::identifier::Ident>,
+}
+
+impl NamesBeforeGlobals {
+    pub fn new(db: &dyn WorkspaceDataBase) -> Self {
+        use crate::HasName;
+        let mut names = Self {
+            named: Default::default(),
+            declared: Default::default(),
+        };
+        for file in crate::hir_ty::index_graphs::all_files(db) {
+            let index = crate::hir_def::semantic_index::semantic_index(db, file);
+            let pous = index
+                .global_pous
+                .iter()
+                .chain(index.namespaces.iter().flat_map(|ns| ns.pous(db).iter()));
+            for pou in pous {
+                names.named.insert(pou.get_name_ident(db));
+                names.declared_in(db, pou.get_scope_id(db));
+            }
+            for program in index.programs.iter() {
+                names.named.insert(program.name(db));
+                names.declared_in(db, program.scope_id(db));
+            }
+        }
+        names
+    }
+
+    /// What `scope` declares: its variables and its METHODs, with theirs.
+    fn declared_in(&mut self, db: &dyn WorkspaceDataBase, scope: ScopeId<'_>) {
+        let def_map = scope.def_map(db);
+        self.declared.extend(
+            def_map
+                .global_variables
+                .iter()
+                .filter(|(_, var)| !var.is_external(db))
+                .map(|(name, _)| *name),
+        );
+        self.named.extend(def_map.declared_methods.keys().copied());
+        for method in scope.method_declarations(db).into_iter().flatten() {
+            self.named.insert(method.name(db));
+            self.declared_in(db, method.get_scope_id(db));
+        }
+    }
+
+    /// Whether the configuration's `global`, its name written alone in the
+    /// code of `scope`, is what the code reads.
+    pub fn read_by_name<'db>(
+        &self,
+        db: &'db dyn WorkspaceDataBase,
+        scope: ScopeId<'db>,
+        global: crate::hir_def::pous::variable::VariableDecl<'db>,
+    ) -> bool {
+        let folded = global.name(db);
+        let named = self.named.contains(&folded);
+        if !named && !self.declared.contains(&folded) {
+            return !crate::hir_ty::library::is_library_code(db, scope.file(db));
+        }
+        matches!(
+            bare_name(db, scope, global.name_with_case(db), named),
+            BareName::Global
+        )
+    }
+}
+
 /// The POU a path names when it is a name alone, not called, with the USING
 /// it was imported through.
 fn pou_named<'db>(
