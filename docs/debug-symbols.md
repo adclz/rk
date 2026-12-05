@@ -112,6 +112,15 @@ An address in that region belongs to a call.
 `frame_variable_at` names it from the live frames.
 A reference to a STRUCT is named as the STRUCT, not as its first field at the same address.
 
+## Source files
+
+`debug-lines` names each file relative to the workspace folder, with `/` between folders on every system: `src/motors/axis.st`.
+A debugger joins the name with the workspace folder to open the file.
+A module names no folder, so the same sources give the same bytes from any folder and on any machine.
+
+Only the workspace's code has line tables and locals.
+A library's function keeps its name in `debug-functions`, so a backtrace shows `at Std.Unit.ASSERT`, then the line that called it.
+
 ## Versions
 
 Each table carries a version.
