@@ -488,7 +488,8 @@ pub enum PragmaError<'db> {
     /// local, what goes by address wrote near address 0, a REAL made the module
     /// invalid, and a test taking a variadic or an interface had no copy, so it
     /// never ran. A test FUNCTION_BLOCK's VAR_OUTPUTs are its instance's, its
-    /// `DONE` among them.
+    /// `DONE` among them. A `{test}` E1503 refuses is no test, and is not
+    /// checked.
     TestWithParameter {
         var: VariableDecl<'db>,
         pou_kind: &'static str,

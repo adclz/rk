@@ -598,11 +598,15 @@ impl<'db> InitInference<'db> {
                 matches!(scope_kind, ScopeKind::Pou(Pou::FunctionBlock(_))),
             );
             // A test block's VAR_OUTPUTs are its instance's, DONE among them.
+            // A `{test}` E1503 refuses is no test, whose parameters are not
+            // checked: that one report says what is wrong.
             let test_parameter = match scope_kind {
                 ScopeKind::Pou(Pou::Function(f)) => (f.is_test(db)
+                    && crate::hir_ty::test_pous::refused_function(db, f).is_none()
                     && (var.is_input(db) || var.is_output(db) || var.is_in_out(db)))
                 .then_some("FUNCTION"),
                 ScopeKind::Pou(Pou::FunctionBlock(fb)) => (fb.is_test(db)
+                    && crate::hir_ty::test_pous::refused_block(db, fb).is_none()
                     && (var.is_input(db) || var.is_in_out(db)))
                 .then_some("FUNCTION_BLOCK"),
                 _ => None,
