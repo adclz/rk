@@ -29,8 +29,9 @@ pub const DEBUG_SYMBOLS_SECTION: &str = "debug-symbols";
 /// variant is written by its name: its place in the enum is free, and a new
 /// one is what an older reader cannot step over. 11: a BOOL and an 8-bit
 /// integer take one byte, a 16-bit one two, where a reader before took 4
-/// bytes and would write past them. 12: an instance's type names its
-/// VAR_EXTERNALs ([`ExternalDesc`]), and each [`ContainerSym`] its type.
+/// bytes and would write past them. 12: an instance's type says it is one
+/// ([`InstanceDesc`]), which reads a global as its code does, and each
+/// [`ContainerSym`] its type.
 pub const DEBUG_SYMBOLS_VERSION: u16 = 12;
 
 /// The complete debug-symbol table for a module.
@@ -113,10 +114,10 @@ pub struct ContainerSym {
     /// ambiguous when an aggregate's first field is itself an aggregate.
     #[serde(default)]
     pub type_name: String,
-    /// Its layout in the type table of its section (v12), which names the
-    /// VAR_EXTERNALs of an instance: `P1.total` reads as the global
-    /// `total` when `P1`'s PROGRAM declares it. `None` from a producer
-    /// before.
+    /// Its layout in the type table of its section (v12), which says
+    /// whether it is an instance: `P1.total` reads as the global `total`
+    /// when `P1`'s PROGRAM has no member of that name. `None` from a
+    /// producer before.
     #[serde(default)]
     pub ty: Option<TypeId>,
 }
@@ -154,11 +155,13 @@ pub enum TypeDesc {
         size: u32,
         /// Fields in declaration order.
         fields: Vec<FieldDesc>,
-        /// The VAR_EXTERNALs of an instance (v12), its bases' first: names
-        /// it reads that are none of its fields, each standing for a
-        /// global. Left out when there are none.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        externals: Vec<ExternalDesc>,
+        /// Set when this is an instance of a POU of the workspace (v12): a
+        /// FUNCTION_BLOCK, a CLASS or a PROGRAM, whose code reads a name
+        /// that is none of its members as the configuration's global of
+        /// that name. Left out for a STRUCT, which has no code, and for a
+        /// library's block, whose code sees no global.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        instance: Option<InstanceDesc>,
     },
     /// A nested array (an array INSIDE a struct element reached through the
     /// type walk — top-level arrays get an [`ArraySym`] instead).
@@ -235,15 +238,19 @@ pub struct FieldDesc {
     pub ty: TypeId,
 }
 
-/// A VAR_EXTERNAL of an instance's POU: no part of the instance, the global
-/// it names is. A path that goes through it reads as one from that global:
-/// `P1.total.x` is `total.x`, wherever `P1` is.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ExternalDesc {
-    /// The name as the POU declares it.
-    pub name: String,
-    /// The global's path, as its own entries spell it.
-    pub global: String,
+/// What an instance's type says of the names its POU's code reads. A name
+/// that is none of its fields reads as its code reads it: the
+/// configuration's global of that name, through a VAR_EXTERNAL or by the
+/// name alone, unless the code reads the name as something else. A path
+/// that goes through such a name reads as one from that global:
+/// `P1.total.x` is `total.x`, wherever `P1` is. An address, `%MW4`, is no
+/// name.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstanceDesc {
+    /// The globals whose name the POU's code reads as something that is no
+    /// field: a VAR_TEMP, a METHOD, or a POU or a namespace's constant it
+    /// sees. Normally none.
+    pub shadowed: Vec<String>,
 }
 
 /// The shape of one array-typed variable — enough to locate and decode any
@@ -1639,7 +1646,8 @@ mod tests {
     }
 
     /// The type table round-trips, with a container's type and an
-    /// instance's VAR_EXTERNALs.
+    /// instance's mark, the globals its code reads as something else
+    /// among it.
     #[test]
     fn symbols_with_types_round_trip() {
         let table = DebugSymbols {
@@ -1672,7 +1680,7 @@ mod tests {
                             ty: 0,
                         },
                     ],
-                    externals: Vec::new(),
+                    instance: None,
                 },
                 TypeDesc::Struct {
                     name: "Prog".into(),
@@ -1682,10 +1690,9 @@ mod tests {
                         offset: 0,
                         ty: 1,
                     }],
-                    externals: vec![ExternalDesc {
-                        name: "Total".into(),
-                        global: "total".into(),
-                    }],
+                    instance: Some(InstanceDesc {
+                        shadowed: vec!["Total".into()],
+                    }),
                 },
             ],
             containers: vec![ContainerSym {
@@ -1799,10 +1806,7 @@ mod tests {
                     offset: 0,
                     ty: 0,
                 }],
-                externals: vec![ExternalDesc {
-                    name: "total".into(),
-                    global: "total".into(),
-                }],
+                instance: Some(InstanceDesc::default()),
             },
         ];
         table.pointers = vec![
@@ -1836,7 +1840,7 @@ mod tests {
         );
         assert!(
             matches!(&read.types[3], V8Type::Struct { fields, .. } if fields.len() == 1),
-            "the instance's entry, its VAR_EXTERNALs skipped: {:?}",
+            "the instance's entry, its mark skipped: {:?}",
             read.types
         );
 
