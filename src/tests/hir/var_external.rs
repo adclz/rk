@@ -438,7 +438,7 @@ END_CONFIGURATION
             let resolved = body
                 .variable_for_path_expr(path)
                 .and_then(|var| global_of(db, var));
-            let asked = global_of_bare_name(db, scope, name.with_case);
+            let asked = global_of_bare_name(db, scope, name.ident(db));
             assert_eq!(asked, resolved, "'{}' in {label}", name.as_str(db));
             read.push(format!(
                 "{label}: {} -> {}",
@@ -462,7 +462,7 @@ END_CONFIGURATION
     assert_eq!(globals.len(), 10);
     for (label, scope) in &scopes {
         for global in &globals {
-            let alone = global_of_bare_name(db, *scope, global.name_with_case(db));
+            let alone = global_of_bare_name(db, *scope, global.name(db));
             assert_eq!(
                 names.read_by_name(db, *scope, *global),
                 alone == Some(*global),
