@@ -5,13 +5,34 @@
 //! graft math intrinsics into IEC outputs without host imports.
 //!
 //! The generated `src/lib.rs` is gitignored and should never be hand-edited.
+//!
+//! Every module that calls a builtin carries these bytes, so every host must
+//! build the same ones. Cargo hashes the host into the `-C metadata` of a
+//! crate with a build script (libm) and of the crates that depend on it, and
+//! the order of the bundle's functions and constants changes with that
+//! metadata: macOS and Windows built another bundle than Linux. So the
+//! nested cargo runs each rustc through this script, which pins the metadata
+//! ([`run_rustc`]). It builds `--locked`, from the committed
+//! `crates/wasm_builtins/Cargo.lock`, so that a commit builds the same libm
+//! and ryu at any date.
 
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::Command;
 
 use wasmparser::{FuncType, Operator, Parser, Payload, TypeRef, ValType};
 
+/// Set in the nested cargo's environment: a process of this script that
+/// finds it runs as that cargo's `RUSTC_WRAPPER`, [`run_rustc`].
+const AS_RUSTC_WRAPPER: &str = "RK_BUILTINS_RUSTC_WRAPPER";
+
+/// The `-C metadata` every crate of the bundle is compiled with, on any host.
+const METADATA: &str = "metadata=rk-builtins";
+
 fn main() {
+    if std::env::var_os(AS_RUSTC_WRAPPER).is_some() {
+        run_rustc();
+    }
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let workspace_root = manifest_dir.parent().unwrap().parent().unwrap();
     let builtins_crate = workspace_root.join("crates").join("wasm_builtins");
@@ -25,11 +46,23 @@ fn main() {
         "cargo:rerun-if-changed={}",
         builtins_crate.join("Cargo.toml").display()
     );
+    println!(
+        "cargo:rerun-if-changed={}",
+        builtins_crate.join("Cargo.lock").display()
+    );
     println!("cargo:rerun-if-changed=build.rs");
 
     // Use a dedicated target dir so the recursive cargo invocation doesn't
     // contend with the parent build for the workspace lock.
     let target_dir = out_dir.join("builtins-target");
+    // It starts empty. The nested cargo's fingerprints do not cover the
+    // wrapper set below, so it would keep a bundle compiled before the
+    // metadata was pinned, or through another wrapper.
+    match std::fs::remove_dir_all(&target_dir) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("cannot empty {}: {error}", target_dir.display()),
+    }
     // Shrink the libm shadow stack from the default 1 MiB to 8 KiB. This
     // collapses the bundle's memory footprint from 17 pages to 1 page -
     // the .cargo/config.toml in `crates/wasm_builtins` would do the same
@@ -39,6 +72,7 @@ fn main() {
     cmd.args([
         "build",
         "--release",
+        "--locked",
         "--target=wasm32-unknown-unknown",
         "--manifest-path",
     ])
@@ -59,7 +93,17 @@ fn main() {
     // subprocesses, which take priority over our `--config` override. Clear
     // them so the override actually applies.
     .env_remove("CARGO_ENCODED_RUSTFLAGS")
-    .env_remove("RUSTFLAGS");
+    .env_remove("RUSTFLAGS")
+    .env(
+        "RUSTC_WRAPPER",
+        std::env::current_exe().expect("the build script's own path"),
+    )
+    .env(AS_RUSTC_WRAPPER, "1")
+    // `cargo clippy` runs this script with clippy-driver as the workspace's
+    // wrapper, and the nested cargo took it: a clippy run left a bundle of
+    // 36,987 bytes, for 36,980, in `src/generated.rs`. Empty, the variable
+    // also overrides a `build.rustc-workspace-wrapper` set in a config.
+    .env("RUSTC_WORKSPACE_WRAPPER", "");
     let output = cmd
         .output()
         .expect("failed to spawn cargo for wasm_builtins");
@@ -98,6 +142,35 @@ fn main() {
     if needs_write {
         std::fs::write(&dest, &new_content).expect("failed to emit src/generated.rs");
     }
+}
+
+/// This script run as the nested cargo's `RUSTC_WRAPPER`: cargo passes the
+/// rustc to run, then its arguments, which go to it as they are but the
+/// value of `-C metadata`, which becomes [`METADATA`]. Exits as rustc does.
+fn run_rustc() -> ! {
+    let mut args = std::env::args_os().skip(1);
+    let rustc = args.next().expect("cargo passes the rustc to run first");
+    let mut after_c = false;
+    let args: Vec<OsString> = args
+        .map(|arg| {
+            let pinned = match arg.to_str() {
+                Some(value) if after_c && value.starts_with("metadata=") => {
+                    Some(OsString::from(METADATA))
+                }
+                Some(value) if value.starts_with("-Cmetadata=") => {
+                    Some(OsString::from(format!("-C{METADATA}")))
+                }
+                _ => None,
+            };
+            after_c = arg == "-C";
+            pinned.unwrap_or(arg)
+        })
+        .collect();
+    let status = Command::new(rustc)
+        .args(args)
+        .status()
+        .expect("failed to spawn rustc");
+    std::process::exit(status.code().unwrap_or(1))
 }
 
 /// A `Call $idx` site within a function body: where the LEB128 operand

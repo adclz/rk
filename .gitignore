@@ -1,6 +1,5 @@
-# The root Cargo.lock is TRACKED for CI
-# Only the excluded crate's generated lock stays ignored
-/crates/wasm_builtins/Cargo.lock
+# Both Cargo.lock files are TRACKED: the root one for CI, the builtins' one
+# because wasm_builtins_generated's build.rs builds them --locked
 /target
 crates/wasm_builtins/target
 
