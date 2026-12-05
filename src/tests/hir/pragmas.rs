@@ -2667,7 +2667,7 @@ END_FUNCTION
 /// A `{test}` E1503 refuses is no test, so E1503 is its one report: code may
 /// name it (E1007), VAR_CONFIG locates what it declares `AT %I*` as any
 /// instance's (E1425), and it may take a name the module exports, which a
-/// test, exported in a debug build, may not (E1509).
+/// test, exported for `rk test`, may not (E1509).
 #[rstest]
 fn a_refused_test_is_reported_once(mut with_db: RootDatabase) {
     let source = r#"
