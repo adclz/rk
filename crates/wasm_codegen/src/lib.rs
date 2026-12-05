@@ -1563,129 +1563,8 @@ impl<'a> WasmGen<'a> {
         let frame_base = frame_base_local(func, params.len() as u32);
         let local_map = build_local_map(func, frame_base);
 
-        // Collect scalar locals (params + VARs held in wasm locals) for the
-        // `debug-locals` table, so a debugger can label `FrameHandle::local(i)`.
-        // A `REF_TO` is an i32 to the local map, and was listed as an INT: it
-        // is a pointer, listed with the pointers below.
-        let pointer_names: rustc_hash::FxHashSet<_> = func
-            .params
-            .iter()
-            .map(|p| (p.name, &p.ty))
-            .chain(func.locals.iter().map(|l| (l.name, &l.ty)))
-            .filter(|(_, ty)| matches!(ty, MirType::Pointer(_)))
-            .map(|(name, _)| name)
-            .collect();
-        let mut scalar_locals: Vec<(u32, String, MirElementary)> = local_map
-            .iter()
-            .filter(|(name, _)| !pointer_names.contains(name))
-            .filter_map(|(name, info)| match info {
-                LocalInfo::Scalar { index, elem } => {
-                    Some((*index, name.text(self.db).to_string(), *elem))
-                }
-                _ => None,
-            })
-            .collect();
-        scalar_locals.sort_by_key(|(idx, _, _)| *idx);
-        if !scalar_locals.is_empty() {
-            self.func_locals.insert(func.index, scalar_locals);
-        }
-
-        // The instance pointer's slot, from the MIR parameter kind.
-        if let Some(index) = func
-            .params
-            .iter()
-            .find(|p| matches!(p.kind, mir::function::MirParamKind::This))
-            .and_then(|p| match local_map.get(&p.name) {
-                Some(LocalInfo::Pointer { index, .. }) => Some(*index),
-                _ => None,
-            })
-        {
-            self.func_this_slot.insert(func.index, index);
-        }
-
-        // Memory-resident locals, leaf-walked like module symbols with
-        // frame-relative paths: at static addresses, or, in a recursive
-        // function, at offsets in the frame of each call.
-        let mut memory = FrameTables::default();
-        let mut frame = FrameTables::default();
-        for local in &func.locals {
-            let (into, address) = match local.storage {
-                MirStorage::Memory { address, .. } => (&mut memory, address),
-                MirStorage::Frame { offset, .. } => (&mut frame, offset),
-                MirStorage::Scalar { .. } => continue,
-            };
-            mir::debug_symbols::collect_root(
-                self.db,
-                local.name.text(self.db).as_ref(),
-                address,
-                &local.ty,
-                false,
-                false,
-                &mut into.tables(&mut self.local_type_table),
-            );
-            mir::debug_symbols::collect_containers(
-                self.db,
-                local.name.text(self.db).as_ref(),
-                address,
-                &local.ty,
-                false,
-                &mut self.local_type_table,
-                &mut into.containers,
-            );
-        }
-        if !memory.is_empty() {
-            memory.sort();
-            self.func_memory_locals.insert(func.index, memory);
-        }
-        if let Some(slot) = frame_base
-            && !frame.is_empty()
-        {
-            frame.sort();
-            self.func_frame_locals
-                .insert(func.index, (slot, frame_bytes(func), frame));
-        }
-
-        // The pointers in wasm locals: a parameter by reference, an aggregate
-        // input (the address of its call-entry copy, read through as the
-        // input itself), a `REF_TO` input or local. A STRING by reference is
-        // two locals, the address first.
-        let mut local_pointers = Vec::new();
-        for param in &func.params {
-            let MirType::Pointer(pointee) = &param.ty else {
-                continue;
-            };
-            // The instance pointer is `this_slot`.
-            if matches!(param.kind, MirParamKind::This) {
-                continue;
-            }
-            let wasm_index = match local_map.get(&param.name) {
-                Some(LocalInfo::Pointer { index, .. } | LocalInfo::Scalar { index, .. }) => *index,
-                Some(LocalInfo::StringInOutParam { addr_index, .. }) => *addr_index,
-                _ => continue,
-            };
-            local_pointers.push(debug_format::LocalPointer {
-                wasm_index,
-                name: param.name.text(self.db).to_string(),
-                target: self.local_type_table.target(self.db, pointee, &[]),
-                by_ref: !matches!(&**pointee, MirType::RefTarget(_)),
-            });
-        }
-        for local in &func.locals {
-            let (MirStorage::Scalar { local_index }, MirType::Pointer(pointee)) =
-                (&local.storage, &local.ty)
-            else {
-                continue;
-            };
-            local_pointers.push(debug_format::LocalPointer {
-                wasm_index: *local_index,
-                name: local.name.text(self.db).to_string(),
-                target: self.local_type_table.target(self.db, pointee, &[]),
-                by_ref: false,
-            });
-        }
-        if !local_pointers.is_empty() {
-            local_pointers.sort_by_key(|p| p.wasm_index);
-            self.func_local_pointers.insert(func.index, local_pointers);
+        if !func.library {
+            self.describe_locals(func, &local_map, frame_base);
         }
 
         // Extra (non-parameter) wasm locals. The scalar return slot is not
@@ -1864,7 +1743,7 @@ impl<'a> WasmGen<'a> {
                 scratch: forget_scratch,
             },
         );
-        if !lines.is_empty() {
+        if !lines.is_empty() && !func.library {
             self.func_lines.insert(func.index, lines);
         }
 
@@ -1887,6 +1766,142 @@ impl<'a> WasmGen<'a> {
         // End function
         wasm_func.instruction(&Instruction::End);
         self.code_section.function(&wasm_func);
+    }
+
+    /// The `debug-locals` tables of `func`: its scalar locals, the slot of
+    /// its instance pointer, its memory-resident locals and its pointers,
+    /// which label a frame of it for a debugger. A library's function has
+    /// none ([`MirFunction::library`]).
+    fn describe_locals(
+        &mut self,
+        func: &MirFunction,
+        local_map: &FxHashMap<hir::hir_def::interned::identifier::Ident, LocalInfo>,
+        frame_base: Option<u32>,
+    ) {
+        // Collect scalar locals (params + VARs held in wasm locals) for the
+        // `debug-locals` table, so a debugger can label `FrameHandle::local(i)`.
+        // A `REF_TO` is an i32 to the local map, and was listed as an INT: it
+        // is a pointer, listed with the pointers below.
+        let pointer_names: rustc_hash::FxHashSet<_> = func
+            .params
+            .iter()
+            .map(|p| (p.name, &p.ty))
+            .chain(func.locals.iter().map(|l| (l.name, &l.ty)))
+            .filter(|(_, ty)| matches!(ty, MirType::Pointer(_)))
+            .map(|(name, _)| name)
+            .collect();
+        let mut scalar_locals: Vec<(u32, String, MirElementary)> = local_map
+            .iter()
+            .filter(|(name, _)| !pointer_names.contains(name))
+            .filter_map(|(name, info)| match info {
+                LocalInfo::Scalar { index, elem } => {
+                    Some((*index, name.text(self.db).to_string(), *elem))
+                }
+                _ => None,
+            })
+            .collect();
+        scalar_locals.sort_by_key(|(idx, _, _)| *idx);
+        if !scalar_locals.is_empty() {
+            self.func_locals.insert(func.index, scalar_locals);
+        }
+
+        // The instance pointer's slot, from the MIR parameter kind.
+        if let Some(index) = func
+            .params
+            .iter()
+            .find(|p| matches!(p.kind, mir::function::MirParamKind::This))
+            .and_then(|p| match local_map.get(&p.name) {
+                Some(LocalInfo::Pointer { index, .. }) => Some(*index),
+                _ => None,
+            })
+        {
+            self.func_this_slot.insert(func.index, index);
+        }
+
+        // Memory-resident locals, leaf-walked like module symbols with
+        // frame-relative paths: at static addresses, or, in a recursive
+        // function, at offsets in the frame of each call.
+        let mut memory = FrameTables::default();
+        let mut frame = FrameTables::default();
+        for local in &func.locals {
+            let (into, address) = match local.storage {
+                MirStorage::Memory { address, .. } => (&mut memory, address),
+                MirStorage::Frame { offset, .. } => (&mut frame, offset),
+                MirStorage::Scalar { .. } => continue,
+            };
+            mir::debug_symbols::collect_root(
+                self.db,
+                local.name.text(self.db).as_ref(),
+                address,
+                &local.ty,
+                false,
+                false,
+                &mut into.tables(&mut self.local_type_table),
+            );
+            mir::debug_symbols::collect_containers(
+                self.db,
+                local.name.text(self.db).as_ref(),
+                address,
+                &local.ty,
+                false,
+                &mut self.local_type_table,
+                &mut into.containers,
+            );
+        }
+        if !memory.is_empty() {
+            memory.sort();
+            self.func_memory_locals.insert(func.index, memory);
+        }
+        if let Some(slot) = frame_base
+            && !frame.is_empty()
+        {
+            frame.sort();
+            self.func_frame_locals
+                .insert(func.index, (slot, frame_bytes(func), frame));
+        }
+
+        // The pointers in wasm locals: a parameter by reference, an aggregate
+        // input (the address of its call-entry copy, read through as the
+        // input itself), a `REF_TO` input or local. A STRING by reference is
+        // two locals, the address first.
+        let mut local_pointers = Vec::new();
+        for param in &func.params {
+            let MirType::Pointer(pointee) = &param.ty else {
+                continue;
+            };
+            // The instance pointer is `this_slot`.
+            if matches!(param.kind, MirParamKind::This) {
+                continue;
+            }
+            let wasm_index = match local_map.get(&param.name) {
+                Some(LocalInfo::Pointer { index, .. } | LocalInfo::Scalar { index, .. }) => *index,
+                Some(LocalInfo::StringInOutParam { addr_index, .. }) => *addr_index,
+                _ => continue,
+            };
+            local_pointers.push(debug_format::LocalPointer {
+                wasm_index,
+                name: param.name.text(self.db).to_string(),
+                target: self.local_type_table.target(self.db, pointee, &[]),
+                by_ref: !matches!(&**pointee, MirType::RefTarget(_)),
+            });
+        }
+        for local in &func.locals {
+            let (MirStorage::Scalar { local_index }, MirType::Pointer(pointee)) =
+                (&local.storage, &local.ty)
+            else {
+                continue;
+            };
+            local_pointers.push(debug_format::LocalPointer {
+                wasm_index: *local_index,
+                name: local.name.text(self.db).to_string(),
+                target: self.local_type_table.target(self.db, pointee, &[]),
+                by_ref: false,
+            });
+        }
+        if !local_pointers.is_empty() {
+            local_pointers.sort_by_key(|p| p.wasm_index);
+            self.func_local_pointers.insert(func.index, local_pointers);
+        }
     }
 
     /// Emit a `{test}` function: `() -> i32`, returning the address of a
@@ -2056,7 +2071,7 @@ impl<'a> WasmGen<'a> {
                 scratch: forget_scratch,
             },
         );
-        if !lines.is_empty() {
+        if !lines.is_empty() && !func.library {
             self.func_lines.insert(func.index, lines);
         }
 
@@ -2356,40 +2371,44 @@ impl<'a> WasmGen<'a> {
         });
 
         // `debug-lines`: per-function (within-body offset → source position) by
-        // DefinedFuncIndex, each statement's file resolved to its index in the
-        // module's file table.
-        let file_index: FxHashMap<&str, u32> = self
-            .module
-            .source_files
-            .iter()
-            .enumerate()
-            .map(|(i, f)| (f.as_str(), i as u32))
-            .collect();
-        let mut func_line_tables: Vec<debug_format::FuncLines> = self
+        // DefinedFuncIndex, for the workspace's code alone. The file table
+        // lists the files those lines are in, in the order of the functions,
+        // each named by `source_name`, relative to the workspace folder.
+        let mut recorded: Vec<_> = self
             .func_lines
             .iter()
             .filter_map(|(mir_idx, recs)| {
-                let widx = *self.index_remap.get(mir_idx)?;
+                Some((*self.index_remap.get(mir_idx)? - n_func_imports, recs))
+            })
+            .collect();
+        recorded.sort_by_key(|(defined_index, _)| *defined_index);
+        let mut files: Vec<String> = Vec::new();
+        let mut file_index: FxHashMap<_, u32> = FxHashMap::default();
+        let func_line_tables: Vec<debug_format::FuncLines> = recorded
+            .into_iter()
+            .map(|(defined_index, recs)| {
                 let mut lines: Vec<debug_format::LineEntry> = recs
                     .iter()
                     .map(|(offset, loc)| debug_format::LineEntry {
                         offset: *offset,
-                        file: file_index.get(loc.file_url.as_str()).copied().unwrap_or(0),
+                        file: *file_index.entry(loc.file).or_insert_with(|| {
+                            files.push(mir::lower::lower_module::source_name(self.db, loc.file));
+                            files.len() as u32 - 1
+                        }),
                         line: loc.line,
                         col: loc.column,
                     })
                     .collect();
                 lines.sort_by_key(|e| e.offset);
-                Some(debug_format::FuncLines {
-                    defined_index: widx - n_func_imports,
+                debug_format::FuncLines {
+                    defined_index,
                     lines,
-                })
+                }
             })
             .collect();
-        func_line_tables.sort_by_key(|f| f.defined_index);
         let debug_lines = debug_format::DebugLines {
             version: debug_format::DEBUG_LINES_VERSION,
-            files: self.module.source_files.clone(),
+            files,
             functions: func_line_tables,
         };
         module.section(&wasm_encoder::CustomSection {
@@ -2398,8 +2417,8 @@ impl<'a> WasmGen<'a> {
         });
 
         // `debug-locals`: per-function scalar-local labels and the
-        // instance-pointer slot, by DefinedFuncIndex. Every function gets a
-        // table, even one with no locals.
+        // instance-pointer slot, by DefinedFuncIndex: a table for each
+        // function with something to label, a library's left out.
         let all_indices: std::collections::BTreeSet<u32> = self
             .func_locals
             .keys()
