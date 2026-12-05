@@ -136,7 +136,7 @@ Types `1` created, `2` changed and `3` deleted are all honoured, whether or not 
 
 `textDocument/didOpen` then `textDocument/didChange` For a buffer that is not on disk.
 A single `contentChanges` entry holding the full new text is accepted.
-`didOpen` also registers a `.st` file that lives outside the workspace folders; on a library file it is ignored.
+`didOpen` takes a file on disk only when the workspace holds it: one outside the workspace folder, in a folder there with a `config.toml` of its own, or a library's is left out, and so are its later changes.
 
 The server may send `client/registerCapability` and `workspace/diagnostic/refresh` in the other direction.
 It does not wait for the answers, a minimal driver can ignore them.
