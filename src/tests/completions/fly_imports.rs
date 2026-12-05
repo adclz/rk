@@ -165,7 +165,8 @@ END_FUNCTION_BLOCK
 /// A `{test}` FUNCTION is what the runner calls, and nothing names it, a
 /// test included (E1007): completion offers it nowhere, to production code
 /// or to another test, by its name or after its namespace's. The plain
-/// function beside it is offered to both.
+/// function beside it is offered to both, and so is a `{test}` E1503
+/// refuses, which is no test.
 #[rstest]
 pub fn no_test_is_offered(mut with_db: RootDatabase) {
     let source = r#"NAMESPACE ns
@@ -182,6 +183,11 @@ END_FUNCTION
 
 {test}
 FUNCTION test_other
+END_FUNCTION
+
+{test}
+{extern 'host' 'probe'}
+FUNCTION probe : INT
 END_FUNCTION
 "#;
     let typing = r#"
@@ -203,6 +209,10 @@ END_FUNCTION
         assert!(
             offered.contains("helper"),
             "the plain function is offered to {caller}: {offered}"
+        );
+        assert!(
+            offered.contains("probe"),
+            "the refused test is offered to {caller}: {offered}"
         );
         assert!(
             !offered.contains("test_"),
