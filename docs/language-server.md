@@ -39,8 +39,8 @@ With no params, or no `textDocument`, it is the tests of the whole workspace: fi
 | `selectionRange` | Its name. |
 
 Only what `rk test` runs is listed.
-A `{test}` that `E1503` refuses is not: one on a PROGRAM, on a METHOD, or on an ABSTRACT or `{extern}` FUNCTION_BLOCK.
-Neither is an overloaded test FUNCTION (`E1519`), an `{extern}` FUNCTION, which is an import, nor a library's test, which `rk test` leaves out of a program.
+A `{test}` that `E1503` refuses is not: one on a PROGRAM, on a METHOD, on an `{extern}` FUNCTION, which is an import, or on an ABSTRACT or `{extern}` FUNCTION_BLOCK.
+Neither is an overloaded test FUNCTION (`E1519`), nor a library's test, which `rk test` leaves out of a program.
 
 The server does not say when the tests change: a client asks again after a file changes.
 A test can leave the list because of another file: a FUNCTION of the same name declared elsewhere makes a test FUNCTION an overload, which `E1519` refuses.
