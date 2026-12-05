@@ -122,12 +122,12 @@ These show no value:
 - **An index outside its array.**
 - **A namespace's constant**, which has no storage: its value is folded where it is read, as its hover shows.
 
-For a running program, a value whose first name is a member, or a `VAR_EXTERNAL` of the PROGRAM or the block, is read in the instance the code runs on, whichever its kind.
+For a running program, a value whose first name is a member, or a global the PROGRAM or the block reads, with a `VAR_EXTERNAL` or without, is read in the instance the code runs on, whichever its kind.
 The instance's path, a `.` and the text are the path the [debug symbols](debug-symbols.md) give the value: `count` in the instance `Run.counter` is `Run.counter.count`.
 A leading `THIS.` stands for the instance, so the client puts the instance's path in its place: `THIS.count` is `Run.counter.count` too.
-For a `VAR_EXTERNAL`, the debug symbols read the global: `total`, which the PROGRAM of `Run` declares `VAR_EXTERNAL`, is `Run.total`, the global `total`.
+The debug symbols read a name the instance has no member of as its code does: `total`, a global of the configuration, is `Run.total`, the global `total`, whether the PROGRAM declares `VAR_EXTERNAL total` or not.
 A PROGRAM's located variable, `lamp AT %QX0.0`, is read in the instance as a member is: `Run.lamp`.
 An address is its own path, which no instance holds: `%IX0.1` is read as `%IX0.1`.
 A FUNCTION's and a METHOD's variables, and a VAR_TEMP, live in the frame of a call, which only a debugger reads, and so does a chain from one of them, `p.x` of a FUNCTION's own `p`.
-A FUNCTION's or a METHOD's own `VAR_EXTERNAL` is no name of an instance: it is read by the global's own path, `total`.
+A FUNCTION's or a METHOD's own `VAR_EXTERNAL` is read by the global's own path, `total`.
 The outline lists a FUNCTION's and a METHOD's variables as its children (`textDocument/documentSymbol`), its `VAR_EXTERNAL`s among them, which tells them from the names of the instance.
