@@ -1437,8 +1437,8 @@ pub(crate) fn string_alias<'db>(db: &'db dyn WorkspaceDataBase, spec: Spec<'db>)
 
 impl<'db> InitInference<'db> {
     /// Push E1503 when `pragma` is present: `{test}` on a POU the runner
-    /// cannot call, neither a FUNCTION, a `()` entry, nor a FUNCTION_BLOCK it
-    /// can make an instance of.
+    /// cannot call, neither a FUNCTION that is no import, a `()` entry, nor a
+    /// FUNCTION_BLOCK it can make an instance of.
     fn refuse_test_on(
         &mut self,
         db: &'db dyn WorkspaceDataBase,
@@ -1456,8 +1456,10 @@ impl<'db> InitInference<'db> {
         }
     }
 
-    /// A `{test}` FUNCTION is run by its name, so it is the only FUNCTION of
-    /// its name: one with overloads is refused (E1519), listing them.
+    /// A `{test}` FUNCTION is one the runner calls: an `{extern}` one is an
+    /// import, whose body is the host's (E1503). It is run by its name, so it
+    /// is the only FUNCTION of its name: one with overloads is refused
+    /// (E1519), listing them.
     fn check_test_function(
         &mut self,
         db: &'db dyn WorkspaceDataBase,
@@ -1466,6 +1468,10 @@ impl<'db> InitInference<'db> {
         let Some(anchor) = func.test_pragma(db) else {
             return;
         };
+        if let Some(pou_kind) = crate::hir_ty::test_pous::refused_function(db, func) {
+            self.refuse_test_on(db, Some(anchor), pou_kind);
+            return;
+        }
         let overloads = crate::hir_ty::test_pous::test_overloads(db, func);
         if !overloads.is_empty() {
             self.errors.push(

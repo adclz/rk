@@ -469,13 +469,14 @@ pub enum PragmaError<'db> {
         var: VariableDecl<'db>,
         first: VariableDecl<'db>,
     },
-    /// `{test}` on something other than a FUNCTION or a FUNCTION_BLOCK the
-    /// runner can make an instance of. A test FUNCTION is a `()` entry the
-    /// runner calls once, a test FUNCTION_BLOCK one it calls cycle by cycle on
-    /// an instance of its own; a PROGRAM or a METHOD has no such entry, an
-    /// ABSTRACT or `{extern}` FUNCTION_BLOCK no instance the runner can make,
-    /// and a helper that only tests use is hidden with PRIVATE, not marked as
-    /// a test.
+    /// `{test}` on something other than a FUNCTION that is no import or a
+    /// FUNCTION_BLOCK the runner can make an instance of. A test FUNCTION is
+    /// a `()` entry the runner calls once, a test FUNCTION_BLOCK one it calls
+    /// cycle by cycle on an instance of its own; a PROGRAM or a METHOD has no
+    /// such entry, an `{extern}` FUNCTION is an import, whose body is the
+    /// host's, an ABSTRACT or `{extern}` FUNCTION_BLOCK has no instance the
+    /// runner can make, and a helper that only tests use is hidden with
+    /// PRIVATE, not marked as a test.
     TestOutsideFunction {
         anchor: SpanIdent<'db>,
         pou_kind: &'static str,

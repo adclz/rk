@@ -4,10 +4,11 @@
 //! The tests `rk test` runs: a FUNCTION marked `{test}`, which it calls
 //! once, and a FUNCTION_BLOCK marked `{test}`, which it calls cycle by cycle
 //! on an instance of its own. `{test}` anywhere else is refused (E1503), and
-//! so is a block the runner can make no instance of, and a FUNCTION that
-//! shares its name with an overload (E1519): a test is run by its name. The
-//! language server lists them under the names `rk test` gives them
-//! (`rk/tests`, and the "Run test" lens).
+//! so are an `{extern}` FUNCTION, which is an import, a block the runner can
+//! make no instance of, and a FUNCTION that shares its name with an
+//! overload (E1519): a test is run by its name. The language server lists
+//! them under the names `rk test` gives them (`rk/tests`, and the "Run test"
+//! lens).
 
 use auto_lsp::default::db::file::File;
 use db::WorkspaceDataBase;
@@ -37,6 +38,17 @@ pub(crate) fn refused_block<'db>(
     }
 }
 
+/// Why the runner cannot run the `{test}` FUNCTION `f`, as E1503 says it:
+/// an `{extern}` one is an import, whose body is the host's.
+pub(crate) fn refused_function<'db>(
+    db: &'db dyn WorkspaceDataBase,
+    f: Function<'db>,
+) -> Option<&'static str> {
+    f.extern_pragma(db)
+        .is_some()
+        .then_some("FUNCTION declared {extern}")
+}
+
 /// The overloads of the `{test}` FUNCTION `f`, as E1519 names them: the
 /// FUNCTIONs of its name that take or give other types. One declared alike
 /// is E0117's, a duplicate.
@@ -54,13 +66,12 @@ pub(crate) fn test_overloads<'db>(
 
 /// Whether `rk test` runs `pou`: a FUNCTION marked `{test}` that is no
 /// import and no overload, or a FUNCTION_BLOCK marked `{test}` it can make
-/// an instance of. An `{extern}` FUNCTION is lowered as an import, never as
-/// a test, and nothing refuses `{test}` on one.
+/// an instance of.
 pub fn runs_as_test<'db>(db: &'db dyn WorkspaceDataBase, pou: Pou<'db>) -> bool {
     match pou {
         Pou::Function(f) => {
             f.test_pragma(db).is_some()
-                && f.extern_pragma(db).is_none()
+                && refused_function(db, f).is_none()
                 && test_overloads(db, f).is_empty()
         }
         Pou::FunctionBlock(fb) => fb.test_pragma(db).is_some() && refused_block(db, fb).is_none(),
