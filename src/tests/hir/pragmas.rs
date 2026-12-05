@@ -2571,9 +2571,10 @@ END_FUNCTION"#;
 
 /// `{test}` is on a FUNCTION, which the runner calls once, or on a
 /// FUNCTION_BLOCK, which it calls cycle by cycle on an instance of its own: a
-/// PROGRAM and a METHOD have no such entry, and an ABSTRACT or `{extern}`
-/// block no instance the runner can make. A helper that only tests use is
-/// hidden with `FUNCTION PRIVATE`, not marked as a test.
+/// PROGRAM and a METHOD have no such entry, an `{extern}` FUNCTION is an
+/// import, whose body is the host's, and an ABSTRACT or `{extern}` block has
+/// no instance the runner can make. A helper that only tests use is hidden
+/// with `FUNCTION PRIVATE`, not marked as a test.
 #[rstest]
 fn invalid_test_pragma_outside_a_function(mut with_db: RootDatabase) {
     let source = r#"
@@ -2587,6 +2588,11 @@ END_FUNCTION_BLOCK
 FUNCTION_BLOCK test_import
 VAR_OUTPUT DONE : BOOL; END_VAR
 END_FUNCTION_BLOCK
+
+{test}
+{extern 'host' 'probe'}
+FUNCTION test_probe : INT
+END_FUNCTION
 
 {test}
 PROGRAM prog
@@ -2628,14 +2634,23 @@ END_FUNCTION
         |
      13 | {test}
         | ^^^|^^
+        |    `---- a {test} pragma cannot be placed on a FUNCTION declared {extern}
+        |
+        | Note: a test is a FUNCTION, which the runner calls once, or a FUNCTION_BLOCK, which it calls cycle by cycle on an instance of its own
+    ----'
+    [E1503] Error: test pragma outside a FUNCTION or FUNCTION_BLOCK
+        ,-[ file:///test0.st:18:1 ]
+        |
+     18 | {test}
+        | ^^^|^^
         |    `---- a {test} pragma cannot be placed on a PROGRAM
         |
         | Note: a test is a FUNCTION, which the runner calls once, or a FUNCTION_BLOCK, which it calls cycle by cycle on an instance of its own
     ----'
     [E1503] Error: test pragma outside a FUNCTION or FUNCTION_BLOCK
-        ,-[ file:///test0.st:18:5 ]
+        ,-[ file:///test0.st:23:5 ]
         |
-     18 |     {test}
+     23 |     {test}
         |     ^^^|^^
         |        `---- a {test} pragma cannot be placed on a METHOD
         |
