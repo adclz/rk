@@ -81,8 +81,8 @@ fn a_test_s_range_runs_from_its_test_pragma(mut with_db: RootDatabase) {
 }
 
 /// Only what `rk test` runs is listed: a `{test}` E1503 refuses, on a
-/// PROGRAM, on an ABSTRACT or `{extern}` FUNCTION_BLOCK or on a METHOD, is
-/// not a test.
+/// PROGRAM, on an `{extern}` FUNCTION, on an ABSTRACT or `{extern}`
+/// FUNCTION_BLOCK or on a METHOD, is not a test.
 #[rstest]
 fn a_test_e1503_refuses_is_not_listed(mut with_db: RootDatabase) {
     let source = r#"{test}
@@ -93,6 +93,11 @@ END_PROGRAM
 FUNCTION_BLOCK ABSTRACT test_abstract
 VAR_OUTPUT DONE : BOOL; END_VAR
 END_FUNCTION_BLOCK
+
+{test}
+{extern 'host' 'probe'}
+FUNCTION test_probe : INT
+END_FUNCTION
 
 {test}
 {extern async 'acme:drive/axis' 'home'}
@@ -111,43 +116,11 @@ FUNCTION test_run
 END_FUNCTION
 "#;
     let report = test_diagnostics(&mut with_db, &[source]);
-    assert_eq!(report.matches("[E1503]").count(), 4, "{report}");
+    assert_eq!(report.matches("[E1503]").count(), 5, "{report}");
     assert_eq!(
         names_and_kinds(&workspace_tests(&with_db)),
         [("test_run", TestKind::Function)]
     );
-}
-
-/// An `{extern}` FUNCTION is an import: `{test}` on it passes `rk check`,
-/// but lowering makes no test of it, so neither the list nor the manifest
-/// has it.
-#[rstest]
-fn an_extern_function_is_not_listed(mut with_db: RootDatabase) {
-    add_source(
-        &mut with_db,
-        r#"
-{test}
-{extern 'host' 'probe'}
-FUNCTION probe : INT
-END_FUNCTION
-
-{test}
-FUNCTION test_run
-END_FUNCTION
-"#,
-    );
-    assert_workspace_is_clean(&with_db);
-    assert_eq!(
-        names_and_kinds(&workspace_tests(&with_db)),
-        [("test_run", TestKind::Function)]
-    );
-    let manifest: Vec<String> = lower_workspace(&with_db)
-        .test_manifest
-        .tests
-        .into_iter()
-        .map(|test| test.path)
-        .collect();
-    assert_eq!(manifest, ["test_run"]);
 }
 
 /// The names are the ones `rk test` prints and finds a test by: the paths

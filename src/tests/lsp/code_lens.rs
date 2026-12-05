@@ -143,8 +143,9 @@ END_NAMESPACE
 }
 
 /// The lens runs what `rk test` runs: a `{test}` E1503 refuses, on a
-/// PROGRAM, on an ABSTRACT or `{extern}` FUNCTION_BLOCK or on a METHOD, has
-/// none. A PROGRAM's drew one, which ran nothing.
+/// PROGRAM, on an `{extern}` FUNCTION, on an ABSTRACT or `{extern}`
+/// FUNCTION_BLOCK or on a METHOD, has none. A PROGRAM's drew one, which ran
+/// nothing.
 #[rstest]
 fn no_lens_on_a_test_e1503_refuses(mut with_db: RootDatabase) {
     let source = r#"{test}
@@ -155,6 +156,11 @@ END_PROGRAM
 FUNCTION_BLOCK ABSTRACT test_abstract
 VAR_OUTPUT DONE : BOOL; END_VAR
 END_FUNCTION_BLOCK
+
+{test}
+{extern 'host' 'probe'}
+FUNCTION test_probe : INT
+END_FUNCTION
 
 {test}
 {extern async 'acme:drive/axis' 'home'}
