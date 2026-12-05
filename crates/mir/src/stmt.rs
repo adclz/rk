@@ -602,9 +602,9 @@ pub enum MirCasePattern {
 
 #[derive(Debug, Clone)]
 pub struct MirSourceLocation {
-    /// Source file URL; its index into the module's file table is resolved
-    /// at codegen.
-    pub file_url: CompactString,
+    /// The statement's file, which codegen names in the module's file table
+    /// ([`crate::lower::lower_module::source_name`]).
+    pub file: auto_lsp::default::db::file::File,
     /// 0-based source line and column (tree-sitter row/column).
     pub line: u32,
     pub column: u32,

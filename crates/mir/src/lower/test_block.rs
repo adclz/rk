@@ -149,5 +149,6 @@ pub(crate) fn lower_test_block<'db>(
         frame: None,
         host_entry: true,
         test_done: Some(test_done),
+        library: !super::lower_module::is_workspace(db, fb),
     })
 }

@@ -141,10 +141,6 @@ pub struct MirModule {
     /// declares none, and the section is then not emitted at all.
     pub located_map: debug_format::LocatedMap,
 
-    /// Source file URLs, indexed by `MirSourceLocation::file_id` and emitted
-    /// as `DebugLines::files`.
-    pub source_files: Vec<String>,
-
     /// The size of the stack recursive calls push their frames on, when
     /// `config.toml` sets one (`stack_size`). `None` gives the stack the
     /// largest frame and 64 KiB more. Lowering leaves it unset: the build

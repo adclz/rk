@@ -64,6 +64,11 @@ pub struct MirFunction {
     /// the stack it gives recursive calls starts empty there, even after an
     /// exception left frames behind.
     pub host_entry: bool,
+
+    /// Lowered from a library's code, which the debug tables name and
+    /// describe no further: no line table and no locals. A module describes
+    /// the workspace's code, and names no file of a library's.
+    pub library: bool,
 }
 
 /// The stack frame of a recursive function.

@@ -659,11 +659,8 @@ fn lower_stmts_inner<'db>(
 /// table. Lines and columns are 0-based (tree-sitter rows/columns).
 fn stmt_location<'db>(db: &'db dyn WorkspaceDataBase, stmt: Stmt<'db>) -> MirSourceLocation {
     let range = stmt.get_span(db);
-    // Only the file is recorded; its index into the module's file table is
-    // resolved at codegen, once every module is lowered.
-    let file_url = stmt.get_scope_id(db).file(db).url(db).as_str().into();
     MirSourceLocation {
-        file_url,
+        file: stmt.get_scope_id(db).file(db),
         line: range.start_point.row as u32,
         column: range.start_point.column as u32,
     }
